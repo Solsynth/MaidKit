@@ -1,7 +1,7 @@
-// Which sessions the attach picker offers. The rule is what keeps a plain
-// "open a terminal" from turning into a dialog: only sessions that MaidKit did
-// not create itself are worth choosing between, and MaidKit names its own after
-// the server.
+// Which sessions the attach picker offers, and which name a fresh terminal
+// takes. Opening a terminal on a host that already runs tmux sessions is a
+// choice - join one, or start another - so every listed session is offered and
+// only a single detached session is resumed without asking.
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:maid_kit/servers/tmux_sessions.dart';
@@ -14,42 +14,43 @@ TmuxSessionInfo _session(String name, {int attached = 0}) => TmuxSessionInfo(
 );
 
 void main() {
+  _candidateTests();
   _freshNameTests();
+}
 
-  test('a session the user started is offered', () {
-    final offered = attachableTmuxSessions([
-      _session('maidkit-build-host'),
-      _session('work', attached: 1),
-    ], defaultName: 'maidkit-build-host');
-    expect(offered.map((session) => session.name), ['work']);
-  });
-
-  test('only MaidKit sessions means nothing to choose', () {
-    expect(
-      attachableTmuxSessions([
-        _session('maidkit-build-host'),
-      ], defaultName: 'maidkit-build-host'),
-      isEmpty,
-    );
-  });
-
-  test('an empty host offers nothing', () {
-    expect(
-      attachableTmuxSessions(const [], defaultName: 'maidkit-build-host'),
-      isEmpty,
-    );
+void _candidateTests() {
+  test('every listed session is offered, MaidKit\'s own included', () {
+    final offered = tmuxSessionCandidateNames([
+      _session('maidkit-build-host', attached: 1),
+      _session('work'),
+    ]);
+    expect(offered, ['maidkit-build-host', 'work']);
   });
 
   test(
-    'a user session that merely looks like a maidkit one is still offered',
+    'a session mounted as a tab is offered even when tmux calls it gone',
     () {
-      final offered = attachableTmuxSessions([
-        _session('maidkit-build-host'),
-        _session('maidkit-other-host'),
-      ], defaultName: 'maidkit-build-host');
-      expect(offered.map((session) => session.name), ['maidkit-other-host']);
+      // The tab still holds the session; hiding it would let a new terminal
+      // silently reuse the name.
+      final offered = tmuxSessionCandidateNames(
+        const [],
+        openSessions: {'maidkit-build-host'},
+      );
+      expect(offered, ['maidkit-build-host']);
     },
   );
+
+  test('a listed session is not repeated because a tab shows it', () {
+    final offered = tmuxSessionCandidateNames(
+      [_session('work')],
+      openSessions: {'work'},
+    );
+    expect(offered, ['work']);
+  });
+
+  test('an empty host offers nothing', () {
+    expect(tmuxSessionCandidateNames(const []), isEmpty);
+  });
 }
 
 void _freshNameTests() {
@@ -70,6 +71,19 @@ void _freshNameTests() {
       nextTmuxSessionName(
         base: 'maidkit-build-host',
         existing: [_session('maidkit-build-host', attached: 1)],
+      ),
+      'maidkit-build-host-2',
+    );
+  });
+
+  test('a session already mounted as a tab is not reused', () {
+    // A dropped channel leaves tmux reporting the session detached, but the
+    // tab still owns it.
+    expect(
+      nextTmuxSessionName(
+        base: 'maidkit-build-host',
+        existing: [_session('maidkit-build-host')],
+        inUse: {'maidkit-build-host'},
       ),
       'maidkit-build-host-2',
     );

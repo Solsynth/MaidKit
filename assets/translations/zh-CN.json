@@ -2364,6 +2364,7 @@
   "sessionsTmuxAttachPickerTitle": "{} 上的会话",
   "sessionsTmuxAttachNew": "新建终端",
   "sessionsTmuxAttach": "接入",
+  "sessionsTmuxAttachOpen": "已在标签页中打开",
   "sessionsTmuxKillConfirm": "结束 tmux 会话 {}？其中的所有进程都会终止。",
   "sessionsCloseTmuxTerminalMessage": "{} 仍在运行。关闭标签页会让其 tmux 会话继续在后台运行。",
   "settingsTerminalTmux": "在 tmux 中运行终端",

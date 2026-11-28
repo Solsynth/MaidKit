@@ -1,6 +1,7 @@
 // The picker a plain "open terminal" goes through when the host already holds
-// sessions the user started: it lists them next to a fresh-terminal row, and
-// the row the user taps is the session that gets attached.
+// tmux sessions: each one is listed next to a fresh-terminal row, a single
+// candidate is therefore a confirmation, and a session this client already
+// shows says so rather than offering a second client on it.
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,8 +26,9 @@ const _server = Server(
 
 Widget _harness(
   String? Function(String?) onChosen,
-  List<TmuxSessionInfo> sessions,
-) {
+  List<TmuxSessionInfo> sessions, {
+  Set<String> openSessions = const <String>{},
+}) {
   return EasyLocalization(
     supportedLocales: const [Locale('en', 'US')],
     path: 'assets/translations',
@@ -46,8 +48,9 @@ Widget _harness(
                 final chosen = await showTmuxAttachPicker(
                   context,
                   _server,
-                  defaultName: 'maidkit-build-host',
+                  newSessionName: 'maidkit-build-host-2',
                   sessions: sessions,
+                  openSessions: openSessions,
                 );
                 onChosen(chosen);
               },
@@ -76,13 +79,33 @@ void main() {
     EasyLocalization.logger.enableBuildModes = [];
   });
 
-  testWidgets('a user session can be picked instead of a new terminal', (
-    tester,
-  ) async {
+  testWidgets('one session is a confirmation, not a decision', (tester) async {
+    String? chosen = 'unset';
+    await tester.pumpWidget(
+      _harness((value) => chosen = value, [_session('work', windows: 2)]),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    // Both rows are there, so the single session is a choice the user confirms
+    // rather than one taken for them.
+    expect(find.text('work'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+    // The new-terminal row names the session it would create, so the choice is
+    // between two real things rather than between "existing" and "vague".
+    expect(find.text('maidkit-build-host-2'), findsOneWidget);
+
+    await tester.tap(find.text('work'));
+    await tester.pumpAndSettle();
+    expect(chosen, 'work');
+  });
+
+  testWidgets('several sessions are all offered', (tester) async {
     String? chosen = 'unset';
     await tester.pumpWidget(
       _harness((value) => chosen = value, [
         _session('work', windows: 2, attached: 1),
+        _session('logs'),
       ]),
     );
     await tester.tap(find.text('open'));
@@ -90,13 +113,35 @@ void main() {
 
     expect(find.text('work'), findsOneWidget);
     expect(find.text('2 · 1'), findsOneWidget);
-    // The new-terminal row names the session it would create, so the choice is
-    // between two real things rather than between "existing" and "vague".
-    expect(find.text('maidkit-build-host'), findsOneWidget);
+    expect(find.text('logs'), findsOneWidget);
 
-    await tester.tap(find.text('work'));
+    await tester.tap(find.text('logs'));
     await tester.pumpAndSettle();
-    expect(chosen, 'work');
+    expect(chosen, 'logs');
+  });
+
+  testWidgets('a session already on screen says it opens its tab', (
+    tester,
+  ) async {
+    String? chosen = 'unset';
+    await tester.pumpWidget(
+      _harness(
+        (value) => chosen = value,
+        [_session('maidkit-build-host')],
+        openSessions: {'maidkit-build-host'},
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    // Detached on the host, but this client has the tab: picking it must
+    // switch, never attach a second client to the same session.
+    expect(find.text('maidkit-build-host'), findsOneWidget);
+    expect(find.text('sessionsTmuxAttachOpen'), findsOneWidget);
+
+    await tester.tap(find.text('maidkit-build-host'));
+    await tester.pumpAndSettle();
+    expect(chosen, 'maidkit-build-host');
   });
 
   testWidgets('the new-terminal row starts a fresh session', (tester) async {
@@ -109,7 +154,7 @@ void main() {
 
     await tester.tap(find.text('sessionsTmuxAttachNew'));
     await tester.pumpAndSettle();
-    // Empty means "nothing was picked": the caller keeps its own default name.
+    // Empty means "nothing was picked": the caller keeps its own fresh name.
     expect(chosen, '');
   });
 

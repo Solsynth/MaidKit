@@ -432,14 +432,15 @@ String defaultTmuxSessionName(Server server) {
 /// Picks the tmux session a new terminal opens on [server].
 ///
 /// Returns the session name to use, or null when the user backed out. The
-/// session is decided here, once, from a single listing, because two rules
-/// depend on it and neither can be answered without knowing what the host runs:
+/// session is decided here, once, from a single listing, because every rule
+/// below depends on what the host runs:
 ///
-/// * A session the user started is offered before MaidKit makes another one;
-///   nothing to choose between means no dialog at all.
-/// * A session that is already attached is not joined by `new-session -A`
-///   (see [nextTmuxSessionName]): "open another terminal" has to give another
-///   terminal.
+/// * Nothing running: a session is created under the default name, no dialog.
+/// * One session or several: the picker offers each of them next to "start a
+///   new terminal", so attaching is always a decision the user makes. One row
+///   is a confirmation, several are a selection.
+/// * A session this client already mounts as a tab is offered too. Picking it
+///   switches to that tab instead of adding a second client to one session.
 ///
 /// [onBeforePrompt] releases whatever blocking overlay the caller put up, so a
 /// picker is never offered underneath one.
@@ -461,27 +462,35 @@ Future<String?> _resolveTmuxSessionName(
   }
   if (!context.mounted) return null;
   if (!listing.tmuxInstalled) return defaultName;
-  final existing = attachableTmuxSessions(
+  final openSessions = ref
+      .read(terminalTabsProvider.notifier)
+      .tmuxSessionNamesFor(server.id);
+  final candidates = tmuxSessionCandidateNames(
     listing.sessions,
-    defaultName: defaultName,
+    openSessions: openSessions,
   );
-  if (existing.isEmpty) {
-    // A fresh terminal: its name still has to avoid a session that is on
-    // screen, and nothing needs asking.
-    return nextTmuxSessionName(base: defaultName, existing: listing.sessions);
-  }
+  // A new terminal must not land in a session that already exists - that is
+  // what the other rows attach to - and it must not join a live client either,
+  // so every candidate name is taken. The name is what the picker's own
+  // "start a new terminal" row prints.
+  final fresh = nextTmuxSessionName(
+    base: defaultName,
+    existing: listing.sessions,
+    inUse: {...openSessions, ...candidates},
+  );
+  if (candidates.isEmpty) return fresh;
   onBeforePrompt?.call();
   if (!context.mounted) return null;
   final chosen = await showTmuxAttachPicker(
     context,
     server,
-    defaultName: defaultName,
-    sessions: existing,
+    newSessionName: fresh,
+    sessions: listing.sessions,
+    openSessions: openSessions,
   );
   if (chosen == null) return null;
   if (chosen.isNotEmpty) return chosen;
-  // A fresh terminal: its name still has to avoid a session that is on screen.
-  return nextTmuxSessionName(base: defaultName, existing: listing.sessions);
+  return fresh;
 }
 
 /// Whether a tmux terminal on [server] should attach through its MaidCafe
@@ -553,6 +562,13 @@ Future<bool> openTmuxTerminal(
         if (!context.mounted) return false;
         if (choice == null) return false;
         name = choice;
+        // Picking a session this client already shows switches to that tab:
+        // a second client would share its pane size and scrollback.
+        if (ref
+            .read(terminalTabsProvider.notifier)
+            .focusLiveTmuxSession(server.id, name)) {
+          return true;
+        }
       }
       final control = await ref
           .read(maidCafeTerminalConnectionManagerProvider)
@@ -612,9 +628,13 @@ Future<bool> openTmuxTerminal(
         server,
         onBeforePrompt: onBeforePrompt,
       );
-      if (!context.mounted) return false;
       if (choice == null) return false;
       name = choice;
+      if (ref
+          .read(terminalTabsProvider.notifier)
+          .focusLiveTmuxSession(server.id, name)) {
+        return true;
+      }
     }
     final session = await manager.openTmuxControl(
       server,

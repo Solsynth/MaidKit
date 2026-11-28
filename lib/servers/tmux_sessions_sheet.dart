@@ -26,18 +26,28 @@ Future<void> showTmuxSessionsSheet(
   builder: (_) => _TmuxSessionsSheet(server: server),
 );
 
-/// Asks which of the sessions [server]'s host already runs should be attached,
-/// before a terminal opens and creates a new one.
+/// Asks what a terminal being opened should do with [server]'s sessions.
 ///
-/// [sessions] is what the host reported (see [attachableTmuxSessions]); it is
-/// passed in rather than fetched again so the caller's listing is the one the
-/// user is choosing from. Returns the chosen session name, `''` for "start a new
-/// one", or null when the sheet was dismissed.
+/// The same sheet answers both questions, because they are the same decision:
+/// attach to a session, or start a new one. One candidate is a confirmation,
+/// several are a selection, and the caller only reaches it when there is
+/// something to decide.
+///
+/// [sessions] is what the host reported; it is passed in rather than fetched
+/// again so the caller's listing is the one the user is choosing from.
+/// [newSessionName] is the name a fresh session would get, so that row says
+/// what it will actually be called. [openSessions] names sessions already
+/// mounted as tabs, whose rows say that picking one switches instead of
+/// attaching.
+///
+/// Returns the chosen session name, `''` for "start a new one", or null when
+/// the sheet was dismissed.
 Future<String?> showTmuxAttachPicker(
   BuildContext context,
   Server server, {
-  required String defaultName,
+  required String newSessionName,
   required List<TmuxSessionInfo> sessions,
+  Set<String> openSessions = const <String>{},
 }) => showModalBottomSheet<String>(
   context: context,
   isScrollControlled: true,
@@ -45,30 +55,41 @@ Future<String?> showTmuxAttachPicker(
   useRootNavigator: true,
   builder: (_) => _TmuxAttachPicker(
     server: server,
-    defaultName: defaultName,
+    newSessionName: newSessionName,
     sessions: sessions,
+    openSessions: openSessions,
   ),
 );
 
 class _TmuxAttachPicker extends StatelessWidget {
   const _TmuxAttachPicker({
     required this.server,
-    required this.defaultName,
+    required this.newSessionName,
     required this.sessions,
+    required this.openSessions,
   });
 
   final Server server;
 
-  /// The name MaidKit itself uses on this host, so "start a new terminal" can
-  /// say what it will actually be called.
-  final String defaultName;
+  /// The name a fresh session will get, so "start a new terminal" says what it
+  /// will actually be called.
+  final String newSessionName;
 
-  /// Sessions the user started, newest first as the host listed them.
+  /// Every session the host reported, in the order it listed them.
   final List<TmuxSessionInfo> sessions;
+
+  /// Sessions this client already mounts as tabs. Picking one switches to that
+  /// tab; attaching a second client would share one pane size with the first.
+  final Set<String> openSessions;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final byName = {for (final session in sessions) session.name: session};
+    final candidates = tmuxSessionCandidateNames(
+      sessions,
+      openSessions: openSessions,
+    );
     return SheetScaffold(
       titleText: 'sessionsTmuxAttachPickerTitle'.tr(args: [server.name]),
       onClose: () => Navigator.of(context).pop(),
@@ -83,27 +104,44 @@ class _TmuxAttachPicker extends StatelessWidget {
             ListTile(
               leading: Icon(Symbols.add, color: scheme.onSurfaceVariant),
               title: Text('sessionsTmuxAttachNew'.tr()),
-              subtitle: Text(defaultName),
+              subtitle: Text(newSessionName),
               onTap: () => Navigator.of(context).pop(''),
             ),
             const Divider(height: 1),
-            for (final session in sessions)
-              ListTile(
-                leading: Icon(
-                  session.attached > 0 ? Symbols.link : Symbols.inventory,
-                  color: scheme.onSurfaceVariant,
-                ),
-                title: Text(session.name),
-                subtitle: Text(
-                  session.attached > 0
-                      ? '${session.windows} \u00b7 ${session.attached}'
-                      : '${session.windows}',
-                ),
-                onTap: () => Navigator.of(context).pop(session.name),
-              ),
+            for (final name in candidates)
+              _sessionTile(context, scheme, name, byName[name]),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _sessionTile(
+    BuildContext context,
+    ColorScheme scheme,
+    String name,
+    TmuxSessionInfo? session,
+  ) {
+    final open = openSessions.contains(name);
+    final attached = (session?.attached ?? 0) > 0;
+    return ListTile(
+      leading: Icon(
+        open
+            ? Symbols.tab
+            : attached
+            ? Symbols.link
+            : Symbols.inventory,
+        color: scheme.onSurfaceVariant,
+      ),
+      title: Text(name),
+      subtitle: Text(
+        open
+            ? 'sessionsTmuxAttachOpen'.tr()
+            : attached
+            ? '${session!.windows} \u00b7 ${session.attached}'
+            : '${session?.windows ?? 1}',
+      ),
+      onTap: () => Navigator.of(context).pop(name),
     );
   }
 }

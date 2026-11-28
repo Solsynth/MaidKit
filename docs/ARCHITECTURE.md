@@ -254,6 +254,21 @@ at the port only a native client's own SSH forward serves, and the socket is
 refused. The SSH path also connects the server first, because tmux rides that
 session and an unconnected server would otherwise lose tmux silently.
 
+Opening a terminal on a host that already runs tmux sessions asks first. The
+listing (`servers/tmux_sessions.dart`, over SSH or the daemon's sessions API)
+is read once by `_resolveTmuxSessionName`, before any client is opened: nothing
+running means the default name is created outright, while one or more sessions
+each get a row in `showTmuxAttachPicker` beside "start a new terminal" — one
+row is a confirmation, several are a selection. The picker never creates a
+session silently, so a detached session the user expected to resume is not
+replaced by an empty one. A session this client already mounts as a tab
+(`tmuxSessionNamesFor`) is offered too, and its row says picking it switches
+to that tab; a session that is still live there is selected rather than
+attached twice (`focusLiveTmuxSession`), because two clients on one session
+share a single pane size and scrollback. The fresh name is minted by
+`nextTmuxSessionName` past every existing candidate and every open tab, so
+"start a new terminal" cannot land in a session that is already there.
+
 When changing pages:
 
 1. Add the destination or detail widget; only `ServerWorkspacePage` is a

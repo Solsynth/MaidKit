@@ -522,6 +522,37 @@ class TerminalTabsNotifier extends Notifier<TerminalTabsState> {
   /// The tmux binding behind [tabId], when that tab mirrors a tmux session.
   TmuxTabBinding? tmuxForTab(String tabId) => _tmuxTabs[tabId];
 
+  /// The tmux sessions this client already mounts as tabs for [serverId].
+  ///
+  /// A session that is on screen is still offered when another terminal is
+  /// opened: picking it selects that tab, and "start a new terminal" is how a
+  /// second session gets created instead of a second client joining the same
+  /// panes.
+  Set<String> tmuxSessionNamesFor(int serverId) => {
+    for (final binding in _tmuxTabs.values)
+      if (binding.serverId == serverId) binding.sessionName,
+  };
+
+  /// Selects the live tab [sessionName] already occupies on [serverId].
+  ///
+  /// A second client on one session fights over its pane size and scrollback,
+  /// so a session this client is already showing is selected instead of being
+  /// attached again. A tab whose transport dropped is not "live": it is
+  /// reattached through [openTmux], which keeps its panes and scrollback.
+  bool focusLiveTmuxSession(int serverId, String sessionName) {
+    for (final entry in _tmuxTabs.entries) {
+      final binding = entry.value;
+      if (binding.serverId != serverId ||
+          binding.sessionName != sessionName ||
+          binding.transportLost) {
+        continue;
+      }
+      select(entry.key);
+      return true;
+    }
+    return false;
+  }
+
   /// Every workspace mutation schedules a debounced snapshot save.
   ///
   /// The pristine default is exempt so it never overwrites a real snapshot on
