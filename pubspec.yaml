@@ -78,7 +78,7 @@ dependencies:
     git:
       url: https://src.solsynth.dev/Solsynth/MaidTerm.git
       path: packages/maidterm
-      ref: 5e305421ac8f0d2e0b9d81c775756aa8f8a85300
+      ref: 720e901aeea382a5177f5b9abaa717edaef360dc
   http: ^1.6.0
   screen_retriever: ^0.2.2
   shared_preferences: ^2.5.6
@@ -136,12 +136,14 @@ dev_dependencies:
   shared_preferences_platform_interface: ^2.4.2
 
 dependency_overrides:
+  # libghostty 0.0.13 needs code_assets 2.x; tailscale still requests 1.x.
+  code_assets: ^2.1.0
   device_info_plus: ^13.3.0
   libghostty:
     git:
       url: https://github.com/elias8/libghostty.git
       path: packages/libghostty
-      ref: 5196982aa96ccbb2e4f6e0c0fe75b5e4e2a11a4a
+      ref: libghostty-v0.0.13
 
 flutter_launcher_icons:
   android: "launcher_icon"

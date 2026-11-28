@@ -137,9 +137,9 @@ MaidKit 是小羊在给服务器当女仆的时候（维护服务器）用到的
 ### 前置条件
 
 - 安装 [Flutter SDK](https://flutter.dev)（SDK ^3.12.2）
-- 构建 iOS App Store 归档时需要安装 Zig 0.15.2（用于内置的 Ghostty 终端库）。当前 Ghostty 源码与 Zig 0.16 不兼容：
+- 构建 iOS App Store 归档时需要安装 Zig 0.16.0（用于内置的 Ghostty 终端库）：
   ```bash
-  brew install zig@0.15
+  brew install zig@0.16
   ```
 - Windows 开发需要安装 [NASM](https://www.nasm.us)（`webcrypto` 原生资源所需）：
   ```powershell
@@ -182,7 +182,7 @@ bash buildtools/build-appimage.sh
 
 ### iOS App Store 归档
 
-内置的 Ghostty 终端库会在 iOS 上从源码编译，使二进制由 Apple 链接器链接，并包含 App Store Connect 所需的加密元数据。安装 `zig@0.15` 后，构建 hook 会在生成 IPA 时自动选择它：
+内置的 Ghostty 终端库会在 iOS 上从源码编译，使二进制由 Apple 链接器链接，并包含 App Store Connect 所需的加密元数据。安装 `zig@0.16` 后，构建 hook 会在生成 IPA 时自动选择它：
 
 ```bash
 flutter clean

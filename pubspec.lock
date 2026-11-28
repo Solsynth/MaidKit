@@ -242,13 +242,13 @@ packages:
     source: hosted
     version: "1.1.3"
   code_assets:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
       name: code_assets
-      sha256: bf394f466ba9205f1812a0433b392d6af280f155f56651eda7c18cc32ed493b8
+      sha256: "1ef22a0be3af9370bd9481ac76db114db92bfe75d5ca2b2d7bc911764478a4d9"
       url: "https://pub.dev"
     source: hosted
-    version: "1.2.1"
+    version: "2.2.0"
   code_builder:
     dependency: transitive
     description:
@@ -1217,11 +1217,11 @@ packages:
     dependency: "direct overridden"
     description:
       path: "packages/libghostty"
-      ref: "5196982aa96ccbb2e4f6e0c0fe75b5e4e2a11a4a"
-      resolved-ref: "5196982aa96ccbb2e4f6e0c0fe75b5e4e2a11a4a"
+      ref: "libghostty-v0.0.13"
+      resolved-ref: "3509e4219b2f47b0915c11214294c7b0d0cef601"
       url: "https://github.com/elias8/libghostty.git"
     source: git
-    version: "0.0.12"
+    version: "0.0.13"
   linked_scroll_controller:
     dependency: transitive
     description:
@@ -1314,8 +1314,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/maidterm"
-      ref: "5e305421ac8f0d2e0b9d81c775756aa8f8a85300"
-      resolved-ref: "5e305421ac8f0d2e0b9d81c775756aa8f8a85300"
+      ref: "720e901aeea382a5177f5b9abaa717edaef360dc"
+      resolved-ref: "720e901aeea382a5177f5b9abaa717edaef360dc"
       url: "https://src.solsynth.dev/Solsynth/MaidTerm.git"
     source: git
     version: "0.0.4+maidkit.1"
@@ -1427,10 +1427,10 @@ packages:
     dependency: transitive
     description:
       name: native_toolchain_c
-      sha256: a1c26117c48cebe5677b0cf0e33a980a79a7c5577effc86f52e5a0d309cdcb60
+      sha256: "120b6fc66acd8a5ddeaeb1e59b78836bb3ec9919bd9d9dfb1e2401985710c2c0"
       url: "https://pub.dev"
     source: hosted
-    version: "0.19.3"
+    version: "0.19.6"
   nested:
     dependency: transitive
     description:
@@ -1459,10 +1459,10 @@ packages:
     dependency: transitive
     description:
       name: objective_c
-      sha256: b7fb95a6d9a4f009edd63dc5ac69f07420b23a16161c6dd8660290b59c602e8e
+      sha256: c965d264fd4b0b4dd402dce9d049b70656bf98d3ca108b9bc55d2544ceadbe5e
       url: "https://pub.dev"
     source: hosted
-    version: "9.5.0"
+    version: "9.6.4"
   octo_image:
     dependency: transitive
     description:
@@ -1639,6 +1639,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "6.5.4"
+  process:
+    dependency: transitive
+    description:
+      name: process
+      sha256: "4242ba3508d37e01808bdf71ad1d5bb93a8d671bf2e7450e6b1b353fb0808891"
+      url: "https://pub.dev"
+    source: hosted
+    version: "5.0.6"
   process_run:
     dependency: "direct main"
     description:
@@ -1995,10 +2003,10 @@ packages:
     dependency: transitive
     description:
       name: sqlite3
-      sha256: "8765980411f9b6733534efe9d014fad0750fa649590598772c04692deb34886b"
+      sha256: "1ae2e821614e7b69628ecb64273e8bc5401b14ab166ee7ea0035c35bb136cbd7"
       url: "https://pub.dev"
     source: hosted
-    version: "3.9.1"
+    version: "3.9.2"
   sqlite3_flutter_libs:
     dependency: transitive
     description:
