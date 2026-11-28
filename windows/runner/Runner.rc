@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "dev.solsynth" "\0"
-            VALUE "FileDescription", "maid_kit" "\0"
+            VALUE "FileDescription", "MaidKit" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "maid_kit" "\0"
+            VALUE "InternalName", "MaidKit" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 dev.solsynth. All rights reserved." "\0"
-            VALUE "OriginalFilename", "maid_kit.exe" "\0"
-            VALUE "ProductName", "maid_kit" "\0"
+            VALUE "OriginalFilename", "MaidKit.exe" "\0"
+            VALUE "ProductName", "MaidKit" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END
