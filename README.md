@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <b>A cross-platform SSH server manager</b>
+  <b>A calm, cross-platform SSH server manager &amp; operations workspace</b>
 </p>
 
 <p align="center">
@@ -19,9 +19,13 @@
 
 ---
 
-MaidKit is a collection of tools used by LittleSheep when acting as a "maid" for servers (i.e., performing server maintenance). The goal is to provide a more convenient way to maintain servers that is non-intrusive — day-to-day management is 100% SSH-based, installing nothing on the server. The optional MaidCafe Cloud layer adds a small outbound-only daemon for fleet management, alarms, and push notifications — no inbound ports required.
+MaidKit is a collection of tools built by LittleSheep for acting as a "maid" to your servers. Day-to-day management is **100% SSH-based and non-intrusive**—nothing needs to be installed on your hosts. When you want fleet-wide metrics, alarms, and push notifications, the optional **MaidCafe Cloud** layer adds a lightweight, outbound-only daemon that requires zero open inbound ports.
 
-Built with Flutter, MaidKit runs on desktop and mobile platforms alike. Inspired by the [Island](https://github.com/Solsynth/HyperNet.Surface) project's desktop-native approach, it brings the same calm, functional philosophy to server administration. A browser build is available as well: it renders terminals with xterm3, reaches servers through MaidCafe daemons over WebSocket, and reads host statistics from those daemons over HTTP without opening an SSH connection — see [docs/WEB_SUPPORT.md](docs/WEB_SUPPORT.md) for what runs there and what does not.
+Built with Flutter and inspired by the [Island](https://github.com/Solsynth/HyperNet.Surface) project's desktop-native design, MaidKit runs across **macOS, Windows, Linux, iOS/iPadOS, Android, and the Web** (browser builds connect via MaidCafe daemons over WebSocket/HTTP—see [docs/WEB_SUPPORT.md](docs/WEB_SUPPORT.md)).
+
+<p align="center">
+  <img src="docs/images/dashboard.png" width="760" alt="MaidKit Dashboard">
+</p>
 
 ---
 
@@ -38,121 +42,70 @@ Built with Flutter, MaidKit runs on desktop and mobile platforms alike. Inspired
 
 ## Features
 
-### Servers
+### Workspace & Terminal
+
+- **Unified Tab & Split-Pane Workspace**: Browser-style single tab bar with drag-and-drop tabs, split panes, an inline command palette launcher, and automatic workspace layout restoration on relaunch
+- **MaidTerm (`libghostty-vt`) & Web `xterm3`**: Fast native terminal rendering on desktop and mobile, with `xterm3` on the web, OSC 52 clipboard sync, keyword highlighting, cursor animation, `Ctrl+Shift` copy/paste/select-all mode, and custom color schemes
+- **tmux Control Mode**: Automatically detects running tmux sessions on a host, lets you choose which session to attach, and supports nested splits, pane resizing, and sudo prompt autofill
+
+### Server Management
 
 | Feature | Description |
 |---------|-------------|
-| Dashboard | Grid of server cards with live status, latency (network and SSH round-trip), load, memory, and uptime; reorder via context menu, organize into groups, tag, and customize with environment variables; pin runtimes and watched processes for a realtime multi-server overview |
-| Activity | Real-time performance charts (CPU, memory, network, disk), backed by MaidCafe history when the daemon is installed |
-| Terminal | Full SSH terminal with split panes, drag-and-drop tabs, command palette, right-click menu, OSC 52 clipboard support, and terminal color schemes |
-| File Management | Dual-pane SFTP browser with drag-and-drop transfers, in-app editor, and keyboard shortcuts (copy/cut/paste, rename, refresh, search, delete); a browser build browses the remote pane through the MaidCafe daemon's file API, including roots the daemon writes as root through `maidkit-priv` |
-| Processes | List and kill running processes; pin and watch processes with usage history (realtime via the MaidCafe daemon) |
-| Services | Systemd unit management (start/stop/enable/disable) |
-| Web Servers | nginx and Caddy configuration management |
-| Crontab | Edit scheduled tasks |
-| Packages | Package management (apt, dnf, and more) |
-| Firewall | UFW, firewalld, nftables, and iptables management |
-| Port Forwarding | Local and remote tunnel configuration with saved presets that auto-start on connect |
-| Proxy | Reach hosts through a per-server HTTP CONNECT or SOCKS5 proxy |
-| Jump Host | Reach a server through another managed server |
-| Databases | PostgreSQL, MySQL, and MariaDB: engine inspection, logical backups and restores, quick maintenance, and pgBackRest |
-| Tailscale | Connect over your tailnet with an embedded node — no Tailscale app required |
+| **Dashboard** | Live server cards showing status, network/SSH latency, load, memory, uptime, and MaidCafe health score; organize with groups, tags, environment variables, and pinned runtimes or watched processes |
+| **Connections** | Connect via SSH, local/remote **Serial** ports, or **MaidCafe**-only routes; supports jump hosts, per-server HTTP CONNECT / SOCKS5 proxies, local/remote port forwarding presets, and an embedded **Tailscale** node (macOS/Linux) |
+| **Activity & Processes** | Real-time CPU, memory, network, and disk charts plus a live process manager with process pinning, termination, and daemon-backed history |
+| **File Management** | Dual-pane SFTP browser with drag-and-drop transfers (including recursive folder uploads as a single task), built-in syntax-highlighted editor, keyboard shortcuts, and MaidCafe file API support on Web |
+| **System & Web Services** | Manage `systemd` units, `nginx` / `Caddy` configs, `crontab` jobs, packages (`apt`, `dnf`, etc.), and firewalls (`UFW`, `firewalld`, `nftables`, `iptables`) |
+| **Databases** | Inspect PostgreSQL, MySQL, and MariaDB engines, run logical backups and restores, perform quick maintenance, and manage `pgBackRest` |
 
-### MaidCafe Cloud
+### Containers & Projects
 
-- Sign in with a Solarpass account and select a workspace
-- One-flow daemon setup: MaidKit probes the server over SSH, installs the MaidCafe daemon, and registers it in the workspace automatically
-- The daemon runs on its own — MaidKit does not need to stay open — and only connects outbound, so no extra ports are opened to the internet
-- Fleet view with per-daemon live metrics (load, swap, disk, network) streamed over SSE in real time
-- Reusable action scripts with template variables, working directory, run-as user, environment, and per-action timeout
-- Native host operations through the daemon: container start/stop/restart/pause/kill/remove, process kill, systemd unit actions, and compose project actions — the container, process, systemd, and deployment views route through the daemon when it is installed (SSH stays the fallback), so these work from anywhere via the cloud relay, not just from a workstation SSH session
-- Scheduled jobs on the daemon: cron or `@every` intervals targeting actions and native ops, with failure notifications and a full audit trail
-- Container log tracking: the daemon tails running containers to disk and streams the delta over SSE, so logs are inspectable without an SSH session
-- Optional cloud log upload (opt-in because logs may contain sensitive data), persisted in the workspace with retention; daemon-side regex log alerts surface `daemon.log_alert` notifications with cooldowns
-- Hot reload: the daemon watches its config and fragment files, answers `systemctl reload` (SIGHUP), and exposes a redacted read + safe-subset patch API (`GET`/`PATCH /api/v1/config`) — config saves apply without a service restart
-- Alarm thresholds evaluated locally by the daemon, surfaced as notifications
-- Audit log with invocation provenance and captured output; clear and filter
-- API credentials for CI/CD, scoped to daemons, hosts, and actions; the cloud webhook relay delivers invocations to daemons that poll the cloud
-- Push notifications via Firebase (APNs/FCM) and the in-app Metoer feed
+- **Docker & Podman**: Start, stop, restart, pause, kill, and remove containers; view live stats, inspect details, tail logs, manage images, and update/recreate containers in one tap
+- **Managed Compose Stacks**: Scan and register compose projects with the MaidCafe daemon to update individual stacks—or all stacks on a server—with live streaming output in the shared task terminal (runs on the daemon so it never interrupts if you close the page)
+- **Projects Catalog**: Group compose stacks, web servers, and containers into deployment projects with TOML import and export
 
-### Containers
+### MaidCafe & MaidFlow Ecosystem (Optional)
 
-- Docker and Podman container management
-- Start, stop, restart, pause, kill, and remove containers
-- Inspect, live stats, and log tails per container, and an update badge that pulls the image the container was created from — plus a one-tap recreate for compose-managed containers
-- Managed compose stacks: a scan assigns the projects on a host to its daemon (from a starting point you choose), and they then appear as projects in the container list, with the directory the daemon runs compose in and how many of their containers are up. The registry is the only source of those rows — the app keeps no copy of where a project lives — and a project row updates that whole stack, while the tab's header updates every managed stack on the server, one at a time. An update runs as a task on the daemon, so the app streams its output into the shared task terminal with the stage it is on and a cancel — and hides it, or loses the page, without the update stopping: a pull takes minutes, and the run belongs to the daemon
-- Compose project grouping with detail view (per-service status, merged logs, lifecycle actions)
-- Container image management
-- Runtime installation assistance
+- **[MaidCafe](https://github.com/Solsynth/MaidCafe) Daemon & Cloud**: One-flow SSH setup installs an outbound-only Go daemon (or an SSH `stdio` daemon with no listening port at all) that scores host health locally, streams fleet metrics over SSE, and runs native host operations without opening inbound ports
+- **Automation, Logs & Monitoring**: Reusable immutable action scripts, `cron` / `@every` scheduled jobs, container log tailing with regex alerts, image update checks, local alarm thresholds, hot-reloading configuration, and a full audit log
+- **Browser Terminal & File API**: Opt-in WebSocket terminal (with NAT cloud relay) and `os.Root`-confined File API (plus `maidkit-priv` for privileged nginx/Caddy configs) so Web builds work without SSH
+- **CI/CD with [MaidFlow](https://github.com/Solsynth/MaidFlow)**: Trigger MaidCafe actions directly from GitHub Actions (`Solsynth/MaidFlow@v2`) using scoped cloud credentials in `relay` mode or over an SSH/Tailscale tunnel in `direct` mode, plus push notifications via Firebase (APNs/FCM) and the in-app Metoer feed
 
-### Projects
+### Snippets, AI Agent & Local MCP
 
-- Deployment project catalog
-- Group compose stacks, web servers, and containers
-- Import and export as TOML
+- **Snippets**: Create reusable shell scripts and run them across one or more connected servers with live streaming output
+- **AI Agent**: Chat with an AI operator (bring your own provider or use Solar Network AI) with model auto-discovery, reasoning effort control, `@` mentions, file/screenshot/log attachments, MCP tools, reusable skills, and an approval review mode before commands execute
+- **Local MCP Server**: Expose MaidKit's SSH servers, snippets, and skills to Claude Desktop or any Model Context Protocol client
 
-### Snippets
+### Security & Personalization
 
-- Create and edit reusable shell scripts
-- Execute on one or more connected servers
-- Streaming output with progress tracking
-
-### Agent
-
-- Chat with an AI agent that can operate your servers through tools
-- Bring your own AI provider or use Solar Network AI
-- MCP servers and reusable skills extend the agent's toolset
-- Auto-discover models from your AI providers
-- Proposed actions require approval (review mode) before they run
-- Choose the model's reasoning effort from the composer
-- Attach files, screenshots and pasted logs to a message
-- Conversation history is stored on-device, outside the vault
-
-### Local MCP Server
-
-- Expose MaidKit's SSH servers, snippets, and skills to other agents on this machine through a local Model Context Protocol server
-- Connect from Claude Desktop or any MCP client
-
-### Security
-
-- AES-GCM 256-bit encrypted credential vault
-- PBKDF2 key derivation (310,000 iterations)
-- Biometric unlock support
-- Optional per-vault cloud sync over encrypted blobs (Solar Network)
-- Encrypted backup archives (.mkb)
-
-### Settings
-
-- Theme (system/light/dark), accent color, and workspace background image
-- Language (English / 简体中文)
-- Terminal font, color scheme, cursor animation, and keyword highlighting
-- Connect on startup
-- Hide server addresses when screen sharing or recording
-- Metrics refresh intervals
-- Tailscale sign-in and connection settings
-- MaidCafe cloud endpoint configuration (self-hosted clouds supported)
-- Cloud sync per vault, import and export of server connections
-- Update release channel and check for updates via Solsynth Express
-- Windows updates install unattended: the installer closes MaidKit, replaces
-  the files, and relaunches the new build without a single wizard page
+- **Encrypted Vault**: AES-GCM 256-bit encryption with PBKDF2 (310,000 iterations), biometric unlock, `.mkb` encrypted backups, and optional per-vault encrypted cloud sync via Solar Network
+- **Import, Export & Keygen**: Import connections from OpenSSH config and other formats, export configurations, and generate SSH keys or credentials in-app
+- **Calm Customization & Updates**: System/light/dark themes, accent colors, workspace backgrounds, English / 简体中文 UI, screen-share privacy mode (hides server addresses), What's New changelog sheet, and Solsynth Express updates (with unattended Windows installer & portable zip builds)
 
 ---
 
 ## Getting Started
 
-### Prerequisites
+### Downloads
 
-- [Flutter SDK](https://flutter.dev) installed (SDK ^3.12.2)
-- For iOS App Store archives, install Zig 0.16.0 for the vendored Ghostty
-  terminal library:
+Prebuilt releases for desktop and mobile are available on [solsynth.dev](https://solsynth.dev/zh/products/maid-kit#download).
+
+### Building from Source
+
+#### Prerequisites
+
+- [Flutter SDK](https://flutter.dev) (Dart SDK `^3.12.2`)
+- **iOS App Store archives**: Install Zig `0.16.0` for the vendored Ghostty terminal library:
   ```bash
   brew install zig@0.16
   ```
-- For Windows development, install [NASM](https://www.nasm.us) (required by `webcrypto` native assets):
+- **Windows**: Install [NASM](https://www.nasm.us) (required by `webcrypto` native assets):
   ```powershell
   winget install NASM.NASM
   ```
-- For Linux development, install additional dependencies:
+- **Linux**: Install desktop build dependencies:
   ```bash
   sudo apt-get update -y
   sudo apt-get install -y \
@@ -163,37 +116,42 @@ Built with Flutter, MaidKit runs on desktop and mobile platforms alike. Inspired
     libnotify-dev
   ```
 
-### Running the App
+#### Run & Build
 
 ```bash
 # Install dependencies
 flutter pub get
 
+# Generate routes and Drift database code (when annotations or schema change)
+dart run build_runner build
+
+# Format, analyze, and test
+dart format lib test
+flutter analyze
+flutter test
+
 # Run in debug mode
 flutter run
 
-# Build release version
+# Build a release bundle
 flutter build <platform>
 ```
 
-### Linux AppImage
+<details>
+<summary>Platform-specific packaging notes (Linux AppImage &amp; iOS IPA)</summary>
 
-Bundle a self-contained AppImage for Linux after building the release bundle:
+**Linux AppImage**
+
+Pack the x64 release bundle with desktop entry and run helpers into `MaidKit-x86_64.AppImage`:
 
 ```bash
 flutter build linux
 bash buildtools/build-appimage.sh
 ```
 
-The script packs the x64 release bundle with the desktop entry and run helpers
-into `MaidKit-x86_64.AppImage`.
+**iOS App Store Archive**
 
-### iOS App Store Archive
-
-The bundled Ghostty terminal library is compiled from source for iOS so the
-binary is linked by Apple's linker and includes the encryption metadata
-required by App Store Connect. After installing `zig@0.16`, the build hook
-selects it automatically when creating an IPA:
+The bundled Ghostty terminal library is compiled from source on iOS so it is linked by Apple's linker and includes `LC_ENCRYPTION_INFO_64`. With `zig@0.16` installed, the build hook selects it automatically:
 
 ```bash
 flutter clean
@@ -201,38 +159,21 @@ flutter pub get
 flutter build ipa
 ```
 
-The build stops if the generated Ghostty framework lacks
-`LC_ENCRYPTION_INFO_64`, preventing an invalid IPA from being produced.
-
-### Development
-
-After changing route annotations or Drift schema:
-
-```bash
-dart run build_runner build
-```
-
-Run checks before committing:
-
-```bash
-dart format lib test
-flutter analyze
-flutter test
-```
+</details>
 
 ---
 
 ## Architecture
 
-Features are flat and live directly under `lib/<feature>/`. The app uses:
+Features are flat and live directly under `lib/<feature>/`:
 
-- **Riverpod** for state management with `ConsumerWidget` for reactive views
-- **auto_route** for declarative nested navigation
+- **Riverpod + `flutter_hooks`** for reactive state management
+- **`auto_route`** for declarative nested navigation inside workspace tabs
 - **Drift** for local SQLite persistence
-- **dartssh2** for SSH connections
-- **island_ui_foundation** for the desktop window frame
+- **`dartssh2`** for SSH connections, plus HTTP/SSE/WebSocket for MaidCafe daemons
+- **`island_ui_foundation`** for the desktop window frame
 
-See [docs/architecture.md](./docs/architecture.md) for the full architecture guide.
+See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the full architecture guide.
 
 ---
 
@@ -246,7 +187,7 @@ See [docs/architecture.md](./docs/architecture.md) for the full architecture gui
 | **Database** | Drift (SQLite) |
 | **SSH** | dartssh2 |
 | **Encryption** | cryptography (AES-GCM, PBKDF2) |
-| **Terminal** | MaidTerm (libghostty-vt) on native platforms, xterm3 on the web |
+| **Terminal** | MaidTerm (`libghostty-vt`) on native platforms, `xterm3` on Web |
 | **Tailscale** | tailscale (embedded node, macOS/Linux) |
 | **Ping** | dart_ping |
 | **Firebase** | Cloud Messaging push (APNs/FCM), Analytics |
@@ -258,7 +199,7 @@ See [docs/architecture.md](./docs/architecture.md) for the full architecture gui
 
 ## Contributing
 
-Contributions are welcome! Please feel free to submit issues or pull requests.
+Contributions are welcome! Please read our [Code of Conduct](./CODE_OF_CONDUCT.md) and feel free to submit issues or pull requests.
 
 ---
 
