@@ -98,6 +98,27 @@ class TerminalWorkingDirectoryTracker {
   }
 }
 
+/// Visibility of a workspace tab, shared by all the panes in that tab.
+class TerminalViewportVisibility extends InheritedWidget {
+  const TerminalViewportVisibility({
+    super.key,
+    required this.visible,
+    required super.child,
+  });
+
+  final bool visible;
+
+  static bool of(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<TerminalViewportVisibility>()
+          ?.visible ??
+      true;
+
+  @override
+  bool updateShouldNotify(TerminalViewportVisibility oldWidget) =>
+      oldWidget.visible != visible;
+}
+
 /// A terminal emulator instance attached to one remote shell.
 ///
 /// The adapter owns emulator-specific state and rendering. SSH transport code

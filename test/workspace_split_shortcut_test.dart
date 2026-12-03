@@ -12,12 +12,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:island_ui_foundation/island_ui_foundation.dart';
+import 'package:maidterm/maidterm.dart' as maidterm;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:maid_kit/agent/agent_selection.dart';
 import 'package:maid_kit/agent/conversation_store.dart';
 import 'package:maid_kit/data/local/app_database.dart';
+import 'package:maid_kit/servers/maidterm_session_adapter.dart';
 import 'package:maid_kit/servers/server_providers.dart';
 import 'package:maid_kit/servers/tabs_screen.dart';
 import 'package:maid_kit/servers/ssh_connection_manager.dart';
@@ -285,7 +287,10 @@ void main() {
   /// The workspace opens on the dashboard tab, which never splits, so the
   /// shortcut tests start on a content tab — here a terminal, the case the
   /// chord exists for.
-  void openContentTab(ProviderContainer container, _KeyHostAdapter adapter) {
+  void openContentTab(
+    ProviderContainer container,
+    TerminalSessionAdapter adapter,
+  ) {
     container.read(terminalTabsProvider.notifier).state = TerminalTabsState(
       tabs: [
         WorkspaceTab(
@@ -335,6 +340,44 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     }
   }
+
+  testWidgets('terminal link detection follows its tab, not pane focus', (
+    tester,
+  ) async {
+    final adapter = MaidTermSessionAdapter(cursorAnimationEnabled: false);
+    addTearDown(adapter.dispose);
+    final container = await pumpWindow(tester);
+    openContentTab(container, adapter);
+    await tester.pumpAndSettle();
+    final tabs = container.read(terminalTabsProvider.notifier);
+    final terminalTab = container.read(terminalTabsProvider).selectedTabId!;
+    final view = find.byType(maidterm.TerminalView, skipOffstage: false);
+    maidterm.LinkSettings links() =>
+        tester.widget<maidterm.TerminalView>(view).linkSettings;
+    final configured = links();
+    expect(configured.types, contains(maidterm.LinkType.custom));
+    expect(configured.rules, isNotEmpty);
+
+    tabs.splitSelectedTab(SessionSplitAxis.horizontal);
+    await tester.pumpAndSettle();
+    expect(
+      container.read(terminalTabsProvider).selectedTab!.focusedPaneId,
+      isNot('pane-1'),
+    );
+    expect(links(), configured);
+    final state = tester.state(view);
+
+    tabs.openEmptyTab();
+    await tester.pumpAndSettle();
+    expect(links().types, isEmpty);
+    expect(tester.state(view), same(state));
+    adapter.write(Uint8List.fromList(utf8.encode('ERROR while hidden\r\n')));
+    tabs.select(terminalTab);
+    await tester.pumpAndSettle();
+    expect(links(), configured);
+    expect(tester.state(view), same(state));
+    expect(adapter.dumpHistory(), contains('ERROR while hidden'));
+  });
 
   testWidgets(
     'Cmd+D splits right and Shift+Cmd+D splits below',

@@ -391,20 +391,27 @@ class MaidTermSessionAdapter implements TerminalSessionAdapter {
           : const maidterm.HyperlinkTheme(),
     );
 
-    Widget terminal = maidterm.TerminalView(
-      key: _terminalViewKey,
-      controller: _controller,
-      // The adapter owns the node so [unfocus] can release focus from the
-      // toolbar, whose button the renderer never sees.
-      focusNode: readOnly ? null : _focusNode,
-      scrollController: _scrollController,
-      autofocus: autofocus && !readOnly,
-      showKeyboard: !readOnly,
-      onKeyEvent: effectiveKeyEvent,
-      linkSettings: _keywordHighlightEnabled
-          ? _buildKeywordLinkSettings()
-          : const maidterm.LinkSettings(detectFilePaths: false),
-      theme: theme,
+    final links = _keywordHighlightEnabled
+        ? _buildKeywordLinkSettings()
+        : const maidterm.LinkSettings(detectFilePaths: false);
+    Widget terminal = Builder(
+      builder: (context) => maidterm.TerminalView(
+        key: _terminalViewKey,
+        controller: _controller,
+        // The adapter owns the node so [unfocus] can release focus from the
+        // toolbar, whose button the renderer never sees.
+        focusNode: readOnly ? null : _focusNode,
+        scrollController: _scrollController,
+        autofocus: autofocus && !readOnly,
+        showKeyboard: !readOnly,
+        onKeyEvent: effectiveKeyEvent,
+        // MaidTerm scans visible rows for idle link styles on new output.
+        // Re-enable the scan on return with the current buffer and viewport.
+        linkSettings: TerminalViewportVisibility.of(context)
+            ? links
+            : const maidterm.LinkSettings(types: {}),
+        theme: theme,
+      ),
     );
     // Both live and read-only surfaces get the gate: a read-only log viewer
     // with select-to-copy floods clipboard managers exactly the same way.

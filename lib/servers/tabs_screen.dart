@@ -1426,7 +1426,7 @@ class _AnimatedPaneTabContent extends StatelessWidget {
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOut,
           offset: active ? Offset.zero : const Offset(0.02, 0),
-          child: child,
+          child: TerminalViewportVisibility(visible: active, child: child),
         ),
       ),
     ),
