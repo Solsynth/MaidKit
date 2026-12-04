@@ -3,10 +3,12 @@ import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import 'package:maid_kit/platform/platform_support.dart';
 import 'package:maid_kit/shared/presentation/maidkit_alert.dart';
 import 'package:maid_kit/shared/services/package_info_provider.dart';
 import 'package:maid_kit/theme.dart';
@@ -53,6 +55,7 @@ class _VaultGateState extends ConsumerState<VaultGate>
 
   bool _busy = false;
   bool _blankPasswordAttempted = false;
+  bool _biometricAutoPrompted = false;
   int _vaultGeneration = 0;
   Timer? _autoSyncTimer;
   bool _autoSyncing = false;
@@ -121,6 +124,25 @@ class _VaultGateState extends ConsumerState<VaultGate>
     ref.invalidate(vaultExistsProvider);
   }
 
+  /// Shows the biometric prompt at startup on mobile, where reaching the
+  /// password field means defeating the on-screen keyboard first.
+  ///
+  /// Prompts once per locked view: a cancelled scan leaves the password field
+  /// (autofocused and already selected) as the manual path, and the small
+  /// fingerprint button in that field re-arms the prompt. Only the startup
+  /// view schedules this, because a mobile app that was merely backgrounded
+  /// should not demand a scan on every resume.
+  void _maybeAutoPromptBiometrics() {
+    if (!isMobilePlatform || _biometricAutoPrompted || _unlocked || _busy) {
+      return;
+    }
+    _biometricAutoPrompted = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _unlocked || _busy) return;
+      unawaited(_unlockWithBiometrics(silent: true));
+    });
+  }
+
   void _scheduleBlankPasswordUnlock({
     required bool hasVault,
     required String? activeFile,
@@ -184,6 +206,23 @@ class _VaultGateState extends ConsumerState<VaultGate>
     }
   }
 
+  /// Pressing Enter (or the main button) with an empty password cannot unlock
+  /// a vault, so when biometric unlock is armed it wakes the biometric prompt
+  /// instead of submitting a doomed attempt. Typing a password submits as
+  /// before.
+  void _primarySubmit(bool hasVault) {
+    if (_busy) return;
+    if (_password.text.isEmpty) {
+      final enabled =
+          ref.read(biometricUnlockEnabledProvider).asData?.value ?? false;
+      if (enabled && !kIsWeb) {
+        unawaited(_unlockWithBiometrics());
+        return;
+      }
+    }
+    unawaited(_submit(hasVault));
+  }
+
   Future<void> _submit(bool exists) async {
     if (_busy) return;
     setState(() {
@@ -239,7 +278,7 @@ class _VaultGateState extends ConsumerState<VaultGate>
     }
   }
 
-  Future<void> _unlockWithBiometrics() async {
+  Future<void> _unlockWithBiometrics({bool silent = false}) async {
     if (_busy) return;
     setState(() {
       _error = null;
@@ -254,7 +293,12 @@ class _VaultGateState extends ConsumerState<VaultGate>
         unawaited(_autoSync());
       }
     } catch (error) {
-      if (mounted) setState(() => _error = _friendlyError(error));
+      // A cancelled or failed automatic scan is not an error worth showing
+      // on mobile: the password field is already focused as the manual path,
+      // and re-prompting right away would just re-show the same dialog.
+      if (mounted && !(silent && isMobilePlatform)) {
+        setState(() => _error = _friendlyError(error));
+      }
     } finally {
       if (mounted && !_unlocked) setState(() => _busy = false);
     }
@@ -383,6 +427,7 @@ class _VaultGateState extends ConsumerState<VaultGate>
     final theme = Theme.of(context);
     final packageInfo = ref.watch(packageInfoProvider);
     final showBiometricUnlock = biometricEnabled.asData?.value ?? false;
+    final showBiometricUnlockFailed = !biometricEnabled.hasValue;
     final isCloudDownload =
         cloudConfiguration.asData?.value?.pendingDownload == true;
 
@@ -423,276 +468,288 @@ class _VaultGateState extends ConsumerState<VaultGate>
                     ),
                   ),
                 ),
-                data: (hasVault) => Scaffold(
-                  body: SafeArea(
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        LayoutBuilder(
-                          builder: (context, constraints) => SingleChildScrollView(
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                minHeight: constraints.maxHeight,
-                              ),
-                              child: Center(
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: 420,
-                                  ),
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(24),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        Center(
-                                          child: ClipRRect(
-                                            borderRadius: BorderRadius.circular(
-                                              MaidKitRadius.lg,
-                                            ),
-                                            child: Image.asset(
-                                              'assets/icons/icon.png',
-                                              width: 72,
-                                              height: 72,
-                                              errorBuilder: (_, _, _) =>
-                                                  Container(
-                                                    width: 72,
-                                                    height: 72,
-                                                    alignment: Alignment.center,
-                                                    color: theme
-                                                        .colorScheme
-                                                        .surfaceContainerHighest,
-                                                    child: Icon(
-                                                      Symbols.lock,
-                                                      size: 36,
+                data: (hasVault) {
+                  if (hasVault &&
+                      (biometricEnabled.asData?.value ?? false) &&
+                      !showBiometricUnlockFailed) {
+                    _maybeAutoPromptBiometrics();
+                  }
+                  return Scaffold(
+                    body: SafeArea(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          LayoutBuilder(
+                            builder: (context, constraints) => SingleChildScrollView(
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minHeight: constraints.maxHeight,
+                                ),
+                                child: Center(
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 420,
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(24),
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          Center(
+                                            child: ClipRRect(
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                    MaidKitRadius.lg,
+                                                  ),
+                                              child: Image.asset(
+                                                'assets/icons/icon.png',
+                                                width: 72,
+                                                height: 72,
+                                                errorBuilder: (_, _, _) =>
+                                                    Container(
+                                                      width: 72,
+                                                      height: 72,
+                                                      alignment:
+                                                          Alignment.center,
                                                       color: theme
                                                           .colorScheme
-                                                          .primary,
+                                                          .surfaceContainerHighest,
+                                                      child: Icon(
+                                                        Symbols.lock,
+                                                        size: 36,
+                                                        color: theme
+                                                            .colorScheme
+                                                            .primary,
+                                                      ),
                                                     ),
-                                                  ),
+                                              ),
                                             ),
                                           ),
-                                        ),
-                                        const SizedBox(height: 20),
-                                        Text(
-                                          hasVault
-                                              ? 'vaultUnlockTitle'.tr()
-                                              : isCloudDownload
-                                              ? 'vaultDownloadedTitle'.tr()
-                                              : 'vaultCreateTitle'.tr(),
-                                          style: theme.textTheme.headlineSmall
-                                              ?.copyWith(
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                          textAlign: TextAlign.center,
-                                        ),
-                                        const SizedBox(height: 8),
-                                        Text(
-                                          hasVault
-                                              ? 'vaultUnlockSubtitle'.tr()
-                                              : isCloudDownload
-                                              ? 'vaultDownloadedSubtitle'.tr()
-                                              : 'vaultCreateSubtitle'.tr(),
-                                          style: theme.textTheme.bodyMedium
-                                              ?.copyWith(
-                                                color: theme
-                                                    .colorScheme
-                                                    .onSurfaceVariant,
-                                              ),
-                                          textAlign: TextAlign.center,
-                                        ),
-                                        const SizedBox(height: 24),
-                                        if (browserVault)
-                                          // A browser has exactly one vault
-                                          // and cannot switch files, so there
-                                          // is nothing to pick: show it as a
-                                          // static label.
-                                          Row(
-                                            children: [
-                                              Icon(
-                                                Symbols.lock,
-                                                size: 18,
-                                                color: theme
-                                                    .colorScheme
-                                                    .onSurfaceVariant,
-                                              ),
-                                              const SizedBox(width: 8),
-                                              Expanded(
-                                                child: Text(
-                                                  activeVaultLabel,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
+                                          const SizedBox(height: 20),
+                                          Text(
+                                            hasVault
+                                                ? 'vaultUnlockTitle'.tr()
+                                                : isCloudDownload
+                                                ? 'vaultDownloadedTitle'.tr()
+                                                : 'vaultCreateTitle'.tr(),
+                                            style: theme.textTheme.headlineSmall
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.w600,
                                                 ),
-                                              ),
-                                            ],
-                                          )
-                                        else if (vaultFiles.isNotEmpty) ...[
-                                          DropdownButtonFormField<String>(
-                                            key: ValueKey(activeFile),
-                                            initialValue: activeFile,
-                                            isExpanded: true,
-                                            decoration: InputDecoration(
-                                              labelText: 'vaultSelectLabel'
-                                                  .tr(),
-                                            ),
-                                            onChanged: _busy
-                                                ? null
-                                                : (value) {
-                                                    if (value != null) {
-                                                      _selectVault(value);
-                                                    }
-                                                  },
-                                            items: [
-                                              for (final path in vaultFiles)
-                                                DropdownMenuItem(
-                                                  value: path,
+                                            textAlign: TextAlign.center,
+                                          ),
+                                          const SizedBox(height: 8),
+                                          Text(
+                                            hasVault
+                                                ? 'vaultUnlockSubtitle'.tr()
+                                                : isCloudDownload
+                                                ? 'vaultDownloadedSubtitle'.tr()
+                                                : 'vaultCreateSubtitle'.tr(),
+                                            style: theme.textTheme.bodyMedium
+                                                ?.copyWith(
+                                                  color: theme
+                                                      .colorScheme
+                                                      .onSurfaceVariant,
+                                                ),
+                                            textAlign: TextAlign.center,
+                                          ),
+                                          const SizedBox(height: 24),
+                                          if (browserVault)
+                                            // A browser has exactly one vault
+                                            // and cannot switch files, so there
+                                            // is nothing to pick: show it as a
+                                            // static label.
+                                            Row(
+                                              children: [
+                                                Icon(
+                                                  Symbols.lock,
+                                                  size: 18,
+                                                  color: theme
+                                                      .colorScheme
+                                                      .onSurfaceVariant,
+                                                ),
+                                                const SizedBox(width: 8),
+                                                Expanded(
                                                   child: Text(
-                                                    vaultLabels[path] ??
-                                                        ref
-                                                            .read(
-                                                              vaultFileStorageProvider,
-                                                            )
-                                                            .fileName(path),
+                                                    activeVaultLabel,
                                                     overflow:
                                                         TextOverflow.ellipsis,
                                                   ),
                                                 ),
-                                            ],
-                                          ),
-                                        ],
-                                        if (hasVault || isCloudDownload) ...[
-                                          const SizedBox(height: 12),
-                                          TextField(
-                                            controller: _password,
-                                            obscureText: true,
-                                            autofocus: true,
-                                            enabled: !_busy,
-                                            onSubmitted: (_) =>
-                                                _submit(hasVault),
-                                            decoration: InputDecoration(
-                                              labelText: 'vaultPasswordLabel'
-                                                  .tr(),
-                                              suffix: showBiometricUnlock
-                                                  ? SizedBox(
-                                                      height: 26,
-                                                      width: 26,
-                                                      child: Center(
-                                                        child: IconButton(
-                                                          icon: const Icon(
-                                                            Symbols.fingerprint,
+                                              ],
+                                            )
+                                          else if (vaultFiles.isNotEmpty) ...[
+                                            DropdownButtonFormField<String>(
+                                              key: ValueKey(activeFile),
+                                              initialValue: activeFile,
+                                              isExpanded: true,
+                                              decoration: InputDecoration(
+                                                labelText: 'vaultSelectLabel'
+                                                    .tr(),
+                                              ),
+                                              onChanged: _busy
+                                                  ? null
+                                                  : (value) {
+                                                      if (value != null) {
+                                                        _selectVault(value);
+                                                      }
+                                                    },
+                                              items: [
+                                                for (final path in vaultFiles)
+                                                  DropdownMenuItem(
+                                                    value: path,
+                                                    child: Text(
+                                                      vaultLabels[path] ??
+                                                          ref
+                                                              .read(
+                                                                vaultFileStorageProvider,
+                                                              )
+                                                              .fileName(path),
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                          ],
+                                          if (hasVault || isCloudDownload) ...[
+                                            const SizedBox(height: 12),
+                                            TextField(
+                                              controller: _password,
+                                              obscureText: true,
+                                              autofocus: true,
+                                              enabled: !_busy,
+                                              onSubmitted: (_) =>
+                                                  _primarySubmit(hasVault),
+                                              decoration: InputDecoration(
+                                                labelText: 'vaultPasswordLabel'
+                                                    .tr(),
+                                                suffix: showBiometricUnlock
+                                                    ? SizedBox(
+                                                        height: 26,
+                                                        width: 26,
+                                                        child: Center(
+                                                          child: IconButton(
+                                                            icon: const Icon(
+                                                              Symbols
+                                                                  .fingerprint,
+                                                            ),
+                                                            onPressed: _busy
+                                                                ? null
+                                                                : _unlockWithBiometrics,
+                                                            tooltip:
+                                                                'vaultBiometricAction'
+                                                                    .tr(),
+                                                            constraints:
+                                                                const BoxConstraints(),
+                                                            padding: .zero,
+                                                            iconSize: 20,
                                                           ),
-                                                          onPressed: _busy
-                                                              ? null
-                                                              : _unlockWithBiometrics,
-                                                          tooltip:
-                                                              'vaultBiometricAction'
-                                                                  .tr(),
-                                                          constraints:
-                                                              const BoxConstraints(),
-                                                          padding: .zero,
-                                                          iconSize: 20,
                                                         ),
-                                                      ),
-                                                    )
-                                                  : null,
-                                            ),
-                                          ),
-                                        ],
-                                        if (_error != null)
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                              top: 12,
-                                            ),
-                                            child: Text(
-                                              _error!,
-                                              style: TextStyle(
-                                                color: theme.colorScheme.error,
+                                                      )
+                                                    : null,
                                               ),
                                             ),
-                                          ),
-                                        const SizedBox(height: 16),
-                                        FilledButton(
-                                          onPressed: _busy
-                                              ? null
-                                              : hasVault
-                                              ? () => _submit(true)
-                                              : isCloudDownload
-                                              ? () => _submit(false)
-                                              : _openCreatePage,
-                                          child: _busy
-                                              ? const SizedBox(
-                                                  height: 18,
-                                                  width: 18,
-                                                  child:
-                                                      CircularProgressIndicator(
-                                                        strokeWidth: 2,
-                                                      ),
-                                                )
-                                              : Text(
-                                                  hasVault
-                                                      ? 'vaultUnlockAction'.tr()
-                                                      : isCloudDownload
-                                                      ? 'vaultDownloadedAction'
-                                                            .tr()
-                                                      : 'vaultAddAction'.tr(),
+                                          ],
+                                          if (_error != null)
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                top: 12,
+                                              ),
+                                              child: Text(
+                                                _error!,
+                                                style: TextStyle(
+                                                  color:
+                                                      theme.colorScheme.error,
                                                 ),
-                                        ),
-                                        const SizedBox(height: 8),
-                                        if (vaultFileImportSupported)
-                                          OutlinedButton.icon(
+                                              ),
+                                            ),
+                                          const SizedBox(height: 16),
+                                          FilledButton(
                                             onPressed: _busy
                                                 ? null
-                                                : _openVaultFile,
-                                            icon: const Icon(
-                                              Symbols.folder_open,
-                                            ),
-                                            label: Text(
-                                              'vaultOpenFileAction'.tr(),
-                                            ),
+                                                : hasVault
+                                                ? () => _primarySubmit(true)
+                                                : isCloudDownload
+                                                ? () => _submit(false)
+                                                : _openCreatePage,
+                                            child: _busy
+                                                ? const SizedBox(
+                                                    height: 18,
+                                                    width: 18,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                          strokeWidth: 2,
+                                                        ),
+                                                  )
+                                                : Text(
+                                                    hasVault
+                                                        ? 'vaultUnlockAction'
+                                                              .tr()
+                                                        : isCloudDownload
+                                                        ? 'vaultDownloadedAction'
+                                                              .tr()
+                                                        : 'vaultAddAction'.tr(),
+                                                  ),
                                           ),
-                                        if (hasVault && browserVault) ...[
-                                          const SizedBox(height: 4),
-                                          TextButton.icon(
-                                            onPressed: _busy
-                                                ? null
-                                                : _resetBrowserVault,
-                                            icon: const Icon(
-                                              Symbols.delete_forever_rounded,
+                                          const SizedBox(height: 8),
+                                          if (vaultFileImportSupported)
+                                            OutlinedButton.icon(
+                                              onPressed: _busy
+                                                  ? null
+                                                  : _openVaultFile,
+                                              icon: const Icon(
+                                                Symbols.folder_open,
+                                              ),
+                                              label: Text(
+                                                'vaultOpenFileAction'.tr(),
+                                              ),
                                             ),
-                                            label: Text(
-                                              'vaultResetBrowserAction'.tr(),
+                                          if (hasVault && browserVault) ...[
+                                            const SizedBox(height: 4),
+                                            TextButton.icon(
+                                              onPressed: _busy
+                                                  ? null
+                                                  : _resetBrowserVault,
+                                              icon: const Icon(
+                                                Symbols.delete_forever_rounded,
+                                              ),
+                                              label: Text(
+                                                'vaultResetBrowserAction'.tr(),
+                                              ),
                                             ),
-                                          ),
+                                          ],
                                         ],
-                                      ],
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 8,
-                          child: Center(
-                            child: packageInfo.maybeWhen(
-                              data: (info) => Text(
-                                'Build ${info.version}+${info.buildNumber}',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 8,
+                            child: Center(
+                              child: packageInfo.maybeWhen(
+                                data: (info) => Text(
+                                  'Build ${info.version}+${info.buildNumber}',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
                                 ),
+                                orElse: () => const SizedBox.shrink(),
                               ),
-                              orElse: () => const SizedBox.shrink(),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
             ),
     );

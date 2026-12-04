@@ -35,6 +35,13 @@ bool get isApplePlatform =>
 String get platformPathSeparator =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.windows ? r'\' : '/';
 
+/// Phone/tablet operating systems: the platforms where the vault gate is the
+/// first screen and the password field is awkward to reach.
+bool get isMobilePlatform =>
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS);
+
 /// `Platform.operatingSystem`, with the browser reported as `web`.
 String get operatingSystemName => kIsWeb ? 'web' : Platform.operatingSystem;
 
