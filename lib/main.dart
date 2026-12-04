@@ -13,6 +13,7 @@ import 'app.dart';
 import 'servers/window_state_preferences.dart';
 import 'servers/window_placement.dart';
 import 'shared/presentation/app_scaffold.dart';
+import 'shared/presentation/tray_manager.dart';
 import 'shared/presentation/window_chrome.dart';
 import 'shared/services/english_translations.dart';
 import 'servers/server_providers.dart';
@@ -175,6 +176,21 @@ Future<void> main(List<String> args) async {
     MaidKitWindowStateListener.onAppClose(
       () => container.read(terminalTabsProvider.notifier).saveSnapshotNow(),
     );
+    // The tray entry is always present on desktop: it brings back a window
+    // parked by close-to-tray and offers the only clean exit while the
+    // window is hidden. The close-to-tray preference is applied before the
+    // widget tree runs, so the very first close already parks the window.
+    isMaidKitCloseToTrayEnabled = await loadMaidKitCloseToTray();
+    if (isMaidKitCloseToTrayEnabled) {
+      try {
+        await windowManager.setPreventClose(true);
+      } catch (_) {
+        // A platform without the native close guard still honors the switch
+        // through the in-app close button.
+      }
+    }
+    await MaidKitTrayService.instance.initialize(MaidKitTrayListener());
+    windowManager.addListener(const MaidKitTrayWindowListener());
   }
 
   runApp(

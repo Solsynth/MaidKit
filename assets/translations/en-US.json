@@ -1998,6 +1998,8 @@
   "settingsUiScaleHint": "Adjust the size of the entire MaidKit window and its contents.",
   "settingsWindowOpacity": "Window opacity",
   "settingsWindowOpacityHint": "Adjust the transparency of the entire desktop window.",
+  "settingsCloseToTray": "Close to tray",
+  "settingsCloseToTrayHint": "Keep MaidKit running in the system tray when the window is closed, so terminals and MCP sessions stay alive.",
   "settingsWorkspace": "Workspace",
   "settingsWorkspaceChooseHint": "Choose a workspace",
   "snippetsDangerous": "Dangerous",

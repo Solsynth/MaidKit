@@ -26,6 +26,7 @@ import 'package:maid_kit/agent/billing_service.dart';
 import 'package:maid_kit/agent/personality_service.dart';
 import 'package:maid_kit/shared/presentation/app_scaffold.dart';
 import 'package:maid_kit/shared/presentation/tab_navigator.dart';
+import 'package:maid_kit/shared/presentation/tray_manager.dart';
 import 'package:maid_kit/shared/presentation/update_settings_section.dart';
 import 'package:maid_kit/shared/services/app_icon_service.dart';
 import 'package:maid_kit/theme.dart';
@@ -139,6 +140,7 @@ class SettingsPage extends HookConsumerWidget {
       transparentTerminalBackgroundEnabledProvider,
     );
     final windowOpacity = ref.watch(maidKitWindowOpacityProvider);
+    final closeToTray = ref.watch(maidKitCloseToTrayProvider);
     final activeVaultFile = ref.watch(activeVaultFileProvider);
     final vaultFiles = ref.watch(vaultFilesProvider);
     final vaultLabels = ref.watch(vaultLabelsProvider);
@@ -404,6 +406,16 @@ class SettingsPage extends HookConsumerWidget {
                                   ),
                                 ],
                               ),
+                            ),
+                            SwitchListTile(
+                              contentPadding: _sectionTilePadding,
+                              title: const Text('settingsCloseToTray').tr(),
+                              subtitle: const Text(
+                                'settingsCloseToTrayHint',
+                              ).tr(),
+                              value: closeToTray.asData?.value ?? false,
+                              onChanged: (enabled) =>
+                                  setMaidKitCloseToTray(ref, enabled),
                             ),
                           ],
                         ],

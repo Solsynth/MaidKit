@@ -50,6 +50,22 @@ const double kMaidKitTrafficLightInset = 78 + 8;
 /// have no OS window chrome to merge with, so they draw none.
 final desktopWindowProvider = Provider<bool>((ref) => isMaidKitDesktop);
 
+/// Whether closing the window parks it in the tray instead of quitting.
+///
+/// The persisted preference (`tray_manager.dart`) is mirrored in this plain
+/// flag so the close button, the tray service and the native close guard can
+/// all act without a provider scope in reach. Kept in step by
+/// [setMaidKitCloseToTray] and startup.
+bool isMaidKitCloseToTrayEnabled = false;
+
+/// Brings the desktop window back on screen after it was hidden — the tray
+/// icon's primary action. A no-op where there is no window.
+Future<void> showMaidKitWindow() async {
+  if (kIsWeb) return;
+  await windowManager.show();
+  await windowManager.focus();
+}
+
 /// Closes the desktop window without a visible teardown stall.
 ///
 /// On Windows, `windowManager.destroy()` only posts WM_QUIT; the window stays
@@ -61,10 +77,27 @@ final desktopWindowProvider = Provider<bool>((ref) => isMaidKitDesktop);
 /// Windows and macOS, so the geometry is flushed here while the isolate still
 /// runs — that is the only save the in-app close button gets. The flush is
 /// bounded so a stalled platform call cannot trap the app on a hidden window.
-Future<void> closeMaidKitWindow() async {
+///
+/// With close-to-tray on, the default call parks the window in the tray
+/// instead: the process, its terminals and its MCP sessions stay alive. Only
+/// the tray's Quit item passes `force`, which skips the park and quits for
+/// real — lifting the native close guard first so `destroy()` cannot be
+/// blocked by it.
+Future<void> closeMaidKitWindow({bool force = false}) async {
   // window_manager has no web implementation; the browser tab owns its own
   // lifetime, so there is no window to hide or destroy.
   if (kIsWeb) return;
+  if (!force && isMaidKitCloseToTrayEnabled) {
+    await windowManager.hide();
+    return;
+  }
+  if (force) {
+    try {
+      await windowManager.setPreventClose(false);
+    } catch (_) {
+      // No native close guard on this platform; nothing to lift.
+    }
+  }
   await windowManager.hide();
   await saveMaidKitWindowStateFromWindow().timeout(
     const Duration(milliseconds: 750),

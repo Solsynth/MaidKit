@@ -1997,6 +1997,8 @@
   "settingsUiScaleHint": "调整 MaidKit 整个窗口及其内容的大小。",
   "settingsWindowOpacity": "窗口不透明度",
   "settingsWindowOpacityHint": "调整整个桌面窗口的透明度。",
+  "settingsCloseToTray": "关闭到托盘",
+  "settingsCloseToTrayHint": "关闭窗口时保留 MaidKit 在系统托盘中运行，让终端与 MCP 会话保持活跃。",
   "settingsWorkspace": "工作区",
   "settingsWorkspaceChooseHint": "选择工作区",
   "snippetsDangerous": "危险",
