@@ -18,6 +18,7 @@ import 'package:maid_kit/servers/server_models.dart';
 import 'package:maid_kit/servers/server_providers.dart';
 import 'package:maid_kit/servers/session_lookup.dart';
 import 'package:maid_kit/servers/ssh_connection_manager.dart';
+import 'package:maid_kit/servers/tab_visibility.dart';
 import 'package:maid_kit/shared/presentation/ansi_log_view.dart';
 import 'package:maid_kit/shared/presentation/deploy_terminal.dart';
 import 'package:maid_kit/shared/presentation/icon_label_tab.dart';
@@ -50,7 +51,8 @@ class ContainerDetailPage extends ConsumerStatefulWidget {
       _ContainerDetailPageState();
 }
 
-class _ContainerDetailPageState extends ConsumerState<ContainerDetailPage> {
+class _ContainerDetailPageState extends ConsumerState<ContainerDetailPage>
+    with TabVisibilityAware<ContainerDetailPage> {
   ContainerInspectDetail? _inspect;
   Object? _inspectError;
   var _loadingInspect = false;
@@ -191,7 +193,7 @@ class _ContainerDetailPageState extends ConsumerState<ContainerDetailPage> {
   void _startRefreshTimer(Duration interval) {
     _refreshTimer?.cancel();
     _refreshTimer = Timer.periodic(interval, (_) {
-      if (!mounted) return;
+      if (!mounted || !tabVisible) return;
       final live = _daemon;
       if ((live == null || live.isClosed) &&
           !_connected(ref.read(sessionsProvider).asData?.value)) {

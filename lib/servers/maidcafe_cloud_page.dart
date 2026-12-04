@@ -23,6 +23,7 @@ import 'maidcafe_metoer.dart';
 import 'maidcafe_service.dart';
 import 'server_providers.dart';
 import 'solarpass_device_code_dialog.dart';
+import 'tab_visibility.dart';
 
 /// Desktop workspace page for the MaidCafe cloud: Solarpass account and
 /// workspace selection, daemon registration (the one-time `[daemon]` config
@@ -41,7 +42,7 @@ class MaidCafeCloudPage extends ConsumerStatefulWidget {
 }
 
 class _MaidCafeCloudPageState extends ConsumerState<MaidCafeCloudPage>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, TabVisibilityAware<MaidCafeCloudPage> {
   static const _daemonsOp = 'daemons';
   static const _credentialsOp = 'credentials';
 
@@ -87,10 +88,16 @@ class _MaidCafeCloudPageState extends ConsumerState<MaidCafeCloudPage>
     super.dispose();
   }
 
+  @override
+  void onTabVisibilityChanged(bool visible) {
+    // Fresh daemon records on return, instead of waiting out the 60 s poll.
+    if (visible) _refreshCloudData();
+  }
+
   /// Re-fetches the daemon records (last-seen) and each daemon's metric
   /// history, reported health and actions from the cloud.
   void _refreshCloudData() {
-    if (!mounted) return;
+    if (!mounted || !tabVisible) return;
     final workspaceId = _effectiveWorkspaceId;
     if (workspaceId == null) return;
     ref.invalidate(maidCafeDaemonsProvider(workspaceId));

@@ -14,6 +14,7 @@ import 'activity_models.dart';
 import 'server_providers.dart';
 import 'maidcafe_stream.dart';
 import 'maidcafe_session_registry.dart';
+import 'tab_visibility.dart';
 
 enum _ActivityMetricSource { ssh, maidCafe }
 
@@ -38,7 +39,8 @@ class ActivityTab extends ConsumerStatefulWidget {
   ConsumerState<ActivityTab> createState() => _ActivityTabState();
 }
 
-class _ActivityTabState extends ConsumerState<ActivityTab> {
+class _ActivityTabState extends ConsumerState<ActivityTab>
+    with TabVisibilityAware<ActivityTab> {
   static const _historyLimit = 60;
 
   late final MaidCafeSessionRegistry _sessionRegistry;
@@ -143,10 +145,18 @@ class _ActivityTabState extends ConsumerState<ActivityTab> {
     _timer = Timer.periodic(widget.refreshInterval, (_) => _poll());
   }
 
+  @override
+  void onTabVisibilityChanged(bool visible) {
+    // The chart was frozen while the tab was hidden; poll at once instead
+    // of waiting out the whole interval.
+    if (visible) _poll();
+  }
+
   Future<void> _poll() async {
     if (!mounted ||
         !widget.connected ||
         _loading ||
+        !tabVisible ||
         !ref.read(serverMetricsEnabledProvider)) {
       return;
     }

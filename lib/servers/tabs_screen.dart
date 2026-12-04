@@ -1426,7 +1426,15 @@ class _AnimatedPaneTabContent extends StatelessWidget {
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOut,
           offset: active ? Offset.zero : const Offset(0.02, 0),
-          child: TerminalViewportVisibility(visible: active, child: child),
+          // Below the fade animations so they still run when the tab
+          // deactivates, but above the content: a hidden tab's tickers
+          // (spinners, progress bars, one-off animated builders) stop instead
+          // of ticking for nobody. See [TerminalViewportVisibility] for the
+          // same signal.
+          child: TickerMode(
+            enabled: active,
+            child: TerminalViewportVisibility(visible: active, child: child),
+          ),
         ),
       ),
     ),

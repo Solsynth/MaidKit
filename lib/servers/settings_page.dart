@@ -2667,9 +2667,12 @@ class _CloudAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => CircleAvatar(
+    // Decode to avatar size, not the file's original resolution: the
+    // CircleAvatar shows an 80-logical-pixel disc regardless of what the
+    // source image measures.
     foregroundImage: user.avatarUrl == null
         ? null
-        : NetworkImage(user.avatarUrl!),
+        : ResizeImage(NetworkImage(user.avatarUrl!), width: 192),
     child: Text(user.initials),
   );
 }

@@ -12,6 +12,7 @@ import 'maidcafe_service.dart';
 import 'maidcafe_stream.dart';
 import 'server_models.dart';
 import 'server_providers.dart';
+import 'tab_visibility.dart';
 
 /// Runtimes tab on the server detail page: per-runtime cards (configured
 /// daemon runtime list) with process summaries and Java JVM/GC detail, plus
@@ -924,7 +925,8 @@ class _WatchedHistory extends StatefulWidget {
   State<_WatchedHistory> createState() => _WatchedHistoryState();
 }
 
-class _WatchedHistoryState extends State<_WatchedHistory> {
+class _WatchedHistoryState extends State<_WatchedHistory>
+    with TabVisibilityAware<_WatchedHistory> {
   static const _refreshInterval = Duration(seconds: 15);
 
   late Future<List<ProcessHistorySample>> _future;
@@ -937,10 +939,17 @@ class _WatchedHistoryState extends State<_WatchedHistory> {
     // The daemon records a sample every runtimesInterval; refresh the
     // sparklines while the section stays expanded so the charts are live.
     _timer = Timer.periodic(_refreshInterval, (_) {
-      if (mounted) {
-        setState(() => _future = widget.fetchHistory(widget.name));
-      }
+      if (!mounted || !tabVisible) return;
+      setState(() => _future = widget.fetchHistory(widget.name));
     });
+  }
+
+  @override
+  void onTabVisibilityChanged(bool visible) {
+    // The sparklines were frozen while the tab was hidden; refetch at once.
+    if (visible && mounted) {
+      setState(() => _future = widget.fetchHistory(widget.name));
+    }
   }
 
   @override

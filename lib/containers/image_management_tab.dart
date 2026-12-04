@@ -19,6 +19,7 @@ import 'package:maid_kit/servers/maidcafe_session_registry.dart';
 import 'package:maid_kit/servers/maidcafe_stream.dart';
 import 'package:maid_kit/servers/server_models.dart';
 import 'package:maid_kit/servers/server_providers.dart';
+import 'package:maid_kit/servers/tab_visibility.dart';
 import 'package:maid_kit/shared/presentation/app_context_menu.dart';
 import 'package:maid_kit/shared/presentation/empty_state.dart';
 import 'package:maid_kit/shared/presentation/maidkit_alert.dart';
@@ -46,7 +47,8 @@ class ImageManagementTab extends ConsumerStatefulWidget {
   ConsumerState<ImageManagementTab> createState() => _ImageManagementTabState();
 }
 
-class _ImageManagementTabState extends ConsumerState<ImageManagementTab> {
+class _ImageManagementTabState extends ConsumerState<ImageManagementTab>
+    with TabVisibilityAware<ImageManagementTab> {
   AsyncValue<List<ImageEnvironment>> _environments = const AsyncValue.data([]);
   Timer? _refreshTimer;
   var _loading = false;
@@ -112,7 +114,18 @@ class _ImageManagementTabState extends ConsumerState<ImageManagementTab> {
 
   void _startRefreshTimer() {
     _refreshTimer?.cancel();
-    _refreshTimer = Timer.periodic(widget.refreshInterval, (_) => _load());
+    _refreshTimer = Timer.periodic(widget.refreshInterval, (_) {
+      // The tab keeps its poll while hidden behind another one; skip the
+      // work and refresh when the tab returns.
+      if (!tabVisible) return;
+      _load();
+    });
+  }
+
+  @override
+  void onTabVisibilityChanged(bool visible) {
+    // Fresh listings on return, instead of waiting out a whole interval.
+    if (visible) _load();
   }
 
   Future<void> _load({bool force = false}) async {

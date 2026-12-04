@@ -33,6 +33,7 @@ import 'server_models.dart';
 import 'server_providers.dart';
 import 'session_lookup.dart';
 import 'systemd_tab.dart';
+import 'tab_visibility.dart';
 import 'terminal_tabs_provider.dart';
 import 'web_server_tab.dart';
 
@@ -54,7 +55,8 @@ class ServerDetailPage extends ConsumerStatefulWidget {
   ConsumerState<ServerDetailPage> createState() => _ServerDetailPageState();
 }
 
-class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
+class _ServerDetailPageState extends ConsumerState<ServerDetailPage>
+    with TabVisibilityAware<ServerDetailPage> {
   static const _processesTabIndex = 1;
   static const _runtimesTabIndex = 2;
   static const _tabCount = 13;
@@ -152,7 +154,18 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
 
   void _startRefreshTimer(Duration interval) {
     _refreshTimer?.cancel();
-    _refreshTimer = Timer.periodic(interval, (_) => _refresh());
+    _refreshTimer = Timer.periodic(interval, (_) {
+      // The page keeps polling while its tab is hidden behind another one;
+      // skip the work and refresh when the tab returns.
+      if (!tabVisible) return;
+      _refresh();
+    });
+  }
+
+  @override
+  void onTabVisibilityChanged(bool visible) {
+    // Fresh numbers on return, instead of waiting out a whole interval.
+    if (visible) unawaited(_refresh());
   }
 
   /// Whether a failed daemon read can fall back to SSH here. The daemon leads

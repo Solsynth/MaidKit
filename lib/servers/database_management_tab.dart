@@ -21,6 +21,7 @@ import 'server_models.dart';
 import 'server_providers.dart';
 import 'session_lookup.dart';
 import 'systemd_models.dart';
+import 'tab_visibility.dart';
 
 /// Live database health snapshot plus rates derived from the previous one.
 typedef _DatabaseMetrics = ({
@@ -50,7 +51,8 @@ class DatabaseManagementTab extends ConsumerStatefulWidget {
       _DatabaseManagementTabState();
 }
 
-class _DatabaseManagementTabState extends ConsumerState<DatabaseManagementTab> {
+class _DatabaseManagementTabState extends ConsumerState<DatabaseManagementTab>
+    with TabVisibilityAware<DatabaseManagementTab> {
   AsyncValue<DatabaseInspectionResult> _result = const AsyncValue.loading();
   DatabaseEngine? _engine;
   final _backupDirectory = TextEditingController();
@@ -222,8 +224,14 @@ class _DatabaseManagementTabState extends ConsumerState<DatabaseManagementTab> {
     );
   }
 
+  @override
+  void onTabVisibilityChanged(bool visible) {
+    // Fresh cards on return, instead of waiting out the 10 s tick.
+    if (visible) unawaited(_onMetricsTick());
+  }
+
   Future<void> _onMetricsTick() async {
-    if (!mounted || !widget.connected) return;
+    if (!mounted || !widget.connected || !tabVisible) return;
     if (_metricsSseActive) {
       final silence = DateTime.now().difference(_lastMetricsEvent);
       final timeoutSeconds = _metricsSseIntervalSeconds * 3 >= 15

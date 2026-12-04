@@ -33,6 +33,10 @@ import 'shared/services/analytics_service.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // The app shows avatars and a handful of UI assets; the 100 MiB default
+  // ImageCache only invites keeping full-resolution decodes alive. Cap the
+  // byte budget so stray images evict instead of accumulating.
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 32 << 20;
   // Each selected vault uses its own SQLite file and executor. Drift's debug
   // warning is type-based, so it cannot distinguish these independent files.
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;

@@ -38,9 +38,10 @@ class CloudAccountButton extends ConsumerWidget {
           : CircleAvatar(
               radius: 12,
               backgroundColor: scheme.primaryContainer,
+              // Decode to button size, not the source image's resolution.
               foregroundImage: avatarUrl == null
                   ? null
-                  : NetworkImage(avatarUrl),
+                  : ResizeImage(NetworkImage(avatarUrl), width: 96),
               child: Text(
                 user.initials,
                 style: theme.textTheme.labelMedium?.copyWith(

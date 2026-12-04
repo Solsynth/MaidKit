@@ -9,6 +9,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:maid_kit/theme.dart';
 import 'server_models.dart';
 import 'server_providers.dart';
+import 'tab_visibility.dart';
 import 'terminal_key_bar.dart';
 import 'terminal_session_adapter.dart';
 import 'terminal_tabs_provider.dart';
@@ -90,7 +91,8 @@ class _TerminalStatusBar extends ConsumerStatefulWidget {
   ConsumerState<_TerminalStatusBar> createState() => _TerminalStatusBarState();
 }
 
-class _TerminalStatusBarState extends ConsumerState<_TerminalStatusBar> {
+class _TerminalStatusBarState extends ConsumerState<_TerminalStatusBar>
+    with TabVisibilityAware<_TerminalStatusBar> {
   static const _pingInterval = Duration(seconds: 5);
 
   Timer? _pingTimer;
@@ -111,7 +113,9 @@ class _TerminalStatusBarState extends ConsumerState<_TerminalStatusBar> {
   }
 
   Future<void> _measureLatency() async {
-    if (_measuringLatency) return;
+    // A latency probe runs an exec on the session; a tab hidden behind
+    // another one does not need a live number (see [TabVisibilityAware]).
+    if (!tabVisible || _measuringLatency) return;
     _measuringLatency = true;
     try {
       final latency = await ref
@@ -121,6 +125,13 @@ class _TerminalStatusBarState extends ConsumerState<_TerminalStatusBar> {
     } finally {
       _measuringLatency = false;
     }
+  }
+
+  @override
+  void onTabVisibilityChanged(bool visible) {
+    // A fresh reading as soon as the terminal returns, instead of waiting
+    // out the whole interval with a stale pill.
+    if (visible) _measureLatency();
   }
 
   @override

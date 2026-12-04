@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:maid_kit/theme.dart';
 
+import 'tab_visibility.dart';
 import 'terminal_session_adapter.dart';
 
 /// Overlays a small hint above the terminal cursor when the session can
@@ -31,7 +32,8 @@ class TerminalSudoAutofillHint extends StatefulWidget {
       _TerminalSudoAutofillHintState();
 }
 
-class _TerminalSudoAutofillHintState extends State<TerminalSudoAutofillHint> {
+class _TerminalSudoAutofillHintState extends State<TerminalSudoAutofillHint>
+    with TabVisibilityAware<TerminalSudoAutofillHint> {
   static const _pollInterval = Duration(milliseconds: 200);
 
   Timer? _timer;
@@ -42,9 +44,20 @@ class _TerminalSudoAutofillHintState extends State<TerminalSudoAutofillHint> {
     super.initState();
     _reason = widget.adapter.sudoAutofillReady;
     _timer = Timer.periodic(_pollInterval, (_) {
+      // A hidden terminal's prompt state cannot change from the user's side;
+      // skip the resync while the tab is behind another one.
+      if (!tabVisible) return;
       final next = widget.adapter.sudoAutofillReady;
       if (next != _reason) setState(() => _reason = next);
     });
+  }
+
+  @override
+  void onTabVisibilityChanged(bool visible) {
+    // Resync on return; the poll was paused while the tab was hidden.
+    if (!visible || !mounted) return;
+    final next = widget.adapter.sudoAutofillReady;
+    if (next != _reason) setState(() => _reason = next);
   }
 
   @override

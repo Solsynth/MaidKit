@@ -17,6 +17,7 @@ import 'package:maid_kit/servers/server_connection_actions.dart';
 import 'package:maid_kit/servers/server_models.dart';
 import 'package:maid_kit/servers/server_providers.dart';
 import 'package:maid_kit/servers/ssh_connection_manager.dart';
+import 'package:maid_kit/servers/tab_visibility.dart';
 import 'package:maid_kit/shared/presentation/ansi_log_view.dart';
 import 'package:maid_kit/shared/presentation/icon_label_tab.dart';
 import 'package:maid_kit/shared/presentation/tab_navigator.dart';
@@ -49,7 +50,8 @@ class ComposeDetailPage extends ConsumerStatefulWidget {
   ConsumerState<ComposeDetailPage> createState() => _ComposeDetailPageState();
 }
 
-class _ComposeDetailPageState extends ConsumerState<ComposeDetailPage> {
+class _ComposeDetailPageState extends ConsumerState<ComposeDetailPage>
+    with TabVisibilityAware<ComposeDetailPage> {
   List<ServerContainer>? _containers;
   Object? _containersError;
   var _loadingContainers = false;
@@ -137,7 +139,7 @@ class _ComposeDetailPageState extends ConsumerState<ComposeDetailPage> {
   void _startRefreshTimer(Duration interval) {
     _refreshTimer?.cancel();
     _refreshTimer = Timer.periodic(interval, (_) {
-      if (!mounted) return;
+      if (!mounted || !tabVisible) return;
       if (!_connected(ref.read(sessionsProvider).asData?.value)) return;
       unawaited(_loadContainers());
     });
