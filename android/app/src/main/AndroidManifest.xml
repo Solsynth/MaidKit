@@ -2,6 +2,9 @@
     <!-- Android 13+ runtime notifications for MaidCafe cloud pushes
          (flutter_local_notifications); the FCM permission prompt covers it. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- System installer hand-off for the built-in app updater
+         (solsynth_express). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
