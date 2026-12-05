@@ -14,7 +14,7 @@ AppUpdatesURL=https://github.com/Solsynth/MaidKit/releases
 AppCopyright=Copyright © 2026 dev.solsynth
 VersionInfoVersion={#FullVersion}
 UninstallDisplayName=MaidKit
-UninstallDisplayIcon={app}\maid_kit.exe
+UninstallDisplayIcon={app}\MaidKit.exe
 
 DefaultDirName={commonpf}\MaidKit
 ; Reuse the directory of an existing installation so unattended updates
@@ -51,26 +51,26 @@ Type: files; Name: "{commonprograms}\(Default)\{cm:UninstallProgram,MaidKit}.lnk
 Type: dirifempty; Name: "{commonprograms}\(Default)"
 
 [Icons]
-Name: "{group}\MaidKit"; Filename: "{app}\maid_kit.exe"; IconFilename: "{app}\maid_kit.exe"
+Name: "{group}\MaidKit"; Filename: "{app}\MaidKit.exe"; IconFilename: "{app}\MaidKit.exe"
 Name: "{group}\{cm:UninstallProgram,MaidKit}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\MaidKit"; Filename: "{app}\maid_kit.exe"; Tasks: desktopicon
+Name: "{autodesktop}\MaidKit"; Filename: "{app}\MaidKit.exe"; Tasks: desktopicon
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Run]
-Filename: "{app}\maid_kit.exe"; Description: "Launch MaidKit"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\MaidKit.exe"; Description: "Launch MaidKit"; Flags: nowait postinstall skipifsilent
 ; The updater runs this installer with /SILENT, and Setup closes the running
 ; MaidKit through the Restart Manager before replacing its files. Nothing is
 ; left on screen afterwards and RestartApplications cannot bring MaidKit back
 ; (Flutter's Windows runner never calls RegisterApplicationRestart), so relaunch
 ; the installed build with the original, non-elevated user token.
-Filename: "{app}\maid_kit.exe"; Flags: nowait runasoriginaluser skipifnotsilent
+Filename: "{app}\MaidKit.exe"; Flags: nowait runasoriginaluser skipifnotsilent
 
 ; Stop every MaidKit engine before removing files locked by Flutter/WebView2.
 
 [UninstallRun]
-Filename: "{sys}\taskkill.exe"; Parameters: "/F /T /IM maid_kit.exe"; Flags: runhidden waituntilterminated skipifdoesntexist
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /T /IM MaidKit.exe"; Flags: runhidden waituntilterminated skipifdoesntexist
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{userappdata}\dev.solsynth\MaidKit"
