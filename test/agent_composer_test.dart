@@ -178,6 +178,45 @@ void main() {
     expect(controller.text, 'check nginx\n');
   });
 
+  testWidgets('Enter confirms a Latin IME composition before sending', (
+    tester,
+  ) async {
+    var sends = 0;
+    final controller = TextEditingController();
+    await pumpComposer(tester, controller: controller, onSubmit: () => sends++);
+    await tester.tap(find.byType(TextField));
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: 'hello',
+        selection: TextSelection.collapsed(offset: 5),
+        composing: TextRange(start: 0, end: 5),
+      ),
+    );
+    await tester.pump();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(sends, 0);
+    expect(controller.text, 'hello');
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(sends, 0);
+    expect(controller.text, 'hello');
+
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: 'hello',
+        selection: TextSelection.collapsed(offset: 5),
+      ),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(sends, 1);
+  });
+
   testWidgets('a working turn queues instead of sending, and offers stop', (
     tester,
   ) async {
@@ -267,6 +306,43 @@ void main() {
       expect(find.byIcon(Symbols.dns), findsOneWidget);
       // Enter took the resource instead of sending the message.
       expect(find.byType(TextField), findsOneWidget);
+    });
+
+    testWidgets('Enter does not take a resource during composition', (
+      tester,
+    ) async {
+      var sends = 0;
+      final controller = TextEditingController();
+      await pumpComposer(
+        tester,
+        controller: controller,
+        mentionCandidates: candidates,
+        onSubmit: () => sends++,
+      );
+      await tester.tap(find.byType(TextField));
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: '@db',
+          selection: TextSelection.collapsed(offset: 3),
+          composing: TextRange(start: 0, end: 3),
+        ),
+      );
+      await tester.pump();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(controller.text, '@db');
+      expect(sends, 0);
+
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: '@db',
+          selection: TextSelection.collapsed(offset: 3),
+        ),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(controller.text, '@db ');
     });
 
     testWidgets('Escape closes the menu and leaves the token alone', (

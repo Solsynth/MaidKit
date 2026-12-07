@@ -213,6 +213,14 @@ class _AgentComposerState extends State<AgentComposer> {
   /// key has to be claimed here rather than left to the field's own handling.
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final composing = widget.controller.value.composing;
+    if (event.logicalKey == LogicalKeyboardKey.enter &&
+        composing.isValid &&
+        !composing.isCollapsed) {
+      // Let the input method confirm its marked text before the composer
+      // handles Enter, Shift+Enter, or Enter in the resource menu.
+      return KeyEventResult.ignored;
+    }
     final matches = _mentionMatches;
     if (matches.isNotEmpty) {
       final key = event.logicalKey;
