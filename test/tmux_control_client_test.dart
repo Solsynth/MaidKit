@@ -83,6 +83,24 @@ void main() {
     await harness.dispose();
   });
 
+  test('only a new session greeting enables mouse support', () async {
+    final harness = _Harness();
+    addTearDown(harness.dispose);
+
+    final windows = harness.client.command('list-windows');
+    harness.feed(
+      '\x1bP1000p%begin 1 312 0\nmaidkit-new-session:\$2\n%end 1 312 0\n',
+    );
+    await pumpEventQueue();
+    expect(harness.written, "list-windows\nset-option -oq -t '\$2' mouse on\n");
+
+    harness.feed('%begin 1 313 0\n@0\n%end 1 313 0\n%begin 1 314 0\n');
+    harness.feed('%error 1 314 0\n');
+    expect((await windows).lines, ['@0']);
+    await pumpEventQueue();
+    expect(harness.client.isClosed, isFalse);
+  });
+
   test('a login banner and OSC before the DCS intro are skipped', () async {
     // What a real SSH shell produces: the host's motd, the echoed command, and
     // a shell-integration OSC all precede the intro, and the intro does not

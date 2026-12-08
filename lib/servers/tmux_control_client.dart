@@ -223,6 +223,10 @@ class TmuxControlClient {
   /// command line comfortably small for any host's line discipline.
   static const sendKeysChunkBytes = 256;
 
+  /// With `new-session -A -P`, tmux prints this only when it creates a session.
+  static const newSessionFormat = 'maidkit-new-session:#{session_id}';
+  static final _newSessionReply = RegExp(r'^maidkit-new-session:(\$\d+)$');
+
   static const _dcsIntro = '\x1bP1000p';
   static const _lineFeed = 0x0a;
   static const _escape = 0x1b;
@@ -421,7 +425,7 @@ class TmuxControlClient {
       }
     }
     if (!text.startsWith('%')) {
-      if (_openBlock == 0 || _attachBlock) return;
+      if (_openBlock == 0) return;
       _blockLines.add(text);
       return;
     }
@@ -520,6 +524,12 @@ class TmuxControlClient {
       // The attach is complete: tmux is accepting commands from now on, so the
       // ones held back can finally be written.
       _markReady();
+      if (!error && lines.length == 1) {
+        final sessionId = _newSessionReply.firstMatch(lines.single)?.group(1);
+        if (sessionId != null) {
+          command("set-option -oq -t '$sessionId' mouse on").ignore();
+        }
+      }
       return null;
     }
     final number = _completions.containsKey(reported) || _queue.isEmpty

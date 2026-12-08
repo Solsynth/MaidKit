@@ -481,7 +481,8 @@ class SshConnectionManager {
       proxy: proxy,
     );
     final command =
-        'exec ${_shellSingleQuote(tmuxPath)} -CC new-session -A -s '
+        'exec ${_shellSingleQuote(tmuxPath)} -CC new-session -A '
+        '-P -F ${_shellSingleQuote(TmuxControlClient.newSessionFormat)} -s '
         '${_shellSingleQuote(sessionName)}'
         '${initialDirectory == null || initialDirectory.trim().isEmpty ? '' : ' -c ${_shellSingleQuote(initialDirectory.trim())}'}\n';
     final shell = await _openShell(
