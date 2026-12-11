@@ -148,7 +148,7 @@ class _AgentComposerState extends State<AgentComposer> {
     final value = widget.controller.value;
     final selection = value.selection;
     ({int start, String query})? token;
-    if (selection.isValid && selection.isCollapsed) {
+    if (selection.isValid && selection.isCollapsed && !_composing) {
       final text = value.text;
       final caret = selection.baseOffset.clamp(0, text.length);
       var start = caret;
@@ -165,6 +165,16 @@ class _AgentComposerState extends State<AgentComposer> {
       _mentionToken = token;
       _mentionHighlight = 0;
     });
+  }
+
+  /// Whether the input method holds marked text the reader has not confirmed.
+  /// The keyboard is its own until it is: Enter confirms the composition, the
+  /// arrows walk its candidates, Escape drops it. A menu opened on letters that
+  /// may still change would list names for text that is not there yet, and
+  /// claiming those keys would rob the IME of them.
+  bool get _composing {
+    final composing = widget.controller.value.composing;
+    return composing.isValid && !composing.isCollapsed;
   }
 
   /// The candidates the open menu lists: the ones whose name or detail still
@@ -213,14 +223,7 @@ class _AgentComposerState extends State<AgentComposer> {
   /// key has to be claimed here rather than left to the field's own handling.
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    final composing = widget.controller.value.composing;
-    if (event.logicalKey == LogicalKeyboardKey.enter &&
-        composing.isValid &&
-        !composing.isCollapsed) {
-      // Let the input method confirm its marked text before the composer
-      // handles Enter, Shift+Enter, or Enter in the resource menu.
-      return KeyEventResult.ignored;
-    }
+    if (_composing) return KeyEventResult.ignored;
     final matches = _mentionMatches;
     if (matches.isNotEmpty) {
       final key = event.logicalKey;

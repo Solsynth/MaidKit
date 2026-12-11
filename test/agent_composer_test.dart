@@ -198,6 +198,8 @@ void main() {
     await tester.pump();
     expect(sends, 0);
     expect(controller.text, 'hello');
+    // The marked text is still the IME's: nothing confirmed it but the IME.
+    expect(controller.value.composing, const TextRange(start: 0, end: 5));
 
     await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -205,6 +207,7 @@ void main() {
     await tester.pump();
     expect(sends, 0);
     expect(controller.text, 'hello');
+    expect(controller.value.composing, const TextRange(start: 0, end: 5));
 
     tester.testTextInput.updateEditingValue(
       const TextEditingValue(
@@ -343,6 +346,121 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
       expect(controller.text, '@db ');
+      expect(sends, 0);
+    });
+
+    testWidgets('the menu waits for the composition to be confirmed', (
+      tester,
+    ) async {
+      final controller = TextEditingController();
+      await pumpComposer(
+        tester,
+        controller: controller,
+        mentionCandidates: candidates,
+      );
+      await tester.tap(find.byType(TextField));
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: '@db',
+          selection: TextSelection.collapsed(offset: 3),
+          composing: TextRange(start: 0, end: 3),
+        ),
+      );
+      await tester.pump();
+      // Letters the IME may still rewrite list nothing.
+      expect(find.text('db'), findsNothing);
+
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: '@db',
+          selection: TextSelection.collapsed(offset: 3),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('db'), findsOneWidget);
+    });
+
+    testWidgets('the arrows stay with the input method during composition', (
+      tester,
+    ) async {
+      final controller = TextEditingController();
+      await pumpComposer(
+        tester,
+        controller: controller,
+        mentionCandidates: candidates,
+      );
+      await tester.tap(find.byType(TextField));
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: '@db\nxyz',
+          selection: TextSelection.collapsed(offset: 3),
+          composing: TextRange(start: 0, end: 3),
+        ),
+      );
+      await tester.pump();
+
+      // The IME walks its candidates with the arrows, so the field moves the
+      // caret instead of the composer keeping the key for the menu.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(controller.selection.baseOffset, greaterThan(3));
+    });
+
+    testWidgets('Tab stays with the input method during composition', (
+      tester,
+    ) async {
+      final controller = TextEditingController();
+      await pumpComposer(
+        tester,
+        controller: controller,
+        mentionCandidates: candidates,
+      );
+      await tester.tap(find.byType(TextField));
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: '@db',
+          selection: TextSelection.collapsed(offset: 3),
+          composing: TextRange(start: 0, end: 3),
+        ),
+      );
+      await tester.pump();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(controller.text, '@db');
+    });
+
+    testWidgets('Escape during composition does not dismiss the menu', (
+      tester,
+    ) async {
+      final controller = TextEditingController();
+      await pumpComposer(
+        tester,
+        controller: controller,
+        mentionCandidates: candidates,
+      );
+      await tester.tap(find.byType(TextField));
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: '@db',
+          selection: TextSelection.collapsed(offset: 3),
+          composing: TextRange(start: 0, end: 3),
+        ),
+      );
+      await tester.pump();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: '@db',
+          selection: TextSelection.collapsed(offset: 3),
+        ),
+      );
+      await tester.pump();
+      // The IME dropped its own composition with Escape; the menu was never
+      // dismissed for this token, so it is there once the text is confirmed.
+      expect(find.text('db'), findsOneWidget);
     });
 
     testWidgets('Escape closes the menu and leaves the token alone', (
