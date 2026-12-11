@@ -459,7 +459,8 @@ class SshConnectionManager {
   /// The shell channel runs `tmux -CC new-session -A -s <sessionName>` with an
   /// allocated pty, which control mode requires; the session is created on
   /// first use and attached to on every later open, so a terminal survives its
-  /// transport.
+  /// transport. [enableMouse] applies to sessions this call creates, never to
+  /// one it merely attaches to.
   Future<TmuxSshSession> openTmuxControl(
     Server server,
     ServerCredential credential,
@@ -471,6 +472,7 @@ class SshConnectionManager {
     required String sessionName,
     String? initialDirectory,
     Map<String, String>? environment,
+    bool enableMouse = false,
   }) async {
     final client = await _createClient(
       server,
@@ -495,6 +497,7 @@ class SshConnectionManager {
     final control = TmuxControlClient(
       output: shell.stdout,
       write: (bytes) => shell.write(Uint8List.fromList(bytes)),
+      enableMouse: enableMouse,
       onClosed: (reason) {
         // The control client is gone. The tmux session may still be running on
         // the host — only detaching or killing ends it — so the pane is done

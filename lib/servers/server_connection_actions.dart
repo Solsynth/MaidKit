@@ -649,6 +649,7 @@ Future<bool> openTmuxTerminal(
       sessionName: name,
       initialDirectory: initialDirectory,
       environment: decodeEnvironmentMap(server.environment),
+      enableMouse: ref.read(tmuxMouseEnabledProvider),
     );
     await ref
         .read(terminalTabsProvider.notifier)

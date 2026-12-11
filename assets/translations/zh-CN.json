@@ -2373,6 +2373,8 @@
   "settingsTerminalTmuxHint": "让每个 SSH 与 MaidCafe 终端都在 tmux 会话中运行，从而在关闭标签页或连接中断后继续存活。需要主机已安装 tmux。",
   "settingsTerminalTmuxDetachOnClose": "关闭标签页时保留会话",
   "settingsTerminalTmuxDetachOnCloseHint": "关闭 tmux 终端时执行分离而不是结束会话。关闭此选项后，关闭标签页会结束该会话。",
+  "settingsTerminalTmuxMouse": "为新建的 tmux 会话启用鼠标",
+  "settingsTerminalTmuxMouseHint": "在 MaidKit 新建的 tmux 会话中开启鼠标上报，使 tmux 3.8 之前的版本也能用滚轮翻阅对话历史。你自行启动的会话不会被改动；在 tmux 3.8 及更高版本上，你设置的鼠标选项也会被保留。",
   "detailMoreSections": "更多板块",
   "activityDataSourceMaidCafeShort": "MaidCafe",
   "activityDataSourceSshShort": "SSH",
