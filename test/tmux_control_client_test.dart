@@ -7,11 +7,12 @@ import 'package:maid_kit/servers/tmux_control_client.dart';
 
 /// A control client wired to a hand-driven transport.
 class _Harness {
-  _Harness() {
+  _Harness({bool enableMouse = false}) {
     client = TmuxControlClient(
       output: _output.stream,
       write: writes.add,
       onClosed: closed.add,
+      enableMouse: enableMouse,
     );
     eventsSubscription = client.events.listen(events.add);
   }
@@ -81,6 +82,60 @@ void main() {
     expect((await windows).lines, ['@0\t0\tzsh\t1']);
     expect((await layout).lines, ['LAYOUT']);
     await harness.dispose();
+  });
+
+  test('a new session on tmux before 3.8 turns the mouse on', () async {
+    // The bug: older tmux leaves the mouse off, the wheel becomes arrow keys,
+    // and a full-screen agent cannot be scrolled. The greeting names the
+    // session and the version, and the write follows the effective value.
+    final harness = _Harness(enableMouse: true);
+    addTearDown(harness.dispose);
+
+    harness.feed(
+      '\x1bP1000p%begin 1 312 0\n'
+      'maidkit-new-session:\$2:3.2a\n%end 1 312 0\n',
+    );
+    await pumpEventQueue();
+    expect(harness.written, 'show-options -gv mouse\n');
+    harness.feed('%begin 1 313 0\noff\n%end 1 313 0\n');
+    await pumpEventQueue();
+    expect(
+      harness.written,
+      'show-options -gv mouse\nset-option -oq -t \'\$2\' mouse on\n',
+    );
+  });
+
+  test('a mouse value the user chose is left alone', () async {
+    // 3.8 turns the mouse on by default, so an off there is the user's own
+    // `set -g mouse off`; and an on needs no write on any version.
+    for (final reply in ['off', 'on']) {
+      final harness = _Harness(enableMouse: true);
+      addTearDown(harness.dispose);
+      harness.feed(
+        '\x1bP1000p%begin 1 312 0\n'
+        'maidkit-new-session:\$2:3.8\n%end 1 312 0\n',
+      );
+      await pumpEventQueue();
+      harness.feed('%begin 1 313 0\n$reply\n%end 1 313 0\n');
+      await pumpEventQueue();
+      expect(harness.written, 'show-options -gv mouse\n');
+    }
+  });
+
+  test('an attach never touches the mouse', () async {
+    // No greeting line means `new-session -A` found the session, so the
+    // mouse setting on the host stays exactly as it is.
+    final harness = _Harness(enableMouse: true);
+    addTearDown(harness.dispose);
+
+    final windows = harness.client.command('list-windows');
+    harness.feed('\x1bP1000p%begin 1 312 0\n%end 1 312 0\n');
+    await pumpEventQueue();
+    expect(harness.written, 'list-windows\n');
+    harness.feed('%begin 1 313 0\n@0\n%end 1 313 0\n');
+    expect((await windows).lines, ['@0']);
+    await pumpEventQueue();
+    expect(harness.client.isClosed, isFalse);
   });
 
   test('a login banner and OSC before the DCS intro are skipped', () async {

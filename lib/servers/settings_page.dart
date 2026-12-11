@@ -117,6 +117,7 @@ class SettingsPage extends HookConsumerWidget {
     final shortcutMode = ref.watch(terminalShortcutModeProvider);
     final keywordHighlightEnabled = ref.watch(keywordHighlightEnabledProvider);
     final sudoAutofillEnabled = ref.watch(sudoAutofillEnabledProvider);
+    final tmuxMouseEnabled = ref.watch(tmuxMouseEnabledProvider);
     final tmuxEnabled = ref.watch(tmuxEnabledProvider);
     final detachOnClose = ref.watch(detachOnCloseProvider);
     final terminalLightTheme = ref.watch(terminalLightThemeProvider);
@@ -575,6 +576,19 @@ class SettingsPage extends HookConsumerWidget {
                             value: detachOnClose,
                             onChanged: (enabled) => ref
                                 .read(detachOnCloseProvider.notifier)
+                                .setEnabled(enabled),
+                          ),
+                          const SizedBox(height: 8),
+                          SwitchListTile(
+                            key: const Key('settingsTerminalTmuxMouse'),
+                            contentPadding: _sectionTilePadding,
+                            title: const Text('settingsTerminalTmuxMouse').tr(),
+                            subtitle: const Text(
+                              'settingsTerminalTmuxMouseHint',
+                            ).tr(),
+                            value: tmuxMouseEnabled,
+                            onChanged: (enabled) => ref
+                                .read(tmuxMouseEnabledProvider.notifier)
                                 .setEnabled(enabled),
                           ),
                         ],

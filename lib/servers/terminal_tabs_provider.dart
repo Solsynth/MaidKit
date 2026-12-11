@@ -965,6 +965,7 @@ class TerminalTabsNotifier extends Notifier<TerminalTabsState> {
       tmuxPath: tmuxPath,
       sessionName: sessionName,
       environment: decodeEnvironmentMap(server.environment),
+      enableMouse: ref.read(tmuxMouseEnabledProvider),
     );
     await openTmux(
       server,

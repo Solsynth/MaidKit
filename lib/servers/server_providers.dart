@@ -1020,6 +1020,26 @@ class DetachOnCloseNotifier extends Notifier<bool> {
   }
 }
 
+/// Whether a tmux session MaidKit creates starts with mouse reporting on.
+///
+/// On by default: without it, tmux older than 3.8 leaves the mouse off, the
+/// wheel arrives as arrow keys, and a full-screen agent like Codex cannot be
+/// scrolled. Sessions MaidKit only attaches to are never touched.
+final tmuxMouseEnabledProvider =
+    NotifierProvider<TmuxMouseEnabledNotifier, bool>(
+      TmuxMouseEnabledNotifier.new,
+    );
+
+class TmuxMouseEnabledNotifier extends Notifier<bool> {
+  @override
+  bool build() => ref.read(tmuxSettingsProvider).tmuxMouseEnabled;
+
+  Future<void> setEnabled(bool value) async {
+    await ref.read(tmuxSettingsProvider).saveTmuxMouseEnabled(value);
+    state = value;
+  }
+}
+
 final privacySettingsProvider = Provider<PrivacySettings>(
   (ref) => InMemoryPrivacySettings(),
 );

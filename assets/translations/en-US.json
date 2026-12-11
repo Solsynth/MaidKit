@@ -2373,6 +2373,8 @@
   "settingsTerminalTmuxHint": "Open every SSH and MaidCafe terminal in a tmux session so it survives closing the tab or losing the connection. Needs tmux on the host.",
   "settingsTerminalTmuxDetachOnClose": "Keep sessions running when a tab closes",
   "settingsTerminalTmuxDetachOnCloseHint": "Closing a tmux terminal detaches from it instead of ending it. Turn this off to kill the session when its tab closes.",
+  "settingsTerminalTmuxMouse": "Enable mouse in new tmux sessions",
+  "settingsTerminalTmuxMouseHint": "Turns mouse reporting on in the tmux sessions MaidKit creates, so the wheel scrolls agent history on tmux older than 3.8. Sessions you started yourself are never touched, and on tmux 3.8 or later your own mouse setting is respected too.",
   "detailMoreSections": "More sections",
   "activityDataSourceMaidCafeShort": "MaidCafe",
   "activityDataSourceSshShort": "SSH",

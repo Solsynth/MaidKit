@@ -206,6 +206,7 @@ class TmuxControlClient {
     required Stream<Uint8List> output,
     required void Function(List<int> bytes) write,
     required void Function(String reason) onClosed,
+    this.enableMouse = false,
   }) : _writeSink = write,
        _closedHandler = onClosed {
     _subscription = output.listen(
@@ -222,6 +223,27 @@ class TmuxControlClient {
   /// newlines or control bytes have to be hex-encoded; the chunk keeps a single
   /// command line comfortably small for any host's line discipline.
   static const sendKeysChunkBytes = 256;
+
+  /// With `new-session -A -P`, tmux prints this only when it creates a session.
+  /// The version rides along because it decides what an `off` mouse means.
+  static const newSessionFormat =
+      'maidkit-new-session:#{session_id}:#{version}';
+  static final _newSessionReply = RegExp(
+    r'^maidkit-new-session:(\$\d+)(?::(\S*))?$',
+  );
+  static final _versionPattern = RegExp(r'^(\d+)\.(\d+)');
+
+  /// Whether a session this client creates starts with mouse reporting on.
+  final bool enableMouse;
+
+  /// tmux 3.8 turned the mouse on by default; older builds leave it off.
+  static bool _mouseOnByDefault(String? version) {
+    final match = _versionPattern.firstMatch(version ?? '');
+    if (match == null) return false;
+    final major = int.parse(match.group(1)!);
+    final minor = int.parse(match.group(2)!);
+    return major > 3 || (major == 3 && minor >= 8);
+  }
 
   static const _dcsIntro = '\x1bP1000p';
   static const _lineFeed = 0x0a;
@@ -421,7 +443,7 @@ class TmuxControlClient {
       }
     }
     if (!text.startsWith('%')) {
-      if (_openBlock == 0 || _attachBlock) return;
+      if (_openBlock == 0) return;
       _blockLines.add(text);
       return;
     }
@@ -520,6 +542,13 @@ class TmuxControlClient {
       // The attach is complete: tmux is accepting commands from now on, so the
       // ones held back can finally be written.
       _markReady();
+      if (!error && lines.length == 1) {
+        final match = _newSessionReply.firstMatch(lines.single);
+        final sessionId = match?.group(1);
+        if (sessionId != null && enableMouse) {
+          _enableMouseInNewSession(sessionId, match!.group(2));
+        }
+      }
       return null;
     }
     final number = _completions.containsKey(reported) || _queue.isEmpty
@@ -531,6 +560,24 @@ class TmuxControlClient {
       completer.complete(TmuxBlockEvent(number, lines, error));
     }
     return TmuxBlockEvent(number, lines, error);
+  }
+
+  /// Turns mouse reporting on for a session this client just created.
+  ///
+  /// The global value decides first. A new session inherits it, so `on` means
+  /// nothing is left to do, and on tmux 3.8+ — where `on` is the default — an
+  /// `off` can only be the user's own `set -g mouse off`, so it stays. Older
+  /// tmux defaults to `off`, which is exactly what this exists for; `-o` still
+  /// keeps a value the session itself already carries.
+  void _enableMouseInNewSession(String sessionId, String? version) {
+    command('show-options -gv mouse').then((block) {
+      if (block.error) return;
+      final value = block.lines.length == 1 ? block.lines.first.trim() : null;
+      if (value == 'on' || (value == 'off' && _mouseOnByDefault(version))) {
+        return;
+      }
+      command("set-option -oq -t '$sessionId' mouse on").ignore();
+    }).ignore();
   }
 
   TmuxEvent? _parseOutput(String rest, {required bool extended}) {
