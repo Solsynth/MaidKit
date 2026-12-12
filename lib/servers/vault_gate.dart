@@ -46,6 +46,7 @@ class VaultGate extends ConsumerStatefulWidget {
 class _VaultGateState extends ConsumerState<VaultGate>
     with WidgetsBindingObserver {
   final _password = TextEditingController();
+  final _passwordFocusNode = FocusNode();
   bool _unlocked = false;
 
   void _setUnlocked(bool value) {
@@ -76,6 +77,7 @@ class _VaultGateState extends ConsumerState<VaultGate>
     WidgetsBinding.instance.removeObserver(this);
     _autoSyncTimer?.cancel();
     _password.dispose();
+    _passwordFocusNode.dispose();
     super.dispose();
   }
 
@@ -122,6 +124,20 @@ class _VaultGateState extends ConsumerState<VaultGate>
         );
   void _retryVaultOpen() {
     ref.invalidate(vaultExistsProvider);
+  }
+
+  /// Puts the caret back in the password field after a failed attempt.
+  ///
+  /// `autofocus` only fires when the field is first inserted, but a busy
+  /// attempt disables it (`enabled: !_busy`), which drops that focus. Startup
+  /// hits this with the automatic blank-password probe, and a failed submit or
+  /// biometric scan does the same, so re-arm it once the gate is interactive.
+  void _focusPasswordField() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _unlocked || _busy) return;
+      final node = _passwordFocusNode;
+      if (!node.hasFocus) node.requestFocus();
+    });
   }
 
   /// Shows the biometric prompt at startup on mobile, where reaching the
@@ -202,6 +218,7 @@ class _VaultGateState extends ConsumerState<VaultGate>
           activeFile == ref.read(activeVaultFileProvider) &&
           !_unlocked) {
         setState(() => _busy = false);
+        _focusPasswordField();
       }
     }
   }
@@ -274,7 +291,10 @@ class _VaultGateState extends ConsumerState<VaultGate>
     } catch (error) {
       if (mounted) setState(() => _error = _friendlyError(error));
     } finally {
-      if (mounted && !_unlocked) setState(() => _busy = false);
+      if (mounted && !_unlocked) {
+        setState(() => _busy = false);
+        _focusPasswordField();
+      }
     }
   }
 
@@ -300,7 +320,10 @@ class _VaultGateState extends ConsumerState<VaultGate>
         setState(() => _error = _friendlyError(error));
       }
     } finally {
-      if (mounted && !_unlocked) setState(() => _busy = false);
+      if (mounted && !_unlocked) {
+        setState(() => _busy = false);
+        _focusPasswordField();
+      }
     }
   }
 
@@ -618,6 +641,7 @@ class _VaultGateState extends ConsumerState<VaultGate>
                                             const SizedBox(height: 12),
                                             TextField(
                                               controller: _password,
+                                              focusNode: _passwordFocusNode,
                                               obscureText: true,
                                               autofocus: true,
                                               enabled: !_busy,
