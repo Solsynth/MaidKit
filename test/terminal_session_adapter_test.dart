@@ -123,6 +123,30 @@ void main() {
     expect(settings.shortcutMode, TerminalShortcutMode.shifted);
   });
 
+  test('the live terminal factory follows a shortcut mode change', () async {
+    final settings = InMemoryTerminalAdapterSettings();
+    final container = ProviderContainer(
+      overrides: [
+        terminalAdapterPreferencesProvider.overrideWithValue(settings),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    // A terminal opened before the change keeps this factory (and the
+    // adapter created from it), so its reader must see the new mode.
+    final factory =
+        container.read(terminalSessionAdapterFactoryProvider)
+            as TerminalRendererFactory;
+    expect(factory.shortcutModeReader, isNotNull);
+    expect(factory.shortcutModeReader!(), TerminalShortcutMode.plain);
+
+    await container
+        .read(terminalShortcutModeProvider.notifier)
+        .setMode(TerminalShortcutMode.shifted);
+
+    expect(factory.shortcutModeReader!(), TerminalShortcutMode.shifted);
+  });
+
   testWidgets('shifted mode sends Ctrl+A to the shell on Windows', (
     tester,
   ) async {
@@ -192,6 +216,57 @@ void main() {
       await tester.pump();
 
       expect(output, isEmpty);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('shortcut mode changes apply to an open terminal on Windows', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      // A live terminal keeps the adapter it connected with; the setting is
+      // read per event instead of being frozen in the constructor.
+      var mode = TerminalShortcutMode.plain;
+      final adapter = MaidTermSessionAdapter(shortcutModeReader: () => mode);
+      final output = <String>[];
+      final subscription = adapter.outgoingBytes.listen(
+        (bytes) => output.add(utf8.decode(bytes)),
+      );
+      addTearDown(subscription.cancel);
+      addTearDown(adapter.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SizedBox(
+            width: 800,
+            height: 600,
+            child: adapter.buildView(autofocus: true),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      Future<void> pressCtrlA() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+      }
+
+      // Plain mode still claims Ctrl+A for select all.
+      await pressCtrlA();
+      expect(output, isEmpty);
+
+      mode = TerminalShortcutMode.shifted;
+      await pressCtrlA();
+      expect(output, ['\u0001']);
+
+      mode = TerminalShortcutMode.plain;
+      await pressCtrlA();
+      expect(output, ['\u0001']);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }

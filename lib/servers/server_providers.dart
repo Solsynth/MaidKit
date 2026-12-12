@@ -1504,6 +1504,10 @@ final terminalSessionAdapterFactoryProvider =
         selectToCopyEnabled: selectToCopyEnabled,
         shiftInsertPasteEnabled: shiftInsertPasteEnabled,
         shortcutMode: shortcutMode,
+        // Live terminals keep the adapter they connected with, so the mode is
+        // read per key event: toggling it in settings applies immediately
+        // instead of only to terminals opened afterwards.
+        shortcutModeReader: () => ref.read(terminalShortcutModeProvider),
         keywordHighlightEnabled: keywordHighlightEnabled,
       );
     });

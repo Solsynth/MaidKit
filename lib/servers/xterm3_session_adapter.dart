@@ -37,6 +37,7 @@ class TerminalRendererFactory implements TerminalSessionAdapterFactory {
     this.selectToCopyEnabled = false,
     this.shiftInsertPasteEnabled = true,
     this.shortcutMode = TerminalShortcutMode.plain,
+    this.shortcutModeReader,
     this.keywordHighlightEnabled = true,
   });
 
@@ -47,6 +48,13 @@ class TerminalRendererFactory implements TerminalSessionAdapterFactory {
   final bool selectToCopyEnabled;
   final bool shiftInsertPasteEnabled;
   final TerminalShortcutMode shortcutMode;
+
+  /// Reads the current shortcut mode when the adapter is already running.
+  ///
+  /// A live terminal keeps its adapter across a settings change, so the mode
+  /// the adapter was created with is only a fallback: this reader is consulted
+  /// for every key event so toggling the setting applies without reconnecting.
+  final TerminalShortcutMode Function()? shortcutModeReader;
   final bool keywordHighlightEnabled;
 
   @override
@@ -58,6 +66,7 @@ class TerminalRendererFactory implements TerminalSessionAdapterFactory {
     selectToCopyEnabled: selectToCopyEnabled,
     shiftInsertPasteEnabled: shiftInsertPasteEnabled,
     shortcutMode: shortcutMode,
+    shortcutModeReader: shortcutModeReader,
     keywordHighlightEnabled: keywordHighlightEnabled,
   );
 }
@@ -71,6 +80,7 @@ class Xterm3SessionAdapter implements TerminalSessionAdapter {
     this.selectToCopyEnabled = false,
     this.shiftInsertPasteEnabled = true,
     this.shortcutMode = TerminalShortcutMode.plain,
+    this.shortcutModeReader,
     this.keywordHighlightEnabled = true,
   }) : _controller = xterm.TerminalController(),
        _terminal = xterm.Terminal(
@@ -106,6 +116,13 @@ class Xterm3SessionAdapter implements TerminalSessionAdapter {
   final bool selectToCopyEnabled;
   final bool shiftInsertPasteEnabled;
   final TerminalShortcutMode shortcutMode;
+
+  /// Live shortcut mode reader, when one was supplied.
+  ///
+  /// Adapters outlive a settings change: a terminal keeps the adapter it was
+  /// connected with, so the mode has to be read per key event rather than
+  /// frozen at construction.
+  final TerminalShortcutMode Function()? shortcutModeReader;
   final bool keywordHighlightEnabled;
 
   final xterm.Terminal _terminal;
@@ -481,6 +498,13 @@ class Xterm3SessionAdapter implements TerminalSessionAdapter {
     }
   }
 
+  /// The shortcut mode in force right now.
+  ///
+  /// Falls back to the construction-time [shortcutMode] when no live reader
+  /// was supplied (tests, embedders outside the settings provider).
+  TerminalShortcutMode get _effectiveShortcutMode =>
+      shortcutModeReader?.call() ?? shortcutMode;
+
   /// Answers the clipboard chords before the renderer's own shortcut map
   /// sees them, and re-sends the plain Ctrl+C/V/A chords the map would claim
   /// in shifted mode.
@@ -494,7 +518,7 @@ class Xterm3SessionAdapter implements TerminalSessionAdapter {
       unawaited(_pasteFromClipboard());
       return KeyEventResult.handled;
     }
-    if (shortcutMode == TerminalShortcutMode.shifted) {
+    if (_effectiveShortcutMode == TerminalShortcutMode.shifted) {
       final chord = shiftedClipboardChord(event);
       if (chord != null) {
         switch (chord) {

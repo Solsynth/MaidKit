@@ -30,6 +30,7 @@ class TerminalRendererFactory implements TerminalSessionAdapterFactory {
     this.selectToCopyEnabled = false,
     this.shiftInsertPasteEnabled = true,
     this.shortcutMode = TerminalShortcutMode.plain,
+    this.shortcutModeReader,
     this.keywordHighlightEnabled = true,
   });
 
@@ -40,6 +41,13 @@ class TerminalRendererFactory implements TerminalSessionAdapterFactory {
   final bool selectToCopyEnabled;
   final bool shiftInsertPasteEnabled;
   final TerminalShortcutMode shortcutMode;
+
+  /// Reads the current shortcut mode when the adapter is already running.
+  ///
+  /// A live terminal keeps its adapter across a settings change, so the mode
+  /// the adapter was created with is only a fallback: this reader is consulted
+  /// for every key event so toggling the setting applies without reconnecting.
+  final TerminalShortcutMode Function()? shortcutModeReader;
   final bool keywordHighlightEnabled;
 
   @override
@@ -51,6 +59,7 @@ class TerminalRendererFactory implements TerminalSessionAdapterFactory {
     selectToCopyEnabled: selectToCopyEnabled,
     shiftInsertPasteEnabled: shiftInsertPasteEnabled,
     shortcutMode: shortcutMode,
+    shortcutModeReader: shortcutModeReader,
     keywordHighlightEnabled: keywordHighlightEnabled,
   );
 }
@@ -63,6 +72,7 @@ class MaidTermSessionAdapter implements TerminalSessionAdapter {
     this.fontFamily = MaidKitFonts.mono,
     bool selectToCopyEnabled = false,
     this.shortcutMode = TerminalShortcutMode.plain,
+    this.shortcutModeReader,
     this._shiftInsertPasteEnabled = true,
     this._keywordHighlightEnabled = true,
   }) : _selectToCopyEnabled = selectToCopyEnabled,
@@ -84,7 +94,7 @@ class MaidTermSessionAdapter implements TerminalSessionAdapter {
     if (selectToCopyEnabled) {
       _controller.addListener(_onSelectionMaybeChanged);
     }
-    if (_releasesPlainChords) {
+    if (_platformRendererClaimsPlainChords) {
       HardwareKeyboard.instance.addHandler(_handleReleasedChord);
     }
   }
@@ -95,6 +105,13 @@ class MaidTermSessionAdapter implements TerminalSessionAdapter {
   final String fontFamily;
   final bool _selectToCopyEnabled;
   final TerminalShortcutMode shortcutMode;
+
+  /// Live shortcut mode reader, when one was supplied.
+  ///
+  /// Adapters outlive a settings change: a terminal keeps the adapter it was
+  /// connected with, so the mode has to be read per key event rather than
+  /// frozen at construction.
+  final TerminalShortcutMode Function()? shortcutModeReader;
   final bool _shiftInsertPasteEnabled;
   final bool _keywordHighlightEnabled;
   final maidterm.TerminalController _controller;
@@ -511,13 +528,23 @@ class MaidTermSessionAdapter implements TerminalSessionAdapter {
     }
   }
 
-  /// Whether shifted mode has to take the plain chords back from the
-  /// renderer: only platforms whose defaults bind Ctrl+C/V/A as clipboard
-  /// actions have anything to release.
-  bool get _releasesPlainChords =>
-      shortcutMode == TerminalShortcutMode.shifted &&
-      (defaultTargetPlatform == TargetPlatform.windows ||
-          defaultTargetPlatform == TargetPlatform.android);
+  /// The shortcut mode in force right now.
+  ///
+  /// Falls back to the construction-time [shortcutMode] when no live reader
+  /// was supplied (tests, embedders outside the settings provider).
+  TerminalShortcutMode get _effectiveShortcutMode =>
+      shortcutModeReader?.call() ?? shortcutMode;
+
+  /// Platforms whose renderer binds the plain Ctrl+C/V/A chords to clipboard
+  /// actions, and therefore needs them answered ahead of focus in shifted
+  /// mode.
+  ///
+  /// Registration follows the platform only, not the mode: the handler reads
+  /// the live mode per event so switching either way takes effect on a
+  /// terminal that is already open.
+  static bool get _platformRendererClaimsPlainChords =>
+      defaultTargetPlatform == TargetPlatform.windows ||
+      defaultTargetPlatform == TargetPlatform.android;
 
   static final Map<LogicalKeyboardKey, maidterm.Key> _plainChordKeys = {
     LogicalKeyboardKey.keyC: maidterm.Key.c,
@@ -533,6 +560,7 @@ class MaidTermSessionAdapter implements TerminalSessionAdapter {
   /// before focus, which is the only point ahead of that scope.
   bool _handleReleasedChord(KeyEvent event) {
     if (_disposed || !_focusNode.hasFocus) return false;
+    if (_effectiveShortcutMode != TerminalShortcutMode.shifted) return false;
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
     final keyboard = HardwareKeyboard.instance;
     if (!keyboard.isControlPressed ||
@@ -560,7 +588,7 @@ class MaidTermSessionAdapter implements TerminalSessionAdapter {
       unawaited(_pasteForShiftInsert());
       return KeyEventResult.handled;
     }
-    if (shortcutMode == TerminalShortcutMode.shifted) {
+    if (_effectiveShortcutMode == TerminalShortcutMode.shifted) {
       final chord = shiftedClipboardChord(event);
       if (chord != null) {
         switch (chord) {
@@ -725,7 +753,7 @@ class MaidTermSessionAdapter implements TerminalSessionAdapter {
     if (_selectToCopyEnabled) {
       _controller.removeListener(_onSelectionMaybeChanged);
     }
-    if (_releasesPlainChords) {
+    if (_platformRendererClaimsPlainChords) {
       HardwareKeyboard.instance.removeHandler(_handleReleasedChord);
     }
     _autoCopyFlush?.cancel();
