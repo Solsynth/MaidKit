@@ -5,7 +5,7 @@ import 'package:maid_kit/data/local/app_database.dart';
 
 import 'maidcafe_service.dart';
 
-enum CredentialType { password, privateKey, none }
+enum CredentialType { password, privateKey, sshAgent, none }
 
 class SavedCredentialDraft {
   const SavedCredentialDraft({required this.name, required this.credential});
@@ -18,37 +18,67 @@ class ServerCredential {
   const ServerCredential.password(this.password)
     : type = CredentialType.password,
       privateKey = null,
-      keyPassphrase = null;
+      keyPassphrase = null,
+      agentPublicKey = null,
+      agentComment = null;
 
   const ServerCredential.privateKey({
     required this.privateKey,
     this.keyPassphrase,
   }) : type = CredentialType.privateKey,
-       password = null;
+       password = null,
+       agentPublicKey = null,
+       agentComment = null;
+
+  /// A key held by the local OpenSSH agent. Only the public half is stored;
+  /// the agent signs after its own touch/PIN prompt.
+  const ServerCredential.sshAgent({
+    required this.agentPublicKey,
+    this.agentComment,
+  }) : type = CredentialType.sshAgent,
+       password = null,
+       privateKey = null,
+       keyPassphrase = null;
 
   const ServerCredential.none()
     : type = CredentialType.none,
       password = null,
       privateKey = null,
-      keyPassphrase = null;
+      keyPassphrase = null,
+      agentPublicKey = null,
+      agentComment = null;
 
   final CredentialType type;
   final String? password;
   final String? privateKey;
   final String? keyPassphrase;
 
+  /// The agent key's SSH wire blob, base64-encoded, when [type] is
+  /// [CredentialType.sshAgent].
+  final String? agentPublicKey;
+
+  /// The comment the agent listed beside [agentPublicKey].
+  final String? agentComment;
+
   Map<String, Object?> toJson() => {
     'type': type.name,
     'password': password,
     'privateKey': privateKey,
     'keyPassphrase': keyPassphrase,
+    if (type == CredentialType.sshAgent) ...{
+      'agentPublicKey': agentPublicKey,
+      'agentComment': agentComment,
+    },
   };
 
   String encode() => jsonEncode(toJson());
 
   factory ServerCredential.decode(String value) {
     final json = jsonDecode(value) as Map<String, dynamic>;
-    final type = CredentialType.values.byName(json['type'] as String);
+    // A credential written by a newer build can name a factor this build does
+    // not implement. Treating it as absent keeps a synced server usable
+    // instead of failing the whole database read.
+    final type = CredentialType.values.asNameMap()[json['type'] as String];
     return switch (type) {
       CredentialType.password => ServerCredential.password(
         json['password'] as String,
@@ -57,7 +87,11 @@ class ServerCredential {
         privateKey: json['privateKey'] as String,
         keyPassphrase: json['keyPassphrase'] as String?,
       ),
-      CredentialType.none => const ServerCredential.none(),
+      CredentialType.sshAgent => ServerCredential.sshAgent(
+        agentPublicKey: json['agentPublicKey'] as String,
+        agentComment: json['agentComment'] as String?,
+      ),
+      CredentialType.none || null => const ServerCredential.none(),
     };
   }
 }

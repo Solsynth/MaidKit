@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:maid_kit/servers/credentials_page.dart';
+import 'package:maid_kit/servers/ssh_agent_client.dart';
 
 void main() {
   setUpAll(() async {
@@ -62,6 +63,22 @@ void main() {
     await tester.tap(find.text('settingsCredentialAdd'.tr()));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('offers an agent key without a stored private key', (
+    tester,
+  ) async {
+    if (!SshAgentClient.isSupported) return;
+    await pumpEditor(tester);
+    await tester.tap(find.text('serverAuthSshAgent'.tr()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('serverAgentNoKey'.tr()), findsOneWidget);
+    expect(find.text('serverAgentChooseKey'.tr()), findsOneWidget);
+    expect(
+      find.widgetWithText(TextFormField, 'serverPrivateKeyLabel'.tr()),
+      findsNothing,
+    );
+  });
 
   testWidgets('offers a password generator that fills the field', (
     tester,

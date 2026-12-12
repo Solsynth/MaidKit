@@ -448,16 +448,7 @@ class ConnectionImportService {
     if (secrets != null) {
       final rawCredential = secrets['credential'];
       if (rawCredential is Map<String, dynamic>) {
-        credential =
-            _stringField(rawCredential, 'type') ==
-                CredentialType.privateKey.name
-            ? ServerCredential.privateKey(
-                privateKey: rawCredential['privateKey'] as String? ?? '',
-                keyPassphrase: rawCredential['keyPassphrase'] as String?,
-              )
-            : ServerCredential.password(
-                rawCredential['password'] as String? ?? '',
-              );
+        credential = ServerCredential.decode(jsonEncode(rawCredential));
       }
       proxyPassword = secrets['proxyPassword'] as String?;
       final rawEnvironment = secrets['environment'];

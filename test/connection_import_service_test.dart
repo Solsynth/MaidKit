@@ -195,6 +195,40 @@ void main() {
       expect(restored.keyPassphrase, 'key-pass');
     });
 
+    test('agent credentials survive a protected round-trip', () async {
+      final agentKey = base64Encode(List<int>.generate(32, (index) => index));
+      final original = await repository.create(
+        ServerDraft(
+          name: 'hardware-login',
+          host: 'hw.internal',
+          port: 22,
+          username: 'deploy',
+          credential: ServerCredential.sshAgent(
+            agentPublicKey: agentKey,
+            agentComment: 'yubikey',
+          ),
+        ),
+      );
+
+      final export = await exportService.exportJson(passphrase: 'export-pass');
+      final candidates = await importService.previewJson(
+        export,
+        passphrase: 'export-pass',
+      );
+      final credential = candidates.single.connection.credential!;
+      expect(credential.type, CredentialType.sshAgent);
+      expect(credential.agentPublicKey, agentKey);
+      expect(credential.agentComment, 'yubikey');
+
+      await importService.import(candidates);
+      final imported = (await repository.all()).firstWhere(
+        (server) => server.id != original.id,
+      );
+      final restored = await repository.credentialFor(imported);
+      expect(restored.type, CredentialType.sshAgent);
+      expect(restored.agentPublicKey, agentKey);
+    });
+
     test('redacted JSON imports credential-less servers', () async {
       final original = await insertPasswordServer();
       final export = await exportService.exportJson();

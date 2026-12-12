@@ -19,6 +19,7 @@ import 'port_forwarding_models.dart';
 import 'runtime_metrics_collector.dart';
 import 'server_metrics_collector.dart';
 import 'server_models.dart';
+import 'ssh_agent_client.dart';
 import 'ssh_proxy_connect.dart';
 import 'socks5_protocol.dart';
 import 'systemd_models.dart';
@@ -5094,9 +5095,18 @@ uname -r
         proxy: proxy,
       );
     }
-    final identities = credential.type == CredentialType.privateKey
-        ? SSHKeyPair.fromPem(credential.privateKey!, credential.keyPassphrase)
-        : null;
+    final identities = switch (credential.type) {
+      CredentialType.privateKey => SSHKeyPair.fromPem(
+        credential.privateKey!,
+        credential.keyPassphrase,
+      ),
+      CredentialType.sshAgent => [
+        await SshAgentClient().identityFor(
+          base64Decode(credential.agentPublicKey!),
+        ),
+      ],
+      CredentialType.password || CredentialType.none => null,
+    };
     late final SSHSocket rawSocket;
     if (server.jumpHostServerId != null) {
       rawSocket = await _socketThroughJumpHost(server);
@@ -5229,6 +5239,8 @@ uname -r
         'The server rejected the supplied password.',
       (false, CredentialType.privateKey) =>
         'The server rejected the supplied private key.',
+      (false, CredentialType.sshAgent) =>
+        'The server rejected the SSH agent key.',
       (false, CredentialType.none) =>
         'This server has no saved credential. Add one in the server settings.',
     };

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -27,6 +28,8 @@ import 'server_health_chip.dart';
 import 'server_models.dart';
 import 'server_providers.dart';
 import 'serial_port_client.dart';
+import 'ssh_agent_client.dart';
+import 'ssh_agent_key_picker.dart';
 import 'session_lookup.dart';
 import 'privacy_preferences.dart';
 import 'tailscale_service.dart';
@@ -2111,6 +2114,7 @@ class _AddServerDialogState extends ConsumerState<ServerEditorDialog> {
   final _secret = TextEditingController();
   final _passphrase = TextEditingController();
   CredentialType _type = CredentialType.password;
+  SshAgentIdentity? _agentKey;
 
   ({int? id, bool isNew}) _credentialChoice = (id: null, isNew: true);
   bool _collectStats = true;
@@ -2172,6 +2176,19 @@ class _AddServerDialogState extends ConsumerState<ServerEditorDialog> {
       _type = credential.type;
       _secret.text = credential.password ?? credential.privateKey ?? '';
       _passphrase.text = credential.keyPassphrase ?? '';
+      final agentKey = credential.agentPublicKey;
+      if (credential.type == CredentialType.sshAgent &&
+          agentKey != null &&
+          agentKey.isNotEmpty) {
+        try {
+          _agentKey = SshAgentIdentity(
+            publicKey: base64Decode(agentKey),
+            comment: credential.agentComment ?? '',
+          );
+        } on FormatException {
+          _agentKey = null;
+        }
+      }
     }
     _jumpHostServerId = initial.jumpHostServerId;
     _collectStats = initial.collectStats;
@@ -2255,6 +2272,12 @@ class _AddServerDialogState extends ConsumerState<ServerEditorDialog> {
     if (file == null) return;
     final bytes = await file.readAsBytes();
     if (mounted) setState(() => _secret.text = String.fromCharCodes(bytes));
+  }
+
+  Future<void> _chooseAgentKey() async {
+    final key = await showSshAgentKeyPicker(context);
+    if (key == null || !mounted) return;
+    setState(() => _agentKey = key);
   }
 
   /// Generates a key pair for a new credential, then leaves the public half on
@@ -2589,14 +2612,22 @@ class _AddServerDialogState extends ConsumerState<ServerEditorDialog> {
       );
       return;
     }
-    final credential = !_credentialChoice.isNew
+    final ServerCredential? credential = !_credentialChoice.isNew
         ? null
-        : _type == CredentialType.password
-        ? ServerCredential.password(_secret.text)
-        : ServerCredential.privateKey(
-            privateKey: _secret.text,
-            keyPassphrase: _passphrase.text.isEmpty ? null : _passphrase.text,
-          );
+        : switch (_type) {
+            CredentialType.password => ServerCredential.password(_secret.text),
+            CredentialType.privateKey => ServerCredential.privateKey(
+              privateKey: _secret.text,
+              keyPassphrase: _passphrase.text.isEmpty ? null : _passphrase.text,
+            ),
+            CredentialType.sshAgent => ServerCredential.sshAgent(
+              agentPublicKey: base64Encode(_agentKey!.publicKey),
+              agentComment: _agentKey!.comment.isEmpty
+                  ? null
+                  : _agentKey!.comment,
+            ),
+            CredentialType.none => const ServerCredential.none(),
+          };
     Navigator.pop(
       context,
       ServerDraft(
@@ -2829,6 +2860,14 @@ class _AddServerDialogState extends ConsumerState<ServerEditorDialog> {
                         value: CredentialType.privateKey,
                         label: Text('serverAuthPrivateKey'.tr()),
                       ),
+                      ButtonSegment(
+                        value: CredentialType.sshAgent,
+                        label: Text('serverAuthSshAgent'.tr()),
+                        enabled: SshAgentClient.isSupported,
+                        tooltip: SshAgentClient.isSupported
+                            ? null
+                            : 'serverAgentUnavailable'.tr(),
+                      ),
                     ],
                     selected: {_type},
                     onSelectionChanged: (value) =>
@@ -2853,7 +2892,7 @@ class _AddServerDialogState extends ConsumerState<ServerEditorDialog> {
                         label: Text('credentialsGeneratePassword'.tr()),
                       ),
                     ),
-                  ] else ...[
+                  ] else if (_type == CredentialType.privateKey) ...[
                     TextFormField(
                       controller: _secret,
                       minLines: 4,
@@ -2881,6 +2920,50 @@ class _AddServerDialogState extends ConsumerState<ServerEditorDialog> {
                       obscureText: true,
                       decoration: InputDecoration(
                         labelText: 'serverKeyPassphraseLabel'.tr(),
+                      ),
+                    ),
+                  ] else ...[
+                    FormField<SshAgentIdentity?>(
+                      initialValue: _agentKey,
+                      validator: (_) =>
+                          _agentKey == null ? 'commonRequired'.tr() : null,
+                      builder: (field) => Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          InputDecorator(
+                            decoration: InputDecoration(
+                              labelText: 'serverAgentKeyLabel'.tr(),
+                              errorText: field.errorText,
+                              helperText: 'serverAgentKeyHint'.tr(),
+                              helperMaxLines: 3,
+                            ),
+                            child: Text(
+                              _agentKey?.label ?? 'serverAgentNoKey'.tr(),
+                            ),
+                          ),
+                          if (_agentKey != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                _agentKey!.fingerprint,
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(
+                                      fontFamily: 'IBM Plex Mono',
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onSurfaceVariant,
+                                    ),
+                              ),
+                            ),
+                          Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: TextButton.icon(
+                              onPressed: _chooseAgentKey,
+                              icon: const Icon(Symbols.key, size: 18),
+                              label: Text('serverAgentChooseKey'.tr()),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],

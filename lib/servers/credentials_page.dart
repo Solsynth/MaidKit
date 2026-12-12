@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:dartssh2/dartssh2.dart' show SSHKeyPair;
@@ -12,6 +14,8 @@ import 'package:maid_kit/data/local/app_database.dart';
 import 'credential_generator.dart';
 import 'server_models.dart';
 import 'server_providers.dart';
+import 'ssh_agent_client.dart';
+import 'ssh_agent_key_picker.dart';
 import 'ssh_key_generator_dialog.dart';
 
 /// Opens the credential editor sheet; returns the draft when saved.
@@ -71,17 +75,17 @@ class CredentialsPage extends ConsumerWidget {
               for (final credential in items)
                 ListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-                  leading: Icon(
-                    credential.credentialType == CredentialType.privateKey.name
-                        ? Symbols.key
-                        : Symbols.password,
-                  ),
+                  leading: Icon(switch (_typeOf(credential)) {
+                    CredentialType.privateKey ||
+                    CredentialType.sshAgent => Symbols.key,
+                    _ => Symbols.password,
+                  }),
                   title: Text(credential.name),
-                  subtitle: Text(
-                    credential.credentialType == CredentialType.privateKey.name
-                        ? 'serverAuthPrivateKey'.tr()
-                        : 'serverAuthPassword'.tr(),
-                  ),
+                  subtitle: Text(switch (_typeOf(credential)) {
+                    CredentialType.privateKey => 'serverAuthPrivateKey'.tr(),
+                    CredentialType.sshAgent => 'serverAuthSshAgent'.tr(),
+                    _ => 'serverAuthPassword'.tr(),
+                  }),
                   trailing: Wrap(
                     spacing: 4,
                     children: [
@@ -172,6 +176,9 @@ class CredentialsPage extends ConsumerWidget {
   }
 }
 
+CredentialType? _typeOf(SavedCredential credential) =>
+    CredentialType.values.asNameMap()[credential.credentialType];
+
 class _CredentialEditorSheet extends StatefulWidget {
   const _CredentialEditorSheet({this.initial});
 
@@ -187,6 +194,7 @@ class _CredentialEditorSheetState extends State<_CredentialEditorSheet> {
   final _secret = TextEditingController();
   final _passphrase = TextEditingController();
   CredentialType _type = CredentialType.privateKey;
+  SshAgentIdentity? _agentKey;
   bool _revealSecret = false;
 
   @override
@@ -199,6 +207,19 @@ class _CredentialEditorSheetState extends State<_CredentialEditorSheet> {
     _secret.text =
         initial.credential.password ?? initial.credential.privateKey ?? '';
     _passphrase.text = initial.credential.keyPassphrase ?? '';
+    final agentKey = initial.credential.agentPublicKey;
+    if (initial.credential.type == CredentialType.sshAgent &&
+        agentKey != null &&
+        agentKey.isNotEmpty) {
+      try {
+        _agentKey = SshAgentIdentity(
+          publicKey: base64Decode(agentKey),
+          comment: initial.credential.agentComment ?? '',
+        );
+      } on FormatException {
+        _agentKey = null;
+      }
+    }
   }
 
   @override
@@ -231,6 +252,12 @@ class _CredentialEditorSheetState extends State<_CredentialEditorSheet> {
     showSnackBar('credentialsPasswordGenerated'.tr());
   }
 
+  Future<void> _chooseAgentKey() async {
+    final key = await showSshAgentKeyPicker(context);
+    if (key == null || !mounted) return;
+    setState(() => _agentKey = key);
+  }
+
   Future<void> _copySecret() async {
     if (_secret.text.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: _secret.text));
@@ -261,12 +288,18 @@ class _CredentialEditorSheetState extends State<_CredentialEditorSheet> {
 
   void _save() {
     if (!_form.currentState!.validate()) return;
-    final credential = _type == CredentialType.password
-        ? ServerCredential.password(_secret.text)
-        : ServerCredential.privateKey(
-            privateKey: _secret.text,
-            keyPassphrase: _passphrase.text.isEmpty ? null : _passphrase.text,
-          );
+    final credential = switch (_type) {
+      CredentialType.password => ServerCredential.password(_secret.text),
+      CredentialType.privateKey => ServerCredential.privateKey(
+        privateKey: _secret.text,
+        keyPassphrase: _passphrase.text.isEmpty ? null : _passphrase.text,
+      ),
+      CredentialType.sshAgent => ServerCredential.sshAgent(
+        agentPublicKey: base64Encode(_agentKey!.publicKey),
+        agentComment: _agentKey!.comment.isEmpty ? null : _agentKey!.comment,
+      ),
+      CredentialType.none => const ServerCredential.none(),
+    };
     // A passphrase-protected PEM without its passphrase is unusable: the
     // connection would fail to parse the key, not ask for the passphrase.
     if (credential.type == CredentialType.privateKey &&
@@ -323,6 +356,14 @@ class _CredentialEditorSheetState extends State<_CredentialEditorSheet> {
                   value: CredentialType.privateKey,
                   label: Text('serverAuthPrivateKey'.tr()),
                 ),
+                ButtonSegment(
+                  value: CredentialType.sshAgent,
+                  label: Text('serverAuthSshAgent'.tr()),
+                  enabled: SshAgentClient.isSupported,
+                  tooltip: SshAgentClient.isSupported
+                      ? null
+                      : 'serverAgentUnavailable'.tr(),
+                ),
               ],
               selected: {_type},
               onSelectionChanged: (value) =>
@@ -370,7 +411,7 @@ class _CredentialEditorSheetState extends State<_CredentialEditorSheet> {
                   label: Text('credentialsGeneratePassword'.tr()),
                 ),
               ),
-            ] else ...[
+            ] else if (_type == CredentialType.privateKey) ...[
               TextFormField(
                 controller: _secret,
                 minLines: 4,
@@ -399,6 +440,48 @@ class _CredentialEditorSheetState extends State<_CredentialEditorSheet> {
                 obscureText: true,
                 decoration: InputDecoration(
                   labelText: 'serverKeyPassphraseLabel'.tr(),
+                ),
+              ),
+            ] else ...[
+              FormField<SshAgentIdentity?>(
+                initialValue: _agentKey,
+                validator: (_) =>
+                    _agentKey == null ? 'commonRequired'.tr() : null,
+                builder: (field) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    InputDecorator(
+                      decoration: InputDecoration(
+                        labelText: 'serverAgentKeyLabel'.tr(),
+                        errorText: field.errorText,
+                        helperText: 'serverAgentKeyHint'.tr(),
+                        helperMaxLines: 3,
+                      ),
+                      child: Text(_agentKey?.label ?? 'serverAgentNoKey'.tr()),
+                    ),
+                    if (_agentKey != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          _agentKey!.fingerprint,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                fontFamily: 'IBM Plex Mono',
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
+                              ),
+                        ),
+                      ),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        onPressed: _chooseAgentKey,
+                        icon: const Icon(Symbols.key, size: 18),
+                        label: Text('serverAgentChooseKey'.tr()),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
