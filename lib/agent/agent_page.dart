@@ -1915,7 +1915,14 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
         color: readingHistory
             ? scheme.surfaceContainerHighest
             : scheme.surfaceContainer,
-        border: Border(top: BorderSide(color: scheme.outlineVariant)),
+        border: readingHistory
+            ? Border(
+                top: BorderSide(
+                  color: scheme.outlineVariant.withValues(alpha: 0.5),
+                  width: 0.5,
+                ),
+              )
+            : null,
         boxShadow: [
           if (readingHistory)
             BoxShadow(
@@ -1994,7 +2001,6 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
       color: scheme.surfaceContainerHighest,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(MaidKitRadius.md),
-        side: BorderSide(color: scheme.outlineVariant),
       ),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
@@ -2411,7 +2417,7 @@ class _AppBarDropdown extends StatelessWidget {
           vertical: compact ? 2 : 4,
         ),
         decoration: BoxDecoration(
-          border: Border.all(color: scheme.outlineVariant),
+          color: scheme.surfaceContainerHigh,
           borderRadius: BorderRadius.circular(MaidKitRadius.sm),
         ),
         child: DropdownButton<int>(
@@ -2896,7 +2902,6 @@ class _MessageCard extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
           color: color,
-          border: Border.all(color: scheme.outlineVariant),
           borderRadius: BorderRadius.circular(MaidKitRadius.md),
         ),
         child: message.kind == _MessageKind.assistant
@@ -3046,7 +3051,6 @@ class _LiveToolCardState extends State<_LiveToolCard> {
     return Container(
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHighest,
-        border: Border.all(color: scheme.outlineVariant),
         borderRadius: BorderRadius.circular(MaidKitRadius.md),
       ),
       child: Column(
@@ -3230,11 +3234,9 @@ class _ToolCallCard extends StatelessWidget {
       childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(MaidKitRadius.md),
-        side: BorderSide(color: scheme.outlineVariant),
       ),
       collapsedShape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(MaidKitRadius.md),
-        side: BorderSide(color: scheme.outlineVariant),
       ),
       backgroundColor: scheme.surfaceContainerHighest,
       collapsedBackgroundColor: scheme.surfaceContainerHighest,
@@ -3311,7 +3313,6 @@ class _ProposalCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHighest,
-        border: Border.all(color: scheme.outlineVariant),
         borderRadius: BorderRadius.circular(MaidKitRadius.md),
       ),
       child: Column(
@@ -3484,7 +3485,6 @@ class _AgentEmptyState extends StatelessWidget {
                   ),
                   decoration: BoxDecoration(
                     color: scheme.surfaceContainerHighest,
-                    border: Border.all(color: scheme.outlineVariant),
                     borderRadius: BorderRadius.circular(MaidKitRadius.sm),
                   ),
                   child: Row(

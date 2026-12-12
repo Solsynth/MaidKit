@@ -8,7 +8,9 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/shared/presentation/deploy_terminal.dart';
 import 'package:maid_kit/shared/presentation/ansi_log_view.dart';
+import 'package:maid_kit/shared/presentation/empty_state.dart';
 import 'package:maid_kit/shared/presentation/icon_label_tab.dart';
+import 'package:maid_kit/shared/presentation/island_section.dart';
 import 'package:maid_kit/theme.dart';
 import 'package:island_ui_foundation/island_ui_foundation.dart';
 import 'package:skeletonizer/skeletonizer.dart';
@@ -2009,13 +2011,10 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
 
   Widget _actionComposer(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border.all(color: scheme.outlineVariant),
-        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
-      ),
+    return MaidKitTonalSurface(
+      borderRadius: BorderRadius.circular(MaidKitRadius.md),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: MaidKitInsets.card,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -2127,7 +2126,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
     );
   }
 
-  Widget _connectionPrompt() => Card.outlined(
+  Widget _connectionPrompt() => Card(
     child: Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -3503,13 +3502,10 @@ class _MaidCafeActionCardState extends State<_MaidCafeActionCard> {
     final scheme = theme.colorScheme;
     final action = widget.action;
     final variables = maidCafeActionTemplateVariables(action.script);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border.all(color: scheme.outlineVariant),
-        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
-      ),
+    return MaidKitTonalSurface(
+      borderRadius: BorderRadius.circular(MaidKitRadius.md),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: MaidKitInsets.card,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -3990,50 +3986,49 @@ class _MaidCafeScriptField extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return SizedBox(
       height: _height,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border.all(color: scheme.outlineVariant),
+      child: Material(
+        color: scheme.surfaceContainerLowest,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(MaidKitRadius.sm),
         ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(MaidKitRadius.sm),
-          child: CodeTheme(
-            data: CodeThemeData(
-              styles: {
-                'root': TextStyle(
-                  color: scheme.onSurface,
-                  backgroundColor: scheme.surfaceContainerLowest,
-                  fontFamily: MaidKitFonts.mono,
-                ),
-                'comment': TextStyle(color: scheme.onSurfaceVariant),
-                'keyword': TextStyle(color: scheme.primary),
-                'string': TextStyle(color: scheme.tertiary),
-                'number': TextStyle(color: scheme.secondary),
-                'literal': TextStyle(color: scheme.secondary),
-                'built_in': TextStyle(color: scheme.primary),
-              },
-            ),
-            child: CodeField(
-              controller: controller,
-              focusNode: focusNode,
-              expands: true,
-              wrap: false,
-              padding: const EdgeInsets.all(12),
-              textStyle: const TextStyle(
+        clipBehavior: Clip.antiAlias,
+        child: CodeTheme(
+          data: CodeThemeData(
+            styles: {
+              'root': TextStyle(
+                color: scheme.onSurface,
+                backgroundColor: scheme.surfaceContainerLowest,
                 fontFamily: MaidKitFonts.mono,
-                fontSize: 13,
-                height: 1.45,
               ),
-              gutterStyle: GutterStyle(
-                textStyle: TextStyle(
-                  color: scheme.onSurfaceVariant,
-                  fontSize: 12,
-                ),
-                showErrors: false,
-                showFoldingHandles: false,
-              ),
-              onChanged: onChanged,
+              'comment': TextStyle(color: scheme.onSurfaceVariant),
+              'keyword': TextStyle(color: scheme.primary),
+              'string': TextStyle(color: scheme.tertiary),
+              'number': TextStyle(color: scheme.secondary),
+              'literal': TextStyle(color: scheme.secondary),
+              'built_in': TextStyle(color: scheme.primary),
+            },
+          ),
+          child: CodeField(
+            controller: controller,
+            focusNode: focusNode,
+            expands: true,
+            wrap: false,
+            padding: const EdgeInsets.all(12),
+            textStyle: const TextStyle(
+              fontFamily: MaidKitFonts.mono,
+              fontSize: 13,
+              height: 1.45,
             ),
+            gutterStyle: GutterStyle(
+              textStyle: TextStyle(
+                color: scheme.onSurfaceVariant,
+                fontSize: 12,
+              ),
+              showErrors: false,
+              showFoldingHandles: false,
+            ),
+            onChanged: onChanged,
           ),
         ),
       ),
@@ -4248,26 +4243,19 @@ class _MaidCafeAuditLogSheet extends StatelessWidget {
       '${entry.durationMs}ms',
       _formatAuditTime(entry.timestamp),
     ].join(' · ');
-    return SizedBox(
-      height: MediaQuery.sizeOf(context).height * 0.78,
+    return SheetScaffold(
+      titleText: entry.label,
+      heightFactor: 0.78,
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(
+          MaidKitSpace.lg,
+          MaidKitSpace.xs,
+          MaidKitSpace.lg,
+          MaidKitSpace.lg,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(entry.label, style: theme.textTheme.titleLarge),
-                ),
-                IconButton(
-                  tooltip: 'commonCancel'.tr(),
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Symbols.close),
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
             Text(
               metadata,
               style: theme.textTheme.labelSmall?.copyWith(
@@ -4275,16 +4263,13 @@ class _MaidCafeAuditLogSheet extends StatelessWidget {
                 fontFamily: MaidKitFonts.mono,
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: MaidKitSpace.md),
             Expanded(
               child: entry.stdout.isEmpty && entry.stderr.isEmpty
-                  ? Center(
-                      child: Text(
-                        'maidCafeAuditNoOutput'.tr(),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
+                  ? MaidKitEmptyState(
+                      icon: Symbols.terminal_rounded,
+                      title: 'maidCafeAuditNoOutput'.tr(),
+                      compact: true,
                     )
                   : Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -4341,47 +4326,36 @@ class _MaidCafeLogsSheet extends StatelessWidget {
   final Future<String> Function() load;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: MediaQuery.sizeOf(context).height * 0.78,
+  Widget build(BuildContext context) => SheetScaffold(
+    titleText: title,
+    heightFactor: 0.78,
     child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-              ),
-              IconButton(
-                tooltip: 'commonCancel'.tr(),
-                onPressed: () => Navigator.pop(context),
-                icon: const Icon(Symbols.close),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Expanded(
-            child: FutureBuilder<String>(
-              future: load(),
-              builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (snapshot.hasError) {
-                  return SelectableText('${snapshot.error}');
-                }
-                return AnsiLogView(
-                  text: snapshot.data ?? '',
-                  borderRadius: BorderRadius.circular(MaidKitRadius.sm),
-                );
-              },
-            ),
-          ),
-        ],
+      padding: const EdgeInsets.fromLTRB(
+        MaidKitSpace.lg,
+        MaidKitSpace.sm,
+        MaidKitSpace.lg,
+        MaidKitSpace.lg,
+      ),
+      child: FutureBuilder<String>(
+        future: load(),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (snapshot.hasError) {
+            return MaidKitEmptyState(
+              icon: Symbols.error_rounded,
+              iconColor: Theme.of(context).colorScheme.error,
+              title: title,
+              description: '${snapshot.error}',
+              compact: true,
+            );
+          }
+          return AnsiLogView(
+            text: snapshot.data ?? '',
+            borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+          );
+        },
       ),
     ),
   );

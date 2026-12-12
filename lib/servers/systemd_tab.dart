@@ -10,6 +10,7 @@ import 'package:super_context_menu/super_context_menu.dart';
 
 import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/shared/presentation/app_context_menu.dart';
+import 'package:maid_kit/shared/presentation/empty_state.dart';
 import 'package:maid_kit/theme.dart';
 import 'maidcafe_service.dart';
 import 'maidcafe_stream.dart';
@@ -1053,32 +1054,14 @@ class _ServicesEmpty extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 36, color: scheme.onSurfaceVariant),
-            const SizedBox(height: 12),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-            if (onAction != null) ...[
-              const SizedBox(height: 16),
-              filled
-                  ? FilledButton(onPressed: onAction, child: Text(actionLabel))
-                  : TextButton(onPressed: onAction, child: Text(actionLabel)),
-            ],
-          ],
-        ),
-      ),
+    return MaidKitEmptyState(
+      icon: icon,
+      title: message,
+      action: onAction == null
+          ? null
+          : (filled
+                ? FilledButton(onPressed: onAction, child: Text(actionLabel))
+                : TextButton(onPressed: onAction, child: Text(actionLabel))),
     );
   }
 }

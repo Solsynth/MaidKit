@@ -19,6 +19,7 @@ import 'package:maid_kit/servers/server_providers.dart';
 import 'package:maid_kit/servers/ssh_connection_manager.dart';
 import 'package:maid_kit/servers/tab_visibility.dart';
 import 'package:maid_kit/shared/presentation/ansi_log_view.dart';
+import 'package:maid_kit/shared/presentation/empty_state.dart';
 import 'package:maid_kit/shared/presentation/icon_label_tab.dart';
 import 'package:maid_kit/shared/presentation/tab_navigator.dart';
 import 'package:maid_kit/theme.dart';
@@ -731,8 +732,7 @@ class _PanelSurface extends StatelessWidget {
       borderRadius: _radius,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: scheme.surfaceContainerLow,
-          border: Border.all(color: scheme.outlineVariant),
+          color: Theme.of(context).cardTheme.color ?? scheme.surfaceContainer,
           borderRadius: _radius,
         ),
         child: padding == null
@@ -1433,7 +1433,6 @@ class _ComposeFilePane extends StatelessWidget {
                       decoration: BoxDecoration(
                         color: scheme.surfaceContainerLowest,
                         borderRadius: BorderRadius.circular(MaidKitRadius.sm),
-                        border: Border.all(color: scheme.outlineVariant),
                       ),
                       child: Padding(
                         padding: const EdgeInsets.all(12),
@@ -1469,30 +1468,12 @@ class _EmptyBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 32, color: scheme.onSurfaceVariant),
-            const SizedBox(height: 12),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-            if (actionLabel != null && onAction != null) ...[
-              const SizedBox(height: 16),
-              FilledButton(onPressed: onAction, child: Text(actionLabel!)),
-            ],
-          ],
-        ),
-      ),
+    return MaidKitEmptyState(
+      icon: icon,
+      title: message,
+      action: actionLabel != null && onAction != null
+          ? FilledButton(onPressed: onAction, child: Text(actionLabel!))
+          : null,
     );
   }
 }

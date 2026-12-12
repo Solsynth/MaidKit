@@ -1,5 +1,6 @@
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_symbols_icons/symbols.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:solsynth_express/solsynth_express.dart';
 
@@ -126,7 +127,7 @@ class _MaidKitUpdateSettingsSectionState
               ),
               trailing: release == null
                   ? null
-                  : const Icon(Icons.chevron_right),
+                  : const Icon(Symbols.chevron_right_rounded),
               onTap: release == null
                   ? null
                   : () => UpdateService(
@@ -150,7 +151,7 @@ class _MaidKitUpdateSettingsSectionState
                 enabled: true,
               ).checkForUpdates(context);
             },
-            icon: const Icon(Icons.update),
+            icon: const Icon(Symbols.update_rounded),
             label: const Text('checkForUpdates').tr(),
           ),
         ),

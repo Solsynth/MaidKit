@@ -243,8 +243,11 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
     return MaidKitAppScaffold(
       body: projects.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) =>
-            Center(child: Text('deploymentLoadError'.tr(args: ['$error']))),
+        error: (error, _) => MaidKitEmptyState(
+          icon: Symbols.error_rounded,
+          iconColor: theme.colorScheme.error,
+          title: 'deploymentLoadError'.tr(args: ['$error']),
+        ),
         data: (items) {
           final allResources =
               resources.asData?.value ?? const <DeploymentResource>[];

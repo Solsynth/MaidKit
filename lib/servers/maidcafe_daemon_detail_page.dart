@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:maid_kit/theme.dart';
 import 'package:maid_kit/shared/presentation/app_scaffold.dart';
+import 'package:maid_kit/shared/presentation/empty_state.dart';
 import 'package:maid_kit/shared/presentation/icon_label_tab.dart';
 import 'maidcafe_service.dart';
 import 'server_providers.dart';
@@ -920,27 +921,15 @@ class _ErrorView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return ListView(
-      children: [
-        const SizedBox(height: 80),
-        Icon(Symbols.error, size: 40, color: theme.colorScheme.error),
-        const SizedBox(height: 12),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
-          child: Text(
-            '$error',
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodySmall,
-          ),
-        ),
-        const SizedBox(height: 12),
-        Center(
-          child: OutlinedButton(
-            onPressed: onRetry,
-            child: Text('daemonDetailRetry'.tr()),
-          ),
-        ),
-      ],
+    return MaidKitEmptyState(
+      icon: Symbols.error_rounded,
+      iconColor: theme.colorScheme.error,
+      title: 'daemonDetailRetry'.tr(),
+      description: '$error',
+      action: OutlinedButton(
+        onPressed: onRetry,
+        child: Text('daemonDetailRetry'.tr()),
+      ),
     );
   }
 }
@@ -953,24 +942,7 @@ class _EmptyView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return ListView(
-      children: [
-        const SizedBox(height: 80),
-        Icon(icon, size: 40, color: theme.colorScheme.outline),
-        const SizedBox(height: 12),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
-          child: Text(
-            message,
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ],
-    );
+    return MaidKitEmptyState(icon: icon, title: message);
   }
 }
 

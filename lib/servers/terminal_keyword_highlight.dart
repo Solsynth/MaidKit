@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Keyword categories highlighted in terminal output, MobaXterm-style.
 enum TerminalKeywordCategory {

@@ -577,9 +577,8 @@ class _AgentMentionChipState extends State<_AgentMentionChip>
           child: Container(
             padding: const EdgeInsets.fromLTRB(7, 1, 1, 1),
             decoration: BoxDecoration(
-              color: scheme.secondaryContainer.withValues(alpha: 0.6),
+              color: scheme.secondaryContainer.withValues(alpha: 0.7),
               borderRadius: BorderRadius.circular(MaidKitRadius.sm),
-              border: Border.all(color: scheme.outlineVariant),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -696,7 +695,6 @@ class _AgentMentionMenuState extends State<_AgentMentionMenu> {
       color: scheme.surfaceContainerHighest,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(MaidKitRadius.md),
-        side: BorderSide(color: scheme.outlineVariant),
       ),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(

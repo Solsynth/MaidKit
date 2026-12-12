@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:skeletonizer/skeletonizer.dart';
 
 import 'package:maid_kit/shared/presentation/app_scaffold.dart';
+import 'package:maid_kit/shared/presentation/empty_state.dart';
 import 'package:maid_kit/shared/presentation/icon_label_tab.dart';
 import 'package:maid_kit/shared/presentation/tab_navigator.dart';
 import 'package:maid_kit/shared/services/analytics_service.dart';
@@ -569,12 +570,9 @@ class _MaidCafeCloudPageState extends ConsumerState<MaidCafeCloudPage>
               SelectableText(secret),
               const SizedBox(height: 12),
               Container(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(MaidKitSpace.md),
                 decoration: BoxDecoration(
                   color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                  border: Border.all(
-                    color: Theme.of(context).colorScheme.outlineVariant,
-                  ),
                   borderRadius: BorderRadius.circular(MaidKitRadius.sm),
                 ),
                 child: SelectableText(
@@ -1685,31 +1683,13 @@ class _EmptyDaemons extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Icon(Symbols.dns, size: 36, color: colors.onSurfaceVariant, fill: 0),
-          const SizedBox(height: 12),
-          Text(
-            'maidCafeNoDaemons'.tr(),
-            textAlign: TextAlign.center,
-            style: Theme.of(
-              context,
-            ).textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
-          ),
-          const SizedBox(height: 16),
-          Align(
-            alignment: Alignment.center,
-            child: FilledButton.icon(
-              onPressed: onRegister,
-              icon: const Icon(Symbols.add),
-              label: Text('maidCafeRegister'.tr()),
-            ),
-          ),
-        ],
+    return MaidKitEmptyState(
+      icon: Symbols.dns_rounded,
+      title: 'maidCafeNoDaemons'.tr(),
+      action: FilledButton.icon(
+        onPressed: onRegister,
+        icon: const Icon(Symbols.add),
+        label: Text('maidCafeRegister'.tr()),
       ),
     );
   }
@@ -2137,10 +2117,9 @@ class _CredentialTokenSheet extends StatelessWidget {
       "-H 'Authorization: Bearer $token'";
 
   Widget _secretBlock(BuildContext context, String text) => Container(
-    padding: const EdgeInsets.all(12),
+    padding: const EdgeInsets.all(MaidKitSpace.md),
     decoration: BoxDecoration(
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
       borderRadius: BorderRadius.circular(MaidKitRadius.sm),
     ),
     child: SelectableText(

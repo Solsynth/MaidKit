@@ -3,6 +3,9 @@ import 'package:island_ui_foundation/island_ui_foundation.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:maid_kit/shared/presentation/empty_state.dart';
+import 'package:maid_kit/shared/presentation/island_section.dart';
+import 'package:maid_kit/theme.dart';
 import 'maidcafe_stream.dart';
 
 /// Structured editor for the daemon's managed-container cloud upload
@@ -135,50 +138,46 @@ class _MaidCafeUploadsTabState extends State<MaidCafeUploadsTab> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_error != null) {
-      return ListView(
-        padding: const EdgeInsets.all(32),
-        children: [
-          Icon(Symbols.error, size: 40, color: theme.colorScheme.error),
-          const SizedBox(height: 12),
-          Text(
-            '$_error',
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodySmall,
-          ),
-          const SizedBox(height: 12),
-          Center(
-            child: OutlinedButton(
-              onPressed: _load,
-              child: Text('maidCafeUploadsRetry'.tr()),
-            ),
-          ),
-        ],
+      return MaidKitEmptyState(
+        icon: Symbols.error_rounded,
+        iconColor: theme.colorScheme.error,
+        title: 'maidCafeUploadsTitle'.tr(),
+        description: '$_error',
+        action: OutlinedButton(
+          onPressed: _load,
+          child: Text('maidCafeUploadsRetry'.tr()),
+        ),
       );
     }
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(MaidKitSpace.lg),
       children: [
-        Text('maidCafeUploadsTitle'.tr(), style: theme.textTheme.titleMedium),
-        const SizedBox(height: 4),
+        MaidKitSectionLabel(
+          'maidCafeUploadsTitle'.tr(),
+          padding: const EdgeInsets.only(bottom: MaidKitSpace.xs),
+        ),
         Text(
           'maidCafeUploadsHint'.tr(),
           style: theme.textTheme.bodySmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text('maidCafeUploadsLogsSwitch'.tr()),
-          subtitle: Text('maidCafeUploadsLogsHint'.tr()),
-          value: _logsUpload,
-          onChanged: _saving ? null : _toggleLogs,
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text('maidCafeUploadsStatusSwitch'.tr()),
-          subtitle: Text('maidCafeUploadsStatusHint'.tr()),
-          value: _statusUpload,
-          onChanged: _saving ? null : _toggleStatus,
+        const SizedBox(height: MaidKitSpace.md),
+        MaidKitSegmentedList(
+          children: [
+            SwitchListTile(
+              title: Text('maidCafeUploadsLogsSwitch'.tr()),
+              subtitle: Text('maidCafeUploadsLogsHint'.tr()),
+              value: _logsUpload,
+              onChanged: _saving ? null : _toggleLogs,
+            ),
+            SwitchListTile(
+              title: Text('maidCafeUploadsStatusSwitch'.tr()),
+              subtitle: Text('maidCafeUploadsStatusHint'.tr()),
+              value: _statusUpload,
+              onChanged: _saving ? null : _toggleStatus,
+            ),
+          ],
         ),
         _listEditor(
           title: 'maidCafeUploadsContainers'.tr(),

@@ -1,7 +1,9 @@
 import 'package:easy_localization/easy_localization.dart';
+import 'package:island_ui_foundation/island_ui_foundation.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:maid_kit/shared/presentation/island_section.dart';
 import 'package:maid_kit/theme.dart';
 
 import 'container_models.dart';
@@ -41,34 +43,53 @@ class ContainerUpdateBadge extends StatelessWidget {
     if (action == null) return;
     final verb = await showModalBottomSheet<String>(
       context: context,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Symbols.upgrade),
-              title: Text(status.name.isEmpty ? status.container : status.name),
-              subtitle: status.image.isEmpty
-                  ? null
-                  : Text(
-                      status.image,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-              enabled: false,
-            ),
-            const Divider(height: 1),
-            ListTile(
-              leading: const Icon(Symbols.upgrade),
-              title: Text('containerUpdate'.tr()),
-              onTap: () => Navigator.of(context).pop('update'),
-            ),
-            ListTile(
-              leading: const Icon(Symbols.download),
-              title: Text('containerPull'.tr()),
-              onTap: () => Navigator.of(context).pop('pull'),
-            ),
-          ],
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => SheetScaffold(
+        titleText: status.name.isEmpty ? status.container : status.name,
+        heightFactor: 0.45,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(
+            MaidKitSpace.xl,
+            MaidKitSpace.xs,
+            MaidKitSpace.xl,
+            MaidKitSpace.xl,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (status.image.isNotEmpty) ...[
+                Text(
+                  status.image,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontFamily: MaidKitFonts.mono,
+                  ),
+                ),
+                const SizedBox(height: MaidKitSpace.md),
+              ],
+              MaidKitSegmentedList(
+                color: Theme.of(context).colorScheme.surfaceContainer,
+                children: [
+                  ListTile(
+                    leading: const Icon(Symbols.upgrade_rounded),
+                    title: Text('containerUpdate'.tr()),
+                    trailing: const Icon(Symbols.chevron_right_rounded),
+                    onTap: () => Navigator.of(context).pop('update'),
+                  ),
+                  ListTile(
+                    leading: const Icon(Symbols.download_rounded),
+                    title: Text('containerPull'.tr()),
+                    trailing: const Icon(Symbols.chevron_right_rounded),
+                    onTap: () => Navigator.of(context).pop('pull'),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

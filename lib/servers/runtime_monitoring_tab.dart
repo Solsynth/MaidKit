@@ -1,12 +1,13 @@
 import 'dart:async';
 
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:island_ui_foundation/island_ui_foundation.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import 'package:maid_kit/data/local/app_database.dart';
+import 'package:maid_kit/shared/presentation/empty_state.dart';
 import 'package:maid_kit/theme.dart';
 import 'maidcafe_service.dart';
 import 'maidcafe_stream.dart';
@@ -1380,35 +1381,21 @@ class _RuntimeEmptyPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final content = Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 32, color: scheme.onSurfaceVariant),
-        const SizedBox(height: 12),
-        Text(
-          message,
-          textAlign: TextAlign.center,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
-        if (actionLabel != null && onAction != null) ...[
-          const SizedBox(height: 16),
-          if (filledAction)
-            FilledButton.icon(
-              onPressed: onAction,
-              icon: Icon(actionIcon ?? Symbols.refresh),
-              label: Text(actionLabel!),
-            )
-          else
-            OutlinedButton(onPressed: onAction, child: Text(actionLabel!)),
-        ],
-      ],
-    );
-    return Center(
-      child: Padding(padding: const EdgeInsets.all(24), child: content),
+    return MaidKitEmptyState(
+      icon: icon,
+      title: message,
+      action: actionLabel != null && onAction != null
+          ? (filledAction
+                ? FilledButton.icon(
+                    onPressed: onAction,
+                    icon: Icon(actionIcon ?? Symbols.refresh),
+                    label: Text(actionLabel!),
+                  )
+                : OutlinedButton(
+                    onPressed: onAction,
+                    child: Text(actionLabel!),
+                  ))
+          : null,
     );
   }
 }

@@ -9,7 +9,10 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/shared/presentation/app_scaffold.dart';
 import 'package:maid_kit/shared/presentation/deploy_terminal.dart';
+import 'package:maid_kit/shared/presentation/empty_state.dart';
 import 'package:maid_kit/shared/presentation/icon_label_tab.dart';
+import 'package:maid_kit/shared/presentation/island_section.dart';
+import 'package:maid_kit/shared/presentation/maidkit_alert.dart';
 import 'package:maid_kit/snippets/snippet_confirmation.dart';
 import 'package:maid_kit/snippets/snippet_repository.dart';
 import 'package:maid_kit/theme.dart';
@@ -316,24 +319,13 @@ class ServerAssetsSection extends ConsumerWidget {
     WidgetRef ref,
     Server server,
   ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('serversDeleteServer'.tr()),
-        content: Text(server.name),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('commonCancel').tr(),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('commonDelete').tr(),
-          ),
-        ],
-      ),
+    final confirmed = await showMaidKitConfirmAlert(
+      server.name,
+      'serversDeleteServer'.tr(),
+      icon: Symbols.delete_rounded,
+      isDanger: true,
     );
-    if (confirmed != true) return;
+    if (!confirmed) return;
     await ref.read(serverRepositoryProvider).delete(server);
   }
 }
@@ -650,28 +642,14 @@ class _EmptySnippets extends StatelessWidget {
   final VoidCallback onCreate;
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 420),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Symbols.code, size: 40),
-          const SizedBox(height: 16),
-          Text(
-            'snippetsEmpty'.tr(),
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          const SizedBox(height: 8),
-          Text('snippetsEmptyHint'.tr(), textAlign: TextAlign.center),
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: onCreate,
-            icon: const Icon(Symbols.add),
-            label: Text('snippetsNew'.tr()),
-          ),
-        ],
-      ),
+  Widget build(BuildContext context) => MaidKitEmptyState(
+    icon: Symbols.code_rounded,
+    title: 'snippetsEmpty'.tr(),
+    description: 'snippetsEmptyHint'.tr(),
+    action: FilledButton.icon(
+      onPressed: onCreate,
+      icon: const Icon(Symbols.add),
+      label: Text('snippetsNew'.tr()),
     ),
   );
 }
@@ -741,18 +719,22 @@ class _SnippetEditorState extends ConsumerState<_SnippetEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-    child: Padding(
-      padding: const EdgeInsets.all(24),
+  Widget build(BuildContext context) => SheetScaffold(
+    titleText: widget.title,
+    heightFactor: 0.85,
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(
+        MaidKitSpace.xxl,
+        MaidKitSpace.md,
+        MaidKitSpace.xxl,
+        MaidKitSpace.xxl,
+      ),
       child: Form(
         key: _formKey,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(widget.title, style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 16),
             TextFormField(
               controller: _nameController,
               autofocus: true,
@@ -904,67 +886,79 @@ class _ServerPickerState extends ConsumerState<_ServerPicker> {
     final connectedServers = widget.servers
         .where((server) => widget.connectedIds.contains(server.id))
         .toList();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'snippetsSelectServers'.tr(),
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          const SizedBox(height: 8),
-          Text('snippetsSelectServersHint'.tr()),
-          const SizedBox(height: 12),
-          if (connectedServers.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Text('snippetsNoConnectedServers'.tr()),
-            )
-          else
-            Flexible(
-              child: ListView(
-                shrinkWrap: true,
-                children: [
-                  for (final server in connectedServers)
-                    CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      value: _selected.contains(server.id),
-                      title: Text(server.name),
-                      subtitle: Text(
-                        ref.watch(hideServerAddressesProvider)
-                            ? server.username
-                            : server.host,
-                      ),
-                      onChanged: (checked) => setState(() {
-                        if (checked ?? false) {
-                          _selected.add(server.id);
-                        } else {
-                          _selected.remove(server.id);
-                        }
-                      }),
-                    ),
-                ],
+    return SheetScaffold(
+      titleText: 'snippetsSelectServers'.tr(),
+      heightFactor: 0.7,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          MaidKitSpace.xxl,
+          MaidKitSpace.sm,
+          MaidKitSpace.xxl,
+          MaidKitSpace.lg,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'snippetsSelectServersHint'.tr(),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
-          const SizedBox(height: 16),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton.icon(
-              onPressed: _selected.isEmpty
-                  ? null
-                  : () => Navigator.pop(
-                      context,
-                      connectedServers
-                          .where((server) => _selected.contains(server.id))
-                          .toList(),
-                    ),
-              icon: const Icon(Symbols.play_arrow),
-              label: Text('snippetsRun'.tr()),
+            const SizedBox(height: MaidKitSpace.md),
+            if (connectedServers.isEmpty)
+              Expanded(
+                child: MaidKitEmptyState(
+                  icon: Symbols.dns_rounded,
+                  title: 'snippetsNoConnectedServers'.tr(),
+                  compact: true,
+                ),
+              )
+            else
+              Expanded(
+                child: SingleChildScrollView(
+                  child: MaidKitSegmentedList(
+                    color: Theme.of(context).colorScheme.surfaceContainer,
+                    children: [
+                      for (final server in connectedServers)
+                        CheckboxListTile(
+                          value: _selected.contains(server.id),
+                          title: Text(server.name),
+                          subtitle: Text(
+                            ref.watch(hideServerAddressesProvider)
+                                ? server.username
+                                : server.host,
+                          ),
+                          onChanged: (checked) => setState(() {
+                            if (checked ?? false) {
+                              _selected.add(server.id);
+                            } else {
+                              _selected.remove(server.id);
+                            }
+                          }),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            const SizedBox(height: MaidKitSpace.lg),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton.icon(
+                onPressed: _selected.isEmpty
+                    ? null
+                    : () => Navigator.pop(
+                        context,
+                        connectedServers
+                            .where((server) => _selected.contains(server.id))
+                            .toList(),
+                      ),
+                icon: const Icon(Symbols.play_arrow),
+                label: Text('snippetsRun'.tr()),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

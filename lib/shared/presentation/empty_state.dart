@@ -45,66 +45,71 @@ class MaidKitEmptyState extends StatelessWidget {
     final muted = scheme.onSurfaceVariant;
     final description = this.description;
 
-    // A pane can be shorter than the placeholder. The block scrolls rather
-    // than overflowing, and it stays centered while it fits.
-    return LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
+    // A pane can be shorter than the placeholder. When height is bounded, the
+    // block scrolls rather than overflowing and stays centered while it fits;
+    // inside an unbounded scroll view (e.g. a ListView), render directly so
+    // `minHeight` never receives `double.infinity`.
+    final content = Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? MaidKitSpace.xxl : MaidKitSpace.xxxl,
+        vertical: compact ? MaidKitSpace.lg : MaidKitSpace.xxl,
+      ),
+      child: Center(
         child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: constraints.maxHeight),
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: compact ? MaidKitSpace.xxl : MaidKitSpace.xxxl,
-              vertical: compact ? MaidKitSpace.lg : MaidKitSpace.xxl,
-            ),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: maxTextWidth),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      icon,
-                      size: compact ? 28 : 44,
-                      color: iconColor ?? muted.withValues(alpha: 0.35),
-                    ),
-                    SizedBox(height: compact ? 10 : 14),
-                    Text(
-                      title,
-                      textAlign: TextAlign.center,
-                      style:
-                          (compact
-                                  ? theme.textTheme.titleSmall
-                                  : theme.textTheme.titleMedium)
-                              ?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: scheme.onSurface,
-                              ),
-                    ),
-                    if (description != null) ...[
-                      SizedBox(height: compact ? MaidKitSpace.xs : 6),
-                      Text(
-                        description,
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: muted,
-                          height: compact ? 1.35 : 1.4,
-                        ),
-                      ),
-                    ],
-                    if (action != null) ...[
-                      SizedBox(
-                        height: compact ? MaidKitSpace.md : MaidKitSpace.lg,
-                      ),
-                      action!,
-                    ],
-                  ],
-                ),
+          constraints: const BoxConstraints(maxWidth: maxTextWidth),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: compact ? 28 : 44,
+                color: iconColor ?? muted.withValues(alpha: 0.35),
               ),
-            ),
+              SizedBox(height: compact ? 10 : 14),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style:
+                    (compact
+                            ? theme.textTheme.titleSmall
+                            : theme.textTheme.titleMedium)
+                        ?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface,
+                        ),
+              ),
+              if (description != null) ...[
+                SizedBox(height: compact ? MaidKitSpace.xs : 6),
+                Text(
+                  description,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: muted,
+                    height: compact ? 1.35 : 1.4,
+                  ),
+                ),
+              ],
+              if (action != null) ...[
+                SizedBox(height: compact ? MaidKitSpace.md : MaidKitSpace.lg),
+                action!,
+              ],
+            ],
           ),
         ),
       ),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (!constraints.hasBoundedHeight) return content;
+        return SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: content,
+          ),
+        );
+      },
     );
   }
 }

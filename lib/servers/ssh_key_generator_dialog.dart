@@ -4,6 +4,7 @@ import 'package:island_ui_foundation/island_ui_foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import 'package:maid_kit/theme.dart';
 import 'credential_generator.dart';
 
 /// What the generator hands back to the credential editor.
@@ -196,16 +197,17 @@ class _SshKeyGeneratorDialogState extends State<_SshKeyGeneratorDialog> {
         style: Theme.of(context).textTheme.bodyMedium,
       ),
       const SizedBox(height: 8),
-      DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border.all(color: scheme.outlineVariant),
-          borderRadius: BorderRadius.circular(8),
+      Material(
+        color: scheme.surfaceContainerHigh,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(MaidKitRadius.sm),
         ),
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(MaidKitSpace.md),
           child: SelectableText(
             result.pair.publicKey,
-            style: const TextStyle(fontFamily: 'IBM Plex Mono', fontSize: 12),
+            style: const TextStyle(fontFamily: MaidKitFonts.mono, fontSize: 12),
           ),
         ),
       ),

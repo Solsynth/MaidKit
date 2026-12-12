@@ -14,6 +14,7 @@ import 'package:maid_kit/containers/container_management_tab.dart';
 import 'package:maid_kit/containers/image_management_tab.dart';
 import 'package:maid_kit/shared/presentation/app_context_menu.dart';
 import 'package:maid_kit/shared/presentation/empty_state.dart';
+import 'package:maid_kit/shared/presentation/island_section.dart';
 import 'package:maid_kit/shared/presentation/maidkit_alert.dart';
 import 'package:maid_kit/theme.dart';
 import 'activity_tab.dart';
@@ -589,14 +590,10 @@ class _PanelSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        border: Border.all(color: scheme.outlineVariant),
-        borderRadius: BorderRadius.circular(MaidKitRadius.md),
-      ),
-      child: padding == null ? child : Padding(padding: padding!, child: child),
+    return MaidKitTonalSurface(
+      padding: padding,
+      borderRadius: MaidKitRadius.cardRadius,
+      child: child,
     );
   }
 }
@@ -608,13 +605,7 @@ class _SectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Text(
-      label.tr(),
-      style: theme.textTheme.titleSmall?.copyWith(
-        color: theme.colorScheme.onSurfaceVariant,
-      ),
-    );
+    return MaidKitSectionLabel(label.tr(), padding: EdgeInsets.zero);
   }
 }
 

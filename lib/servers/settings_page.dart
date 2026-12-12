@@ -6,7 +6,6 @@ import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart' as flutter;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
@@ -25,6 +24,7 @@ import 'package:maid_kit/agent/agent_run_policy.dart';
 import 'package:maid_kit/agent/billing_service.dart';
 import 'package:maid_kit/agent/personality_service.dart';
 import 'package:maid_kit/shared/presentation/app_scaffold.dart';
+import 'package:maid_kit/shared/presentation/island_section.dart';
 import 'package:maid_kit/shared/presentation/tab_navigator.dart';
 import 'package:maid_kit/shared/presentation/tray_manager.dart';
 import 'package:maid_kit/shared/presentation/update_settings_section.dart';
@@ -801,98 +801,83 @@ class SettingsPage extends HookConsumerWidget {
                     const SizedBox(height: 24),
                   ],
                   if (selectedCategory.id == 'storage') ...[
-                    _SettingsSection(
-                      titleKey: 'settingsStorage',
-                      padding: EdgeInsets.zero,
-                      child: biometricEnabled.when(
-                        loading: () => const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: LinearProgressIndicator(),
-                        ),
-                        error: (error, _) => Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Text(
-                            'settingsBiometricError'.tr(
-                              args: [error.toString()],
-                            ),
-                          ),
-                        ),
-                        data: (enabled) => Column(
-                          children: [
-                            // Biometric unlock needs the local_auth plugin,
-                            // which has no web implementation.
-                            if (!kIsWeb)
-                              SwitchListTile(
-                                contentPadding: _sectionTilePadding,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: _sectionTileBorderRadius(
-                                    _SettingsTilePosition.first,
-                                  ),
-                                ),
-                                title: const Text(
-                                  'settingsBiometricUnlock',
-                                ).tr(),
-                                subtitle: const Text(
-                                  'settingsBiometricUnlockHint',
-                                ).tr(),
-                                value: enabled,
-                                onChanged: (value) =>
-                                    _setBiometricUnlock(context, ref, value),
-                              ),
-                            ListTile(
-                              contentPadding: _sectionTilePadding,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: _sectionTileBorderRadius(
-                                  kIsWeb
-                                      ? _SettingsTilePosition.only
-                                      : _SettingsTilePosition.last,
-                                ),
-                              ),
-                              leading: const Icon(Symbols.password),
-                              title: const Text(
-                                'settingsVaultChangePassword',
-                              ).tr(),
-                              subtitle: const Text(
-                                'settingsVaultChangePasswordHint',
-                              ).tr(),
-                              trailing: const Icon(Symbols.chevron_right),
-                              onTap: () => _changeVaultPassword(context, ref),
-                            ),
-                          ],
-                        ),
+                    MaidKitSectionLabel(
+                      'settingsStorage'.tr(),
+                      padding: const EdgeInsets.only(
+                        left: MaidKitSpace.xs,
+                        bottom: MaidKitSpace.sm,
                       ),
                     ),
-                    const SizedBox(height: 24),
+                    biometricEnabled.when(
+                      loading: () => const MaidKitTonalSurface(
+                        padding: EdgeInsets.all(MaidKitSpace.lg),
+                        child: LinearProgressIndicator(),
+                      ),
+                      error: (error, _) => MaidKitTonalSurface(
+                        padding: const EdgeInsets.all(MaidKitSpace.lg),
+                        child: Text(
+                          'settingsBiometricError'.tr(args: [error.toString()]),
+                        ),
+                      ),
+                      data: (enabled) => MaidKitSegmentedList(
+                        children: [
+                          // Biometric unlock needs the local_auth plugin,
+                          // which has no web implementation.
+                          if (!kIsWeb)
+                            SwitchListTile(
+                              title: const Text('settingsBiometricUnlock').tr(),
+                              subtitle: const Text(
+                                'settingsBiometricUnlockHint',
+                              ).tr(),
+                              value: enabled,
+                              onChanged: (value) =>
+                                  _setBiometricUnlock(context, ref, value),
+                            ),
+                          ListTile(
+                            leading: const Icon(Symbols.password),
+                            title: const Text(
+                              'settingsVaultChangePassword',
+                            ).tr(),
+                            subtitle: const Text(
+                              'settingsVaultChangePasswordHint',
+                            ).tr(),
+                            trailing: const Icon(Symbols.chevron_right_rounded),
+                            onTap: () => _changeVaultPassword(context, ref),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: MaidKitSpace.xxl),
                   ],
                   if (selectedCategory.id == 'about') ...[
                     _SettingsSection(
                       titleKey: 'settingsUpdates',
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: flutter.Material(
-                        type: flutter.MaterialType.transparency,
-                        child: const MaidKitUpdateSettingsSection(),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: MaidKitSpace.lg,
+                      ),
+                      child: const MaidKitUpdateSettingsSection(),
+                    ),
+                    const SizedBox(height: MaidKitSpace.xxl),
+                    MaidKitSectionLabel(
+                      'settingsAbout'.tr(),
+                      padding: const EdgeInsets.only(
+                        left: MaidKitSpace.xs,
+                        bottom: MaidKitSpace.sm,
                       ),
                     ),
-                    const SizedBox(height: 24),
-                    _SettingsSection(
-                      titleKey: 'settingsAbout',
-                      padding: EdgeInsets.zero,
-                      child: ListTile(
-                        contentPadding: _sectionTilePadding,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: _sectionTileBorderRadius(
-                            _SettingsTilePosition.only,
-                          ),
+                    MaidKitSegmentedList(
+                      children: [
+                        ListTile(
+                          leading: const Icon(Symbols.info),
+                          title: Text('aboutTitle'.tr()),
+                          subtitle: Text('settingsAboutHint'.tr()),
+                          trailing: const Icon(Symbols.chevron_right_rounded),
+                          onTap: () =>
+                              TabNavigator.of(context).push(const AboutPage()),
                         ),
-                        leading: const Icon(Symbols.info),
-                        title: Text('aboutTitle'.tr()),
-                        subtitle: Text('settingsAboutHint'.tr()),
-                        trailing: const Icon(Symbols.chevron_right),
-                        onTap: () =>
-                            TabNavigator.of(context).push(const AboutPage()),
-                      ),
+                      ],
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: MaidKitSpace.xxl),
                   ],
                   if (selectedCategory.id == 'solarNetwork') ...[
                     _SettingsSection(
@@ -3957,7 +3942,7 @@ class _SettingsSection extends StatelessWidget {
   const _SettingsSection({
     required this.titleKey,
     required this.child,
-    this.padding = const EdgeInsets.all(16),
+    this.padding = MaidKitInsets.card,
   });
 
   final String titleKey;
@@ -3967,14 +3952,16 @@ class _SettingsSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(titleKey, style: Theme.of(context).textTheme.titleMedium).tr(),
-        const SizedBox(height: 8),
-        Card(
-          clipBehavior: Clip.antiAlias,
-          child: Padding(padding: padding, child: child),
+        MaidKitSectionLabel(
+          titleKey.tr(),
+          padding: const EdgeInsets.only(
+            left: MaidKitSpace.xs,
+            bottom: MaidKitSpace.sm,
+          ),
         ),
+        MaidKitTonalSurface(padding: padding, child: child),
       ],
     );
   }
@@ -4172,10 +4159,9 @@ class _MaidCafeCloudConnectionSectionState
                     key: const ValueKey('push-unavailable'),
                     padding: const EdgeInsets.only(top: 12),
                     child: Container(
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.all(MaidKitSpace.md),
                       decoration: BoxDecoration(
-                        color: colors.surfaceContainerHighest,
-                        border: Border.all(color: colors.outlineVariant),
+                        color: colors.surfaceContainerHigh,
                         borderRadius: BorderRadius.circular(MaidKitRadius.md),
                       ),
                       child: Row(
@@ -4237,11 +4223,13 @@ class _MaidCafeCloudConnectionSectionState
     final isHealthy = _cloudHealth!.startsWith('OK');
     final colors = Theme.of(context).colorScheme;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      padding: const EdgeInsets.symmetric(
+        horizontal: MaidKitSpace.md,
+        vertical: MaidKitSpace.xs,
+      ),
       decoration: BoxDecoration(
         color: isHealthy ? colors.secondaryContainer : colors.errorContainer,
-        border: Border.all(color: isHealthy ? colors.secondary : colors.error),
-        borderRadius: BorderRadius.circular(MaidKitRadius.xl),
+        borderRadius: MaidKitRadius.pillRadius,
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

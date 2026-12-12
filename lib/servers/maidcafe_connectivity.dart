@@ -3,11 +3,13 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:island_ui_foundation/island_ui_foundation.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/shared/services/user_agent.dart';
+import 'package:maid_kit/theme.dart';
 
 import 'maidcafe_debug.dart';
 import 'maidcafe_service.dart';
@@ -340,7 +342,7 @@ Future<void> showMaidCafeConnectivitySheet(
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    showDragHandle: true,
+    useSafeArea: true,
     builder: (_) => _MaidCafeConnectivitySheet(
       serverName: serverName,
       run: run,
@@ -405,22 +407,27 @@ class _MaidCafeConnectivitySheetState
         reports != null &&
         reports.any((report) => report.ok) &&
         reports.every((report) => !report.failed);
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+    return SheetScaffold(
+      titleText: 'maidCafeCheckTitle'.tr(),
+      heightFactor: 0.78,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(
+          MaidKitSpace.xl,
+          MaidKitSpace.sm,
+          MaidKitSpace.xl,
+          MaidKitSpace.xl,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('maidCafeCheckTitle'.tr(), style: theme.textTheme.titleMedium),
-            const SizedBox(height: 2),
             Text(
               widget.serverName,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: MaidKitSpace.md),
             if (_running)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 24),

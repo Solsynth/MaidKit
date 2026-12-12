@@ -104,14 +104,13 @@ class _HintChip extends StatelessWidget {
     return IgnorePointer(
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: scheme.inverseSurface.withValues(alpha: 0.92),
+          color: scheme.inverseSurface.withValues(alpha: 0.94),
           borderRadius: BorderRadius.circular(MaidKitRadius.sm),
-          border: Border.all(color: scheme.outlineVariant),
-          boxShadow: const [
+          boxShadow: [
             BoxShadow(
-              color: Color(0x33000000),
+              color: scheme.shadow.withValues(alpha: 0.16),
               blurRadius: 8,
-              offset: Offset(0, 2),
+              offset: const Offset(0, 2),
             ),
           ],
         ),
