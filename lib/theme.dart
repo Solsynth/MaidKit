@@ -172,15 +172,15 @@ ThemeData createMaidKitTheme(
   final onSurface = colorScheme.onSurface;
   final onSurfaceVariant = colorScheme.onSurfaceVariant;
 
-  // Inputs are tonal first: the soft fill defines the field, and only the
-  // focused/error states draw an edge.
+  // Inputs are tonal first: a soft filled shape defines the field, and only
+  // the error state draws an edge (matching Solian's Island theme).
   final inputBorder = OutlineInputBorder(
     borderRadius: MaidKitRadius.inputRadius,
     borderSide: BorderSide.none,
   );
   final focusedInputBorder = OutlineInputBorder(
     borderRadius: MaidKitRadius.inputRadius,
-    borderSide: BorderSide(color: colorScheme.primary.withValues(alpha: 0.65)),
+    borderSide: BorderSide.none,
   );
   final errorInputBorder = OutlineInputBorder(
     borderRadius: MaidKitRadius.inputRadius,
@@ -452,7 +452,8 @@ ThemeData createMaidKitTheme(
       collapsedTextColor: onSurface,
     ),
     tabBarTheme: TabBarThemeData(
-      dividerColor: colorScheme.outlineVariant.withValues(alpha: 0.5),
+      dividerColor: Colors.transparent,
+      dividerHeight: 0,
       splashBorderRadius: BorderRadius.circular(MaidKitRadius.sm),
       labelStyle: textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
       unselectedLabelStyle: textTheme.labelLarge?.copyWith(
@@ -546,7 +547,7 @@ ThemeData createMaidKitTheme(
       exitDuration: const Duration(milliseconds: 100),
     ),
     dividerTheme: DividerThemeData(
-      color: colorScheme.outlineVariant.withValues(alpha: 0.7),
+      color: colorScheme.outlineVariant.withValues(alpha: 0.25),
       thickness: 1,
       space: MaidKitSpace.lg,
     ),

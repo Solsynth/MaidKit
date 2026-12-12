@@ -107,7 +107,7 @@ class _TmuxAttachPicker extends StatelessWidget {
               subtitle: Text(newSessionName),
               onTap: () => Navigator.of(context).pop(''),
             ),
-            const Divider(height: 1),
+            const SizedBox(height: 8),
             for (final name in candidates)
               _sessionTile(context, scheme, name, byName[name]),
           ],

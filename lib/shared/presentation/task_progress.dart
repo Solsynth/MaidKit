@@ -626,13 +626,7 @@ class _TaskProgressBarContent extends StatelessWidget {
       child: InkWell(
         onTap: () => _showTaskProgressSheet(context),
         child: DecoratedBox(
-          decoration: BoxDecoration(
-            border: Border(
-              top: BorderSide(
-                color: colorScheme.outlineVariant.withValues(alpha: 0.6),
-              ),
-            ),
-          ),
+          decoration: BoxDecoration(color: colorScheme.surfaceContainerHigh),
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -814,7 +808,8 @@ class _TaskProgressSheet extends ConsumerWidget {
           : ListView.separated(
               padding: const EdgeInsets.symmetric(vertical: 8),
               itemCount: tasks.length,
-              separatorBuilder: (_, _) => const Divider(height: 1, indent: 72),
+              separatorBuilder: (_, _) =>
+                  const SizedBox(height: MaidKitSpace.xxs),
               itemBuilder: (context, index) =>
                   _TaskProgressListTile(task: tasks[index]),
             ),

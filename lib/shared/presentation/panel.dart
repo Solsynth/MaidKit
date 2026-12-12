@@ -78,8 +78,8 @@ class MaidKitPanel extends StatelessWidget {
     // reads exactly as it does on the window paper: the idle sheet is a tone
     // lower than the live one, and a card steps off whichever sheet holds it.
     final cardColor = emphasized
-        ? scheme.surfaceContainer
-        : scheme.surfaceContainerLow;
+        ? scheme.surfaceContainerHigh
+        : scheme.surfaceContainer;
     final body = child ?? const SizedBox.shrink();
     return Theme(
       data: theme.copyWith(
@@ -111,8 +111,8 @@ class MaidKitPanel extends StatelessWidget {
           // a pane instead of as the paper behind it.
           side: flat
               ? (highlighted
-                  ? BorderSide(color: scheme.primary, width: 2)
-                  : BorderSide.none)
+                    ? BorderSide(color: scheme.primary, width: 2)
+                    : BorderSide.none)
               : switch ((highlighted, emphasized)) {
                   (true, _) => BorderSide(color: scheme.primary),
                   (_, true) => BorderSide(

@@ -823,7 +823,7 @@ class _DatabaseManagementTabState extends ConsumerState<DatabaseManagementTab>
             ],
           ),
         ),
-        Divider(height: 1, color: scheme.outlineVariant),
+        const SizedBox(height: MaidKitSpace.xs),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.all(16),
@@ -1473,8 +1473,7 @@ class _DatabasesCard extends StatelessWidget {
           : Column(
               children: [
                 for (final (index, db) in databases.indexed) ...[
-                  if (index > 0)
-                    Divider(height: 1, color: scheme.outlineVariant),
+                  if (index > 0) const SizedBox(height: MaidKitSpace.xs),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     child: Row(
@@ -1684,8 +1683,7 @@ class _BackupsCardState extends ConsumerState<_BackupsCard> {
                 : Column(
                     children: [
                       for (final (index, file) in files.indexed) ...[
-                        if (index > 0)
-                          Divider(height: 1, color: scheme.outlineVariant),
+                        if (index > 0) const SizedBox(height: MaidKitSpace.xs),
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 4),
                           child: Row(
@@ -1787,8 +1785,7 @@ class _PgBackRestCard extends StatelessWidget {
           : Column(
               children: [
                 for (final (index, stanza) in status.stanzas.indexed) ...[
-                  if (index > 0)
-                    Divider(height: 1, color: scheme.outlineVariant),
+                  if (index > 0) const SizedBox(height: MaidKitSpace.xs),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Column(
@@ -2438,7 +2435,7 @@ class _DbSection extends StatelessWidget {
     final scheme = theme.colorScheme;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.35),
+        color: scheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(MaidKitRadius.sm),
         border: Border.all(color: scheme.outlineVariant),
       ),

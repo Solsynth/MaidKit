@@ -11,6 +11,7 @@ import 'package:super_context_menu/super_context_menu.dart';
 import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/shared/presentation/app_context_menu.dart';
 import 'package:maid_kit/shared/presentation/empty_state.dart';
+import 'package:maid_kit/shared/presentation/island_section.dart';
 import 'package:maid_kit/theme.dart';
 import 'maidcafe_service.dart';
 import 'maidcafe_stream.dart';
@@ -681,7 +682,7 @@ class _SystemdTabState extends ConsumerState<SystemdTab> {
                 ],
               ),
             ),
-            Divider(height: 1, color: scheme.outlineVariant),
+            const SizedBox(height: MaidKitSpace.xs),
             Expanded(
               child: filtered.isEmpty
                   ? _ServicesEmpty(
@@ -693,20 +694,28 @@ class _SystemdTabState extends ConsumerState<SystemdTab> {
                       onAction: _load,
                     )
                   : ListView.separated(
-                      itemCount: filtered.length,
-                      separatorBuilder: (_, _) => Divider(
-                        height: 1,
-                        color: scheme.outlineVariant.withValues(alpha: 0.5),
+                      padding: const EdgeInsets.fromLTRB(
+                        MaidKitSpace.lg,
+                        MaidKitSpace.xs,
+                        MaidKitSpace.lg,
+                        MaidKitSpace.lg,
                       ),
+                      itemCount: filtered.length,
+                      separatorBuilder: (_, _) =>
+                          const SizedBox(height: MaidKitSpace.xxs),
                       itemBuilder: (context, index) {
                         final unit = filtered[index];
                         final unitBusy = _busyUnit == unit.name;
-                        return _ServiceTile(
-                          unit: unit,
-                          busy: unitBusy || _busy,
-                          onAction: (action) => _onAction(unit, action),
-                          onStatus: () => _showStatus(unit),
-                          onLogs: () => _showLogs(unit),
+                        return MaidKitSegmentedListItem(
+                          index: index,
+                          count: filtered.length,
+                          child: _ServiceTile(
+                            unit: unit,
+                            busy: unitBusy || _busy,
+                            onAction: (action) => _onAction(unit, action),
+                            onStatus: () => _showStatus(unit),
+                            onLogs: () => _showLogs(unit),
+                          ),
                         );
                       },
                     ),

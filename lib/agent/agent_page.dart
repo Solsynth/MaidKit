@@ -11,10 +11,10 @@ import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:island_ui_foundation/island_ui_foundation.dart';
 import 'package:material_symbols_icons/symbols.dart';
-import 'package:markdown_widget/markdown_widget.dart';
 
 import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/shared/presentation/ansi_log_view.dart';
+import 'package:maid_kit/shared/presentation/markdown_content.dart';
 import 'package:maid_kit/shared/presentation/app_scaffold.dart';
 import 'package:maid_kit/theme.dart';
 import 'package:maid_kit/shared/presentation/maidkit_alert.dart';
@@ -1730,8 +1730,7 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
             ],
           ),
         ),
-        const Divider(height: 1),
-        const SizedBox(height: 4),
+        const SizedBox(height: MaidKitSpace.xs),
         Expanded(
           child: conversations.isEmpty
               ? Center(
@@ -2924,47 +2923,9 @@ class _MessageCard extends StatelessWidget {
   }
 
   Widget _buildMarkdown(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-    final base = isDark
-        ? MarkdownConfig.darkConfig
-        : MarkdownConfig.defaultConfig;
-    return MarkdownBlock(
-      data: message.text,
-      selectable: true,
-      config: base.copy(
-        configs: [
-          PConfig(textStyle: theme.textTheme.bodyMedium!),
-          PreConfig(
-            textStyle: const TextStyle(fontSize: 13),
-            styleNotMatched: const TextStyle(fontSize: 13),
-            margin: const EdgeInsets.symmetric(vertical: 4),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(MaidKitRadius.md),
-            ),
-          ),
-          CodeConfig(
-            style: TextStyle(backgroundColor: scheme.surfaceContainerHighest),
-          ),
-          TableConfig(
-            wrapper: (child) => SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: child,
-            ),
-          ),
-          LinkConfig(
-            style: TextStyle(
-              color: scheme.primary,
-              decoration: TextDecoration.underline,
-            ),
-          ),
-        ],
-      ),
-      generator: MarkdownGenerator(
-        linesMargin: const EdgeInsets.symmetric(vertical: 4),
-      ),
+    return MaidKitMarkdownContent(
+      content: message.text,
+      textStyle: Theme.of(context).textTheme.bodyMedium,
     );
   }
 }
@@ -3338,9 +3299,9 @@ class _ProposalCard extends StatelessWidget {
               ],
             ),
           ),
-          Divider(height: 1, color: scheme.outlineVariant),
+          const SizedBox(height: MaidKitSpace.xs),
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -4091,7 +4052,7 @@ class _AgentCapabilitiesSheetState
     return ListView.separated(
       padding: const EdgeInsets.symmetric(vertical: 8),
       itemCount: servers.length,
-      separatorBuilder: (_, _) => const Divider(height: 1),
+      separatorBuilder: (_, _) => const SizedBox(height: MaidKitSpace.xxs),
       itemBuilder: (_, index) {
         final server = servers[index];
         return ListTile(
@@ -4161,7 +4122,7 @@ class _AgentCapabilitiesSheetState
     return ListView.separated(
       padding: const EdgeInsets.symmetric(vertical: 8),
       itemCount: skills.length,
-      separatorBuilder: (_, _) => const Divider(height: 1),
+      separatorBuilder: (_, _) => const SizedBox(height: MaidKitSpace.xxs),
       itemBuilder: (_, index) {
         final skill = skills[index];
         return ListTile(
@@ -4816,7 +4777,7 @@ class _SkillRegistrySheetState extends ConsumerState<_SkillRegistrySheet> {
         return ListView.separated(
           padding: const EdgeInsets.symmetric(vertical: 4),
           itemCount: hits.length,
-          separatorBuilder: (_, _) => const Divider(height: 1),
+          separatorBuilder: (_, _) => const SizedBox(height: MaidKitSpace.xxs),
           itemBuilder: (_, index) {
             final hit = hits[index];
             final exists = savedNames.contains(hit.skillId);
@@ -4882,7 +4843,7 @@ class _SkillRegistrySheetState extends ConsumerState<_SkillRegistrySheet> {
         return ListView.separated(
           padding: const EdgeInsets.symmetric(vertical: 4),
           itemCount: skills.length,
-          separatorBuilder: (_, _) => const Divider(height: 1),
+          separatorBuilder: (_, _) => const SizedBox(height: MaidKitSpace.xxs),
           itemBuilder: (_, index) {
             final skill = skills[index];
             final exists = savedNames.contains(skill.name);

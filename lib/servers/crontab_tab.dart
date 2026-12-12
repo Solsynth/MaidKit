@@ -6,6 +6,8 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/shared/presentation/empty_state.dart';
+import 'package:maid_kit/shared/presentation/island_section.dart';
+import 'package:maid_kit/theme.dart';
 import 'crontab_models.dart';
 import 'server_connection_actions.dart';
 import 'server_providers.dart';
@@ -299,7 +301,7 @@ class _CrontabTabState extends ConsumerState<CrontabTab> {
                 ],
               ),
             ),
-            Divider(height: 1, color: scheme.outlineVariant),
+            const SizedBox(height: MaidKitSpace.xs),
             Expanded(
               child: jobs.isEmpty
                   ? MaidKitEmptyState(
@@ -313,54 +315,62 @@ class _CrontabTabState extends ConsumerState<CrontabTab> {
                       ),
                     )
                   : ListView.separated(
-                      itemCount: jobs.length,
-                      separatorBuilder: (_, _) => Divider(
-                        height: 1,
-                        color: scheme.outlineVariant.withValues(alpha: 0.5),
+                      padding: const EdgeInsets.fromLTRB(
+                        MaidKitSpace.lg,
+                        MaidKitSpace.xs,
+                        MaidKitSpace.lg,
+                        MaidKitSpace.lg,
                       ),
+                      itemCount: jobs.length,
+                      separatorBuilder: (_, _) =>
+                          const SizedBox(height: MaidKitSpace.xxs),
                       itemBuilder: (context, index) {
                         final job = jobs[index];
-                        return ListTile(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 4,
-                          ),
-                          leading: Icon(
-                            Symbols.schedule,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                          title: Text(
-                            job.command ?? job.raw,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: Text(
-                            job.scheduleSummary.isEmpty
-                                ? job.scheduleLabel
-                                : job.scheduleSummary,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                              fontFamily: 'IBM Plex Mono',
+                        return MaidKitSegmentedListItem(
+                          index: index,
+                          count: jobs.length,
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 4,
                             ),
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: 'crontabEdit'.tr(),
-                                onPressed: _busy
-                                    ? null
-                                    : () => _editJob(index, job),
-                                icon: const Icon(Symbols.edit, size: 20),
+                            leading: Icon(
+                              Symbols.schedule,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                            title: Text(
+                              job.command ?? job.raw,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(
+                              job.scheduleSummary.isEmpty
+                                  ? job.scheduleLabel
+                                  : job.scheduleSummary,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                                fontFamily: 'IBM Plex Mono',
                               ),
-                              IconButton(
-                                tooltip: 'commonRemove'.tr(),
-                                onPressed: _busy
-                                    ? null
-                                    : () => _deleteJob(index, job),
-                                icon: const Icon(Symbols.delete, size: 20),
-                              ),
-                            ],
+                            ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: 'crontabEdit'.tr(),
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _editJob(index, job),
+                                  icon: const Icon(Symbols.edit, size: 20),
+                                ),
+                                IconButton(
+                                  tooltip: 'commonRemove'.tr(),
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _deleteJob(index, job),
+                                  icon: const Icon(Symbols.delete, size: 20),
+                                ),
+                              ],
+                            ),
                           ),
                         );
                       },

@@ -100,7 +100,8 @@ dependencies:
   pointycastle: ^4.0.0
   toml: ^0.18.0
   dart_openai: ^8.0.0
-  markdown_widget: ^2.3.2+8
+  flutter_markdown_plus: ^1.1.0
+  markdown: ^7.4.0
   material_ui: ^1.13.0
   material_color_utilities: ^0.13.0
   skeletonizer: ^3.0.0

@@ -19,6 +19,7 @@ import 'package:maid_kit/containers/deployment_project_models.dart';
 import 'package:maid_kit/shared/presentation/deploy_terminal.dart';
 import 'package:maid_kit/shared/presentation/app_context_menu.dart';
 import 'package:maid_kit/shared/presentation/empty_state.dart';
+import 'package:maid_kit/shared/presentation/island_section.dart';
 import 'package:maid_kit/shared/presentation/maidkit_alert.dart';
 import 'package:maid_kit/theme.dart';
 import 'server_models.dart';
@@ -520,7 +521,7 @@ class _WebServerTabState extends ConsumerState<WebServerTab> {
               onRefresh: _loadDetections,
             ),
           ),
-        Divider(height: 1, color: scheme.outlineVariant),
+        const SizedBox(height: MaidKitSpace.xs),
         Expanded(child: _sitesBody(context, statusAsync)),
       ],
     );
@@ -580,26 +581,34 @@ class _WebServerTabState extends ConsumerState<WebServerTab> {
             ),
             Expanded(
               child: ListView.separated(
-                itemCount: status.sites.length,
-                separatorBuilder: (_, _) => Divider(
-                  height: 1,
-                  color: scheme.outlineVariant.withValues(alpha: 0.5),
+                padding: const EdgeInsets.fromLTRB(
+                  MaidKitSpace.lg,
+                  MaidKitSpace.xs,
+                  MaidKitSpace.lg,
+                  MaidKitSpace.lg,
                 ),
+                itemCount: status.sites.length,
+                separatorBuilder: (_, _) =>
+                    const SizedBox(height: MaidKitSpace.xxs),
                 itemBuilder: (context, index) {
                   final site = status.sites[index];
-                  return _SiteTile(
-                    site: site,
-                    busy: _busy,
-                    // The main config path is already in the service bar;
-                    // repeat it only when the row really is a separate file.
-                    showPath:
-                        site.kind != WebServerSiteKind.main &&
-                        site.path != status.configPath,
-                    onEdit: () =>
-                        _editConfig(siteId: site.path, title: site.name),
-                    onOpen: site.primaryHost == null
-                        ? null
-                        : () => _openSite(site),
+                  return MaidKitSegmentedListItem(
+                    index: index,
+                    count: status.sites.length,
+                    child: _SiteTile(
+                      site: site,
+                      busy: _busy,
+                      // The main config path is already in the service bar;
+                      // repeat it only when the row really is a separate file.
+                      showPath:
+                          site.kind != WebServerSiteKind.main &&
+                          site.path != status.configPath,
+                      onEdit: () =>
+                          _editConfig(siteId: site.path, title: site.name),
+                      onOpen: site.primaryHost == null
+                          ? null
+                          : () => _openSite(site),
+                    ),
                   );
                 },
               ),

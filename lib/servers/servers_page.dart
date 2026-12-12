@@ -1262,7 +1262,7 @@ class _ServerCard extends ConsumerWidget {
       child: InkWell(
         onTap: onOpenDetail,
         child: Padding(
-          padding: EdgeInsets.symmetric(vertical: compact ? 8 : 12),
+          padding: EdgeInsets.only(top: compact ? 8 : 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1399,52 +1399,58 @@ class _ServerCard extends ConsumerWidget {
                 ),
               ),
               SizedBox(height: compact ? 6 : 8),
-              const Divider(height: 1),
-              Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: compact ? 12 : 16,
-                  vertical: compact ? 4 : 8,
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.surfaceContainerHigh.withValues(alpha: 0.45),
                 ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: _ConnectionStatus(
-                        connected: connected,
-                        connecting: connecting,
-                        failed: failed,
-                        networkLatency: session?.networkLatency,
-                        measuresLatency: sshConnected || !statsFromDaemon,
-                        uptime: stats?.uptime,
-                        updatedAt: stats?.updatedAt,
-                      ),
-                    ),
-                    if (offersConnect) ...[
-                      TextButton(
-                        onPressed: onConnect,
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: compact ? 12 : 16,
+                    vertical: compact ? 6 : 10,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _ConnectionStatus(
+                          connected: connected,
+                          connecting: connecting,
+                          failed: failed,
+                          networkLatency: session?.networkLatency,
+                          measuresLatency: sshConnected || !statsFromDaemon,
+                          uptime: stats?.uptime,
+                          updatedAt: stats?.updatedAt,
                         ),
-                        child: Text('serversConnect'.tr()),
                       ),
-                      const SizedBox(width: 4),
-                    ],
-                    if (connecting) ...[
-                      const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                      if (offersConnect) ...[
+                        TextButton(
+                          onPressed: onConnect,
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                          ),
+                          child: Text('serversConnect'.tr()),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      if (connecting) ...[
+                        const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      _ServerQuickActions(
+                        compact: compact,
+                        onOpenTerminal: connecting ? null : onOpenTerminal,
+                        onOpenFiles: connecting || isTerminalOnly
+                            ? null
+                            : onOpenFiles,
                       ),
-                      const SizedBox(width: 6),
                     ],
-                    _ServerQuickActions(
-                      compact: compact,
-                      onOpenTerminal: connecting ? null : onOpenTerminal,
-                      onOpenFiles: connecting || isTerminalOnly
-                          ? null
-                          : onOpenFiles,
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ],

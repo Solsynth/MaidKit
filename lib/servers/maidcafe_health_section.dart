@@ -4,6 +4,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:maid_kit/theme.dart';
 import 'maidcafe_stats.dart';
 import 'maidcafe_stream.dart';
 import 'server_health_chip.dart';
@@ -81,7 +82,7 @@ class _MaidCafeHealthSectionState extends State<MaidCafeHealthSection> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final report = _report;
-    return Card.outlined(
+    return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 8, 16),
         child: Column(
@@ -223,8 +224,7 @@ class _MaidCafeHealthSectionState extends State<MaidCafeHealthSection> {
             ],
           ),
         ),
-        const SizedBox(height: 4),
-        Divider(color: scheme.outlineVariant, height: 20),
+        const SizedBox(height: MaidKitSpace.md),
         Padding(
           padding: const EdgeInsets.only(right: 8),
           child: Column(

@@ -8,6 +8,8 @@ import 'package:super_context_menu/super_context_menu.dart';
 import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/shared/presentation/app_context_menu.dart';
 import 'package:maid_kit/shared/presentation/deploy_terminal.dart';
+import 'package:maid_kit/shared/presentation/island_section.dart';
+import 'package:maid_kit/theme.dart';
 import 'package_models.dart';
 import 'maidcafe_session_registry.dart';
 import 'maidcafe_stream.dart';
@@ -313,7 +315,6 @@ class _PackageManagementTabState extends ConsumerState<PackageManagementTab> {
   }
 
   Widget _content(BuildContext context, PackageManagerStatus status) {
-    final scheme = Theme.of(context).colorScheme;
     final manager = _manager!;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -360,7 +361,7 @@ class _PackageManagementTabState extends ConsumerState<PackageManagementTab> {
             ],
           ),
         ),
-        Divider(height: 1, color: scheme.outlineVariant),
+        const SizedBox(height: MaidKitSpace.xs),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
           child: Row(
@@ -439,55 +440,75 @@ class _PackageManagementTabState extends ConsumerState<PackageManagementTab> {
   }
 
   Widget _updatesList(List<String> packages) => ListView.separated(
+    padding: const EdgeInsets.fromLTRB(
+      MaidKitSpace.lg,
+      MaidKitSpace.xs,
+      MaidKitSpace.lg,
+      MaidKitSpace.lg,
+    ),
     itemCount: packages.length,
-    separatorBuilder: (_, _) => const Divider(height: 1),
-    itemBuilder: (_, index) => ListTile(
-      dense: true,
-      leading: const Icon(Symbols.system_update),
-      title: Text(packages[index]),
-      subtitle: Text('packageUpdateAvailable'.tr()),
+    separatorBuilder: (_, _) => const SizedBox(height: MaidKitSpace.xxs),
+    itemBuilder: (_, index) => MaidKitSegmentedListItem(
+      index: index,
+      count: packages.length,
+      child: ListTile(
+        dense: true,
+        leading: const Icon(Symbols.system_update),
+        title: Text(packages[index]),
+        subtitle: Text('packageUpdateAvailable'.tr()),
+      ),
     ),
   );
 
   Widget _packageList(List<PackageSearchResult> packages) => ListView.separated(
+    padding: const EdgeInsets.fromLTRB(
+      MaidKitSpace.lg,
+      MaidKitSpace.xs,
+      MaidKitSpace.lg,
+      MaidKitSpace.lg,
+    ),
     itemCount: packages.length,
-    separatorBuilder: (_, _) => const Divider(height: 1),
+    separatorBuilder: (_, _) => const SizedBox(height: MaidKitSpace.xxs),
     itemBuilder: (_, index) {
       final item = packages[index];
       final action = item.installed
           ? PackageAction.remove
           : PackageAction.install;
-      return ContextMenuWidget(
-        desktopMenuWidgetBuilder: maidKitDesktopMenuWidgetBuilder,
-        menuProvider: (_) => Menu(
-          children: [
-            MenuAction(
-              title: action.label,
-              image: MenuImage.icon(
+      return MaidKitSegmentedListItem(
+        index: index,
+        count: packages.length,
+        child: ContextMenuWidget(
+          desktopMenuWidgetBuilder: maidKitDesktopMenuWidgetBuilder,
+          menuProvider: (_) => Menu(
+            children: [
+              MenuAction(
+                title: action.label,
+                image: MenuImage.icon(
+                  item.installed ? Symbols.delete_outline : Symbols.download,
+                ),
+                attributes: MenuActionAttributes(disabled: _busy),
+                callback: () => _run(action, packageName: item.name),
+              ),
+            ],
+          ),
+          child: ListTile(
+            dense: true,
+            title: Text(item.name),
+            subtitle: item.description == null
+                ? null
+                : Text(
+                    item.description!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+            trailing: IconButton(
+              tooltip: action.label,
+              onPressed: _busy
+                  ? null
+                  : () => _run(action, packageName: item.name),
+              icon: Icon(
                 item.installed ? Symbols.delete_outline : Symbols.download,
               ),
-              attributes: MenuActionAttributes(disabled: _busy),
-              callback: () => _run(action, packageName: item.name),
-            ),
-          ],
-        ),
-        child: ListTile(
-          dense: true,
-          title: Text(item.name),
-          subtitle: item.description == null
-              ? null
-              : Text(
-                  item.description!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-          trailing: IconButton(
-            tooltip: action.label,
-            onPressed: _busy
-                ? null
-                : () => _run(action, packageName: item.name),
-            icon: Icon(
-              item.installed ? Symbols.delete_outline : Symbols.download,
             ),
           ),
         ),

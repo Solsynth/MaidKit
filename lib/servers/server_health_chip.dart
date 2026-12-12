@@ -63,8 +63,7 @@ class ServerHealthChip extends StatelessWidget {
           : 'healthChipLive'.tr(args: [score, band]),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.12),
-          border: Border.all(color: color.withValues(alpha: 0.4)),
+          color: color.withValues(alpha: 0.14),
           borderRadius: BorderRadius.circular(MaidKitRadius.pill),
         ),
         child: Padding(

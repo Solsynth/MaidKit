@@ -426,7 +426,7 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
                     ),
                   ),
               ],
-              Divider(height: 1, color: theme.colorScheme.outlineVariant),
+              const SizedBox(height: MaidKitSpace.xs),
               Expanded(
                 child: items.isEmpty
                     ? MaidKitEmptyState(

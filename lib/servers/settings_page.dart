@@ -425,287 +425,261 @@ class SettingsPage extends HookConsumerWidget {
                     const SizedBox(height: 24),
                   ],
                   if (selectedCategory.id == 'terminal') ...[
-                    _SettingsSection(
-                      titleKey: 'settingsTerminal',
-                      padding: EdgeInsets.zero,
+                    MaidKitSectionLabel(
+                      'settingsTerminal'.tr(),
+                      padding: const EdgeInsets.only(
+                        left: MaidKitSpace.xs,
+                        bottom: MaidKitSpace.sm,
+                      ),
+                    ),
+                    MaidKitTonalSurface(
+                      padding: MaidKitInsets.card,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (!kIsWeb) ...[
-                                  const _TerminalFontDropdown(),
-                                  const SizedBox(height: 16),
-                                ],
-                                _TerminalThemeTile(
-                                  mode: Brightness.light,
-                                  theme: terminalLightTheme,
-                                  onEdit: () => _editTerminalTheme(
-                                    context,
-                                    ref,
-                                    brightness: Brightness.light,
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-                                _TerminalThemeTile(
-                                  mode: Brightness.dark,
-                                  theme: terminalDarkTheme,
-                                  onEdit: () => _editTerminalTheme(
-                                    context,
-                                    ref,
-                                    brightness: Brightness.dark,
-                                  ),
-                                ),
-                              ],
+                          if (!kIsWeb) ...[
+                            const _TerminalFontDropdown(),
+                            const SizedBox(height: MaidKitSpace.lg),
+                          ],
+                          _TerminalThemeTile(
+                            mode: Brightness.light,
+                            theme: terminalLightTheme,
+                            onEdit: () => _editTerminalTheme(
+                              context,
+                              ref,
+                              brightness: Brightness.light,
                             ),
                           ),
-                          SwitchListTile(
-                            contentPadding: _sectionTilePadding,
-                            title: const Text('settingsAnimateCursor').tr(),
-                            subtitle: const Text(
-                              'settingsAnimateCursorHint',
-                            ).tr(),
-                            value: cursorAnimationEnabled,
-                            onChanged: (enabled) async {
-                              await ref
-                                  .read(cursorAnimationEnabledProvider.notifier)
-                                  .setEnabled(enabled);
-                            },
-                          ),
-                          const SizedBox(height: 8),
-                          SwitchListTile(
-                            contentPadding: _sectionTilePadding,
-                            title: const Text(
-                              'settingsTerminalBrandingEnvironment',
-                            ).tr(),
-                            subtitle: const Text(
-                              'settingsTerminalBrandingEnvironmentHint',
-                            ).tr(),
-                            value: brandingEnvironmentEnabled,
-                            onChanged: (enabled) => ref
-                                .read(
-                                  terminalBrandingEnvironmentEnabledProvider
-                                      .notifier,
-                                )
-                                .setEnabled(enabled),
-                          ),
-                          const SizedBox(height: 8),
-                          SwitchListTile(
-                            contentPadding: _sectionTilePadding,
-                            title: const Text(
-                              'settingsTerminalSelectToCopy',
-                            ).tr(),
-                            subtitle: const Text(
-                              'settingsTerminalSelectToCopyHint',
-                            ).tr(),
-                            value: selectToCopyEnabled,
-                            onChanged: (enabled) => ref
-                                .read(selectToCopyEnabledProvider.notifier)
-                                .setEnabled(enabled),
-                          ),
-                          const SizedBox(height: 8),
-                          SwitchListTile(
-                            contentPadding: _sectionTilePadding,
-                            title: const Text(
-                              'settingsTerminalShiftInsertPaste',
-                            ).tr(),
-                            subtitle: const Text(
-                              'settingsTerminalShiftInsertPasteHint',
-                            ).tr(),
-                            value: shiftInsertPasteEnabled,
-                            onChanged: (enabled) => ref
-                                .read(shiftInsertPasteEnabledProvider.notifier)
-                                .setEnabled(enabled),
-                          ),
-                          const SizedBox(height: 8),
-                          _TerminalShortcutModeTile(mode: shortcutMode),
-                          const SizedBox(height: 8),
-                          SwitchListTile(
-                            contentPadding: _sectionTilePadding,
-                            title: const Text(
-                              'settingsTerminalKeywordHighlight',
-                            ).tr(),
-                            subtitle: const Text(
-                              'settingsTerminalKeywordHighlightHint',
-                            ).tr(),
-                            value: keywordHighlightEnabled,
-                            onChanged: (enabled) => ref
-                                .read(keywordHighlightEnabledProvider.notifier)
-                                .setEnabled(enabled),
-                          ),
-                          const SizedBox(height: 8),
-                          SwitchListTile(
-                            contentPadding: _sectionTilePadding,
-                            title: const Text(
-                              'settingsTerminalSudoAutofill',
-                            ).tr(),
-                            subtitle: const Text(
-                              'settingsTerminalSudoAutofillHint',
-                            ).tr(),
-                            value: sudoAutofillEnabled,
-                            onChanged: (enabled) => ref
-                                .read(sudoAutofillEnabledProvider.notifier)
-                                .setEnabled(enabled),
-                          ),
-                          const SizedBox(height: 8),
-                          SwitchListTile(
-                            key: const Key('settingsTerminalTmux'),
-                            contentPadding: _sectionTilePadding,
-                            title: const Text('settingsTerminalTmux').tr(),
-                            subtitle: const Text(
-                              'settingsTerminalTmuxHint',
-                            ).tr(),
-                            value: tmuxEnabled,
-                            onChanged: (enabled) => ref
-                                .read(tmuxEnabledProvider.notifier)
-                                .setEnabled(enabled),
-                          ),
-                          const SizedBox(height: 8),
-                          SwitchListTile(
-                            key: const Key('settingsTerminalTmuxDetachOnClose'),
-                            contentPadding: _sectionTilePadding,
-                            title: const Text(
-                              'settingsTerminalTmuxDetachOnClose',
-                            ).tr(),
-                            subtitle: const Text(
-                              'settingsTerminalTmuxDetachOnCloseHint',
-                            ).tr(),
-                            value: detachOnClose,
-                            onChanged: (enabled) => ref
-                                .read(detachOnCloseProvider.notifier)
-                                .setEnabled(enabled),
-                          ),
-                          const SizedBox(height: 8),
-                          SwitchListTile(
-                            key: const Key('settingsTerminalTmuxMouse'),
-                            contentPadding: _sectionTilePadding,
-                            title: const Text('settingsTerminalTmuxMouse').tr(),
-                            subtitle: const Text(
-                              'settingsTerminalTmuxMouseHint',
-                            ).tr(),
-                            value: tmuxMouseEnabled,
-                            onChanged: (enabled) => ref
-                                .read(tmuxMouseEnabledProvider.notifier)
-                                .setEnabled(enabled),
+                          const SizedBox(height: MaidKitSpace.md),
+                          _TerminalThemeTile(
+                            mode: Brightness.dark,
+                            theme: terminalDarkTheme,
+                            onEdit: () => _editTerminalTheme(
+                              context,
+                              ref,
+                              brightness: Brightness.dark,
+                            ),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: MaidKitSpace.md),
+                    MaidKitSegmentedList(
+                      children: [
+                        SwitchListTile(
+                          title: const Text('settingsAnimateCursor').tr(),
+                          subtitle: const Text(
+                            'settingsAnimateCursorHint',
+                          ).tr(),
+                          value: cursorAnimationEnabled,
+                          onChanged: (enabled) async {
+                            await ref
+                                .read(cursorAnimationEnabledProvider.notifier)
+                                .setEnabled(enabled);
+                          },
+                        ),
+                        SwitchListTile(
+                          title: const Text(
+                            'settingsTerminalBrandingEnvironment',
+                          ).tr(),
+                          subtitle: const Text(
+                            'settingsTerminalBrandingEnvironmentHint',
+                          ).tr(),
+                          value: brandingEnvironmentEnabled,
+                          onChanged: (enabled) => ref
+                              .read(
+                                terminalBrandingEnvironmentEnabledProvider
+                                    .notifier,
+                              )
+                              .setEnabled(enabled),
+                        ),
+                        SwitchListTile(
+                          title: const Text(
+                            'settingsTerminalSelectToCopy',
+                          ).tr(),
+                          subtitle: const Text(
+                            'settingsTerminalSelectToCopyHint',
+                          ).tr(),
+                          value: selectToCopyEnabled,
+                          onChanged: (enabled) => ref
+                              .read(selectToCopyEnabledProvider.notifier)
+                              .setEnabled(enabled),
+                        ),
+                        SwitchListTile(
+                          title: const Text(
+                            'settingsTerminalShiftInsertPaste',
+                          ).tr(),
+                          subtitle: const Text(
+                            'settingsTerminalShiftInsertPasteHint',
+                          ).tr(),
+                          value: shiftInsertPasteEnabled,
+                          onChanged: (enabled) => ref
+                              .read(shiftInsertPasteEnabledProvider.notifier)
+                              .setEnabled(enabled),
+                        ),
+                        _TerminalShortcutModeTile(mode: shortcutMode),
+                        SwitchListTile(
+                          title: const Text(
+                            'settingsTerminalKeywordHighlight',
+                          ).tr(),
+                          subtitle: const Text(
+                            'settingsTerminalKeywordHighlightHint',
+                          ).tr(),
+                          value: keywordHighlightEnabled,
+                          onChanged: (enabled) => ref
+                              .read(keywordHighlightEnabledProvider.notifier)
+                              .setEnabled(enabled),
+                        ),
+                        SwitchListTile(
+                          title: const Text(
+                            'settingsTerminalSudoAutofill',
+                          ).tr(),
+                          subtitle: const Text(
+                            'settingsTerminalSudoAutofillHint',
+                          ).tr(),
+                          value: sudoAutofillEnabled,
+                          onChanged: (enabled) => ref
+                              .read(sudoAutofillEnabledProvider.notifier)
+                              .setEnabled(enabled),
+                        ),
+                        SwitchListTile(
+                          key: const Key('settingsTerminalTmux'),
+                          title: const Text('settingsTerminalTmux').tr(),
+                          subtitle: const Text('settingsTerminalTmuxHint').tr(),
+                          value: tmuxEnabled,
+                          onChanged: (enabled) => ref
+                              .read(tmuxEnabledProvider.notifier)
+                              .setEnabled(enabled),
+                        ),
+                        SwitchListTile(
+                          key: const Key('settingsTerminalTmuxDetachOnClose'),
+                          title: const Text(
+                            'settingsTerminalTmuxDetachOnClose',
+                          ).tr(),
+                          subtitle: const Text(
+                            'settingsTerminalTmuxDetachOnCloseHint',
+                          ).tr(),
+                          value: detachOnClose,
+                          onChanged: (enabled) => ref
+                              .read(detachOnCloseProvider.notifier)
+                              .setEnabled(enabled),
+                        ),
+                        SwitchListTile(
+                          key: const Key('settingsTerminalTmuxMouse'),
+                          title: const Text('settingsTerminalTmuxMouse').tr(),
+                          subtitle: const Text(
+                            'settingsTerminalTmuxMouseHint',
+                          ).tr(),
+                          value: tmuxMouseEnabled,
+                          onChanged: (enabled) => ref
+                              .read(tmuxMouseEnabledProvider.notifier)
+                              .setEnabled(enabled),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: MaidKitSpace.xxl),
                   ],
                   if (selectedCategory.id == 'connections') ...[
-                    _SettingsSection(
-                      titleKey: 'settingsConnections',
-                      padding: EdgeInsets.zero,
+                    MaidKitSectionLabel(
+                      'settingsConnections'.tr(),
+                      padding: const EdgeInsets.only(
+                        left: MaidKitSpace.xs,
+                        bottom: MaidKitSpace.sm,
+                      ),
+                    ),
+                    MaidKitSegmentedList(
+                      children: [
+                        SwitchListTile(
+                          title: const Text('settingsConnectOnStartup').tr(),
+                          subtitle: const Text(
+                            'settingsConnectOnStartupHint',
+                          ).tr(),
+                          value: connectOnStartup,
+                          onChanged: (value) => ref
+                              .read(connectOnStartupProvider.notifier)
+                              .setEnabled(value),
+                        ),
+                        SwitchListTile(
+                          title: const Text(
+                            'settingsRestoreWorkspaceOnStartup',
+                          ).tr(),
+                          subtitle: const Text(
+                            'settingsRestoreWorkspaceOnStartupHint',
+                          ).tr(),
+                          value: restoreWorkspaceOnStartup,
+                          onChanged: (value) => ref
+                              .read(workspaceRestoreOnStartupProvider.notifier)
+                              .setEnabled(value),
+                        ),
+                        SwitchListTile(
+                          title: const Text('settingsHideServerAddresses').tr(),
+                          subtitle: const Text(
+                            'settingsHideServerAddressesHint',
+                          ).tr(),
+                          value: hideServerAddresses,
+                          onChanged: (value) => ref
+                              .read(hideServerAddressesProvider.notifier)
+                              .setEnabled(value),
+                        ),
+                        SwitchListTile(
+                          title: const Text('settingsServerMetrics').tr(),
+                          subtitle: const Text(
+                            'settingsServerMetricsHint',
+                          ).tr(),
+                          value: serverMetricsEnabled,
+                          onChanged: (value) => ref
+                              .read(serverMetricsEnabledProvider.notifier)
+                              .setEnabled(value),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: MaidKitSpace.md),
+                    MaidKitTonalSurface(
+                      padding: MaidKitInsets.card,
                       child: Column(
                         children: [
-                          SwitchListTile(
-                            contentPadding: _sectionTilePadding,
-                            title: const Text('settingsConnectOnStartup').tr(),
-                            subtitle: const Text(
-                              'settingsConnectOnStartupHint',
-                            ).tr(),
-                            value: connectOnStartup,
-                            onChanged: (value) => ref
-                                .read(connectOnStartupProvider.notifier)
-                                .setEnabled(value),
+                          _IntervalDropdown(
+                            labelKey: 'settingsBackgroundRefreshInterval',
+                            helperKey: 'settingsBackgroundRefreshIntervalHint',
+                            value: refreshInterval,
+                            options: _refreshIntervals,
+                            fallback: _refreshIntervals[1],
+                            onChanged: (interval) {
+                              ref
+                                  .read(
+                                    serverMetricsRefreshIntervalProvider
+                                        .notifier,
+                                  )
+                                  .setInterval(interval);
+                            },
                           ),
-                          SwitchListTile(
-                            contentPadding: _sectionTilePadding,
-                            title: const Text(
-                              'settingsRestoreWorkspaceOnStartup',
-                            ).tr(),
-                            subtitle: const Text(
-                              'settingsRestoreWorkspaceOnStartupHint',
-                            ).tr(),
-                            value: restoreWorkspaceOnStartup,
-                            onChanged: (value) => ref
-                                .read(
-                                  workspaceRestoreOnStartupProvider.notifier,
-                                )
-                                .setEnabled(value),
+                          const SizedBox(height: 16),
+                          _IntervalDropdown(
+                            labelKey: 'settingsFocusedRefreshInterval',
+                            helperKey: 'settingsFocusedRefreshIntervalHint',
+                            value: focusedRefreshInterval,
+                            options: _focusedRefreshIntervals,
+                            fallback: _focusedRefreshIntervals.first,
+                            onChanged: (interval) {
+                              ref
+                                  .read(
+                                    focusedServerRefreshIntervalProvider
+                                        .notifier,
+                                  )
+                                  .setInterval(interval);
+                            },
                           ),
-                          SwitchListTile(
-                            contentPadding: _sectionTilePadding,
-                            title: const Text(
-                              'settingsHideServerAddresses',
-                            ).tr(),
-                            subtitle: const Text(
-                              'settingsHideServerAddressesHint',
-                            ).tr(),
-                            value: hideServerAddresses,
-                            onChanged: (value) => ref
-                                .read(hideServerAddressesProvider.notifier)
-                                .setEnabled(value),
-                          ),
-                          SwitchListTile(
-                            contentPadding: _sectionTilePadding,
-                            title: const Text('settingsServerMetrics').tr(),
-                            subtitle: const Text(
-                              'settingsServerMetricsHint',
-                            ).tr(),
-                            value: serverMetricsEnabled,
-                            onChanged: (value) => ref
-                                .read(serverMetricsEnabledProvider.notifier)
-                                .setEnabled(value),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                            child: Column(
-                              children: [
-                                const SizedBox(height: 12),
-                                _IntervalDropdown(
-                                  labelKey: 'settingsBackgroundRefreshInterval',
-                                  helperKey:
-                                      'settingsBackgroundRefreshIntervalHint',
-                                  value: refreshInterval,
-                                  options: _refreshIntervals,
-                                  fallback: _refreshIntervals[1],
-                                  onChanged: (interval) {
-                                    ref
-                                        .read(
-                                          serverMetricsRefreshIntervalProvider
-                                              .notifier,
-                                        )
-                                        .setInterval(interval);
-                                  },
-                                ),
-                                const SizedBox(height: 16),
-                                _IntervalDropdown(
-                                  labelKey: 'settingsFocusedRefreshInterval',
-                                  helperKey:
-                                      'settingsFocusedRefreshIntervalHint',
-                                  value: focusedRefreshInterval,
-                                  options: _focusedRefreshIntervals,
-                                  fallback: _focusedRefreshIntervals.first,
-                                  onChanged: (interval) {
-                                    ref
-                                        .read(
-                                          focusedServerRefreshIntervalProvider
-                                              .notifier,
-                                        )
-                                        .setInterval(interval);
-                                  },
-                                ),
-                                const SizedBox(height: 16),
-                                _TransferConflictDropdown(
-                                  value: transferConflictMode,
-                                  onChanged: (mode) => ref
-                                      .read(
-                                        transferConflictModeProvider.notifier,
-                                      )
-                                      .setMode(mode),
-                                ),
-                              ],
-                            ),
+                          const SizedBox(height: 16),
+                          _TransferConflictDropdown(
+                            value: transferConflictMode,
+                            onChanged: (mode) => ref
+                                .read(transferConflictModeProvider.notifier)
+                                .setMode(mode),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: MaidKitSpace.xxl),
                   ],
                   if (selectedCategory.id == 'connections') ...[
                     _SettingsSection(
@@ -2928,7 +2902,7 @@ class _SettingsCategoryRail extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Material(
-      color: scheme.surfaceContainerLow,
+      color: scheme.surfaceContainerLowest,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(12, 16, 12, 24),
         children: [
@@ -3351,7 +3325,7 @@ class _MaidCafePushSubscriptionDetailSheet extends HookConsumerWidget {
               ],
             ),
           ),
-          const Divider(height: 1),
+          const SizedBox(height: MaidKitSpace.sm),
           ListTile(
             leading: Icon(Symbols.delete, color: colors.error),
             title: Text(

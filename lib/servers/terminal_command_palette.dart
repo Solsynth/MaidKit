@@ -471,69 +471,71 @@ class _TerminalCommandPaletteState extends State<_TerminalCommandPalette> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                MaidKitSpace.md,
-                MaidKitSpace.md,
-                MaidKitSpace.sm,
-                MaidKitSpace.sm,
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Symbols.search,
-                    size: 20,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: MaidKitSpace.sm),
-                  Expanded(
-                    child: TextField(
-                      key: const ValueKey('command-palette-search'),
-                      controller: _searchController,
-                      focusNode: _searchFocusNode,
-                      textInputAction: TextInputAction.done,
-                      onSubmitted: (_) {
-                        if (actions.isEmpty) return;
-                        actions[_highlighted.clamp(0, actions.length - 1)].run
-                            ?.call();
-                      },
-                      // Enter runs the highlighted entry; ↑↓ move it. Both
-                      // are answered on this field's node, because the text
-                      // editing bindings below would keep the arrows.
-                      onChanged: _setQuery,
-                      decoration: InputDecoration(
-                        isDense: true,
-                        // The sheet's own top band is the field: no pill,
-                        // fill or outline of its own inside it.
-                        filled: false,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        contentPadding: EdgeInsets.zero,
-                        hintText: 'sessionsSearchActions'.tr(),
-                        hintStyle: theme.textTheme.bodyMedium?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      style: theme.textTheme.bodyMedium,
+            DecoratedBox(
+              decoration: BoxDecoration(color: scheme.surfaceContainerHigh),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  MaidKitSpace.md,
+                  MaidKitSpace.md,
+                  MaidKitSpace.sm,
+                  MaidKitSpace.md,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Symbols.search,
+                      size: 20,
+                      color: scheme.onSurfaceVariant,
                     ),
-                  ),
-                  // One fixed slot: the clear button and the Escape keycap
-                  // are the same size, so the band does not jump when the
-                  // first character is typed.
-                  SearchFieldSuffix(
-                    visible: _query.isNotEmpty,
-                    keyHint: 'Esc',
-                    onClear: () {
-                      _searchController.clear();
-                      _setQuery('');
-                      _searchFocusNode.requestFocus();
-                    },
-                  ),
-                ],
+                    const SizedBox(width: MaidKitSpace.sm),
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('command-palette-search'),
+                        controller: _searchController,
+                        focusNode: _searchFocusNode,
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (_) {
+                          if (actions.isEmpty) return;
+                          actions[_highlighted.clamp(0, actions.length - 1)].run
+                              ?.call();
+                        },
+                        // Enter runs the highlighted entry; ↑↓ move it. Both
+                        // are answered on this field's node, because the text
+                        // editing bindings below would keep the arrows.
+                        onChanged: _setQuery,
+                        decoration: InputDecoration(
+                          isDense: true,
+                          // The sheet's own top band is the field: no pill,
+                          // fill or outline of its own inside it.
+                          filled: false,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          contentPadding: EdgeInsets.zero,
+                          hintText: 'sessionsSearchActions'.tr(),
+                          hintStyle: theme.textTheme.bodyMedium?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                    ),
+                    // One fixed slot: the clear button and the Escape keycap
+                    // are the same size, so the band does not jump when the
+                    // first character is typed.
+                    SearchFieldSuffix(
+                      visible: _query.isNotEmpty,
+                      keyHint: 'Esc',
+                      onClear: () {
+                        _searchController.clear();
+                        _setQuery('');
+                        _searchFocusNode.requestFocus();
+                      },
+                    ),
+                  ],
+                ),
               ),
             ),
-            Divider(height: 1, color: scheme.outlineVariant),
             Flexible(
               child: rows.isEmpty
                   ? Padding(
@@ -554,24 +556,26 @@ class _TerminalCommandPaletteState extends State<_TerminalCommandPalette> {
                         MaidKitSpace.sm,
                         MaidKitSpace.sm,
                         MaidKitSpace.sm,
-                        0,
+                        MaidKitSpace.sm,
                       ),
                       shrinkWrap: true,
                       children: rows,
                     ),
             ),
-            Divider(height: 1, color: scheme.outlineVariant),
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: MaidKitSpace.lg,
-                vertical: MaidKitSpace.sm,
-              ),
-              child: Text(
-                actions.isEmpty
-                    ? 'sessionsPaletteNoResultsHint'.tr()
-                    : 'sessionsPaletteFooterHint'.tr(),
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
+            DecoratedBox(
+              decoration: BoxDecoration(color: scheme.surfaceContainer),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: MaidKitSpace.lg,
+                  vertical: MaidKitSpace.sm,
+                ),
+                child: Text(
+                  actions.isEmpty
+                      ? 'sessionsPaletteNoResultsHint'.tr()
+                      : 'sessionsPaletteFooterHint'.tr(),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
               ),
             ),
@@ -700,7 +704,6 @@ class _Keycap extends StatelessWidget {
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(MaidKitRadius.xs),
-        border: Border.all(color: scheme.outlineVariant),
       ),
       child: Text(
         label,

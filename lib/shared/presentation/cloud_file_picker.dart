@@ -366,34 +366,38 @@ class _CloudFilePickerSheetState extends State<_CloudFilePickerSheet> {
                 ),
               ),
             ),
-          const Divider(height: 1),
+          const SizedBox(height: MaidKitSpace.xs),
           Expanded(child: _buildBody(theme, scheme)),
-          const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-            child: Row(
-              children: [
-                if (_selectedPaths.isNotEmpty)
-                  Expanded(
-                    child: Text(
-                      '${_selectedPaths.length} selected',
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        color: scheme.onSurfaceVariant,
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainer.withValues(alpha: 0.7),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              child: Row(
+                children: [
+                  if (_selectedPaths.isNotEmpty)
+                    Expanded(
+                      child: Text(
+                        '${_selectedPaths.length} selected',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
                       ),
-                    ),
-                  )
-                else
-                  const Spacer(),
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text('filePickerCancel'.tr()),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: _canConfirm ? _confirm : null,
-                  child: Text(_confirmLabel),
-                ),
-              ],
+                    )
+                  else
+                    const Spacer(),
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text('filePickerCancel'.tr()),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _canConfirm ? _confirm : null,
+                    child: Text(_confirmLabel),
+                  ),
+                ],
+              ),
             ),
           ),
         ],

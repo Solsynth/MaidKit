@@ -79,7 +79,8 @@ class MaidCafeInstallChannelPicker extends StatelessWidget {
       height: math.min(280.0, channels.length * 72.0),
       child: ListView.separated(
         itemCount: channels.length,
-        separatorBuilder: (_, index) => const Divider(height: 1),
+        separatorBuilder: (_, index) =>
+            const SizedBox(height: MaidKitSpace.xxs),
         itemBuilder: (context, index) {
           final channel = channels[index];
           final release = channel.latest;
@@ -2149,7 +2150,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
 
   Widget _checkingPrompt() => Skeletonizer(
     enabled: true,
-    child: Card.outlined(
+    child: Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -2181,7 +2182,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
     ),
   );
 
-  Widget _conflictPrompt() => Card.outlined(
+  Widget _conflictPrompt() => Card(
     child: Padding(
       padding: const EdgeInsets.all(16),
       child: Text(_message ?? 'maidCafeExistingInstallation'.tr()),
@@ -2190,7 +2191,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
 
   Widget _notInstalledPrompt(BuildContext context) {
     final theme = Theme.of(context);
-    return Card.outlined(
+    return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -2260,7 +2261,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
   /// installed", which only a completed check may make.
   Widget _unavailablePrompt(BuildContext context) {
     final theme = Theme.of(context);
-    return Card.outlined(
+    return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -2342,7 +2343,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
   Widget _installationRunning() {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return Card.outlined(
+    return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 16),
         child: Column(
@@ -2393,9 +2394,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
                 ),
               ],
             ).padding(horizontal: 16),
-            const SizedBox(height: 16),
-            Divider(color: scheme.outlineVariant),
-            const SizedBox(height: 12),
+            const SizedBox(height: MaidKitSpace.lg),
             _sectionLabel(
               theme,
               'maidCafeDangerZone'.tr(),
@@ -2980,7 +2979,6 @@ class MaidCafeInstallSheetState extends State<MaidCafeInstallSheet>
               ],
             ),
           ),
-          const Divider(height: 1),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
             child: Row(
@@ -3287,7 +3285,7 @@ class _MaidCafeRootCardState extends State<_MaidCafeRootCard> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final valid = _current.isValid;
-    return Card.outlined(
+    return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -4528,7 +4526,7 @@ class _AuditLoading extends StatelessWidget {
             subtitle: const Text('2026-08-21 12:00 · completed'),
             trailing: const Icon(Symbols.chevron_right),
           ),
-          if (i < 2) const Divider(height: 1),
+          if (i < 2) const SizedBox(height: MaidKitSpace.xxs),
         ],
       ],
     ),

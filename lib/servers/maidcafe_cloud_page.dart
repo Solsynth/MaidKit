@@ -629,7 +629,7 @@ class _MaidCafeCloudPageState extends ConsumerState<MaidCafeCloudPage>
                   for (var i = 0; i < items.length; i++) ...[
                     _credentialTile(context, items[i]),
                     if (i < items.length - 1)
-                      const Divider(height: 1, indent: 16, endIndent: 16),
+                      const SizedBox(height: MaidKitSpace.xxs),
                   ],
                 ],
               ),
@@ -839,14 +839,7 @@ class _MaidCafeQuotaCard extends ConsumerWidget {
                   Row(
                     children: [
                       for (var i = 0; i < rows.length; i++) ...[
-                        if (i > 0)
-                          SizedBox(
-                            height: 34,
-                            child: VerticalDivider(
-                              color: scheme.outlineVariant,
-                              width: 24,
-                            ),
-                          ),
+                        if (i > 0) const SizedBox(width: MaidKitSpace.lg),
                         Expanded(child: rows[i]),
                       ],
                     ],
@@ -949,8 +942,12 @@ class _DaemonGridState extends State<_DaemonGrid> {
       clipBehavior: Clip.antiAlias,
       child: Column(
         children: [
-          _FleetHeaderRow(compact: compact),
-          Divider(height: 1, color: scheme.outlineVariant),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHigh.withValues(alpha: 0.45),
+            ),
+            child: _FleetHeaderRow(compact: compact),
+          ),
           for (var i = 0; i < items.length; i++) ...[
             _DaemonFleetRow(
               daemon: items[i],
@@ -967,13 +964,7 @@ class _DaemonGridState extends State<_DaemonGrid> {
               onRotateSecret: () => widget.onRotateSecret(items[i]),
               onDisable: () => widget.onDisable(items[i]),
             ),
-            if (i < items.length - 1)
-              Divider(
-                height: 1,
-                indent: 16,
-                endIndent: 16,
-                color: scheme.outlineVariant.withValues(alpha: 0.6),
-              ),
+            if (i < items.length - 1) const SizedBox(height: MaidKitSpace.xxs),
           ],
         ],
       ),
@@ -1738,7 +1729,7 @@ class _DaemonLoadingGrid extends StatelessWidget {
       child: Column(
         children: [
           const _FleetHeaderRow(),
-          const Divider(height: 1),
+          const SizedBox(height: MaidKitSpace.xs),
           for (var i = 0; i < 3; i++) const _DaemonLoadingRow(),
         ],
       ),
@@ -1794,7 +1785,7 @@ class _CredentialsLoading extends StatelessWidget {
               subtitle: Text('Last used recently\ndaemons: managed hosts'),
               trailing: Icon(Symbols.delete_outline),
             ),
-            if (i < 2) const Divider(height: 1, indent: 16, endIndent: 16),
+            if (i < 2) const SizedBox(height: MaidKitSpace.xxs),
           ],
         ],
       ),

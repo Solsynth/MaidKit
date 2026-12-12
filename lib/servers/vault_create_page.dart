@@ -119,7 +119,7 @@ class _VaultCreatePageState extends ConsumerState<VaultCreatePage> {
                       }),
               ),
               if (externalVaultsSupported) ...[
-                const Divider(height: 1),
+                const SizedBox(height: 2),
                 ListTile(
                   leading: const Icon(Symbols.folder_open),
                   title: Text('vaultCreateExternalAction'.tr()),
@@ -133,14 +133,14 @@ class _VaultCreatePageState extends ConsumerState<VaultCreatePage> {
                         }),
                 ),
               ],
-              const Divider(height: 1),
+              const SizedBox(height: 2),
               ListTile(
                 leading: const Icon(Symbols.dns),
                 title: Text('vaultCreateImportAction'.tr()),
                 subtitle: Text('vaultCreateImportHint'.tr()),
                 onTap: _busy ? null : _pickConnectionFiles,
               ),
-              const Divider(height: 1),
+              const SizedBox(height: 2),
               ListTile(
                 leading: const Icon(Symbols.cloud_download),
                 title: Text('vaultCreateFromCloudAction'.tr()),

@@ -6,6 +6,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/shared/presentation/empty_state.dart';
+import 'package:maid_kit/shared/presentation/island_section.dart';
 import 'package:maid_kit/theme.dart';
 import 'firewall_models.dart';
 import 'maidcafe_session_registry.dart';
@@ -496,7 +497,7 @@ class _FirewallTabState extends ConsumerState<FirewallTab> {
                 ],
               ),
             ),
-            Divider(height: 1, color: scheme.outlineVariant),
+            const SizedBox(height: MaidKitSpace.xs),
             Expanded(
               child: status.backend == FirewallBackend.none
                   ? MaidKitEmptyState(
@@ -523,48 +524,56 @@ class _FirewallTabState extends ConsumerState<FirewallTab> {
                       ),
                     )
                   : ListView.separated(
-                      itemCount: status.rules.length,
-                      separatorBuilder: (_, _) => Divider(
-                        height: 1,
-                        color: scheme.outlineVariant.withValues(alpha: 0.5),
+                      padding: const EdgeInsets.fromLTRB(
+                        MaidKitSpace.lg,
+                        MaidKitSpace.xs,
+                        MaidKitSpace.lg,
+                        MaidKitSpace.lg,
                       ),
+                      itemCount: status.rules.length,
+                      separatorBuilder: (_, _) =>
+                          const SizedBox(height: MaidKitSpace.xxs),
                       itemBuilder: (context, index) {
                         final rule = status.rules[index];
-                        return ListTile(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 4,
-                          ),
-                          leading: Icon(
-                            _actionIcon(rule.action),
-                            color: _actionColor(scheme, rule.action),
-                          ),
-                          title: Text(
-                            rule.display,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontFamily: 'IBM Plex Mono',
-                              fontSize: 13,
+                        return MaidKitSegmentedListItem(
+                          index: index,
+                          count: status.rules.length,
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 4,
                             ),
-                          ),
-                          subtitle: rule.action == null
-                              ? null
-                              : Text(rule.action!.label),
-                          trailing: editable
-                              ? IconButton(
-                                  tooltip: 'firewallDeleteRuleTooltip'.tr(),
-                                  onPressed: _busy
-                                      ? null
-                                      : () => _deleteRule(rule),
-                                  icon: const Icon(Symbols.delete, size: 20),
-                                )
-                              : Text(
-                                  '#${rule.id}',
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: scheme.onSurfaceVariant,
+                            leading: Icon(
+                              _actionIcon(rule.action),
+                              color: _actionColor(scheme, rule.action),
+                            ),
+                            title: Text(
+                              rule.display,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontFamily: 'IBM Plex Mono',
+                                fontSize: 13,
+                              ),
+                            ),
+                            subtitle: rule.action == null
+                                ? null
+                                : Text(rule.action!.label),
+                            trailing: editable
+                                ? IconButton(
+                                    tooltip: 'firewallDeleteRuleTooltip'.tr(),
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _deleteRule(rule),
+                                    icon: const Icon(Symbols.delete, size: 20),
+                                  )
+                                : Text(
+                                    '#${rule.id}',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                    ),
                                   ),
-                                ),
+                          ),
                         );
                       },
                     ),

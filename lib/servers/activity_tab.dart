@@ -431,7 +431,7 @@ class _ActivityTabState extends ConsumerState<ActivityTab>
             ],
           ),
         ),
-        Divider(height: 1, color: scheme.outlineVariant),
+        const SizedBox(height: MaidKitSpace.xs),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),

@@ -63,7 +63,6 @@ class SearchFieldSuffix extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: scheme.surfaceContainerHighest,
                   borderRadius: BorderRadius.circular(MaidKitRadius.xs),
-                  border: Border.all(color: scheme.outlineVariant),
                 ),
                 child: Text(
                   hint,

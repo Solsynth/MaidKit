@@ -395,7 +395,7 @@ class _RuntimeCard extends StatelessWidget {
     final identity = runtimeIdentity(group.kind);
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
+        color: scheme.surfaceContainerHigh,
         border: Border.all(color: scheme.outlineVariant),
         borderRadius: BorderRadius.circular(MaidKitRadius.md),
       ),
@@ -840,7 +840,7 @@ class _WatchedCardState extends State<_WatchedCard> {
     final group = widget.group;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
+        color: scheme.surfaceContainerHigh,
         border: Border.all(color: scheme.outlineVariant),
         borderRadius: BorderRadius.circular(MaidKitRadius.md),
       ),
@@ -1208,7 +1208,7 @@ class _JvmRow extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.35),
+        color: scheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(MaidKitRadius.sm),
       ),
       child: Column(

@@ -169,7 +169,7 @@ class TailscaleSettingsSection extends ConsumerWidget {
             ),
         ],
         if (snapshot != null && snapshot.nodes.isNotEmpty) ...[
-          const Divider(height: 1),
+          const SizedBox(height: 8),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
             child: Text(

@@ -49,32 +49,29 @@ class ContainerListToolbar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  summary.join(' · '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
+    return DecoratedBox(
+      decoration: BoxDecoration(color: scheme.surfaceContainerLowest),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                summary.join(' · '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: scheme.onSurfaceVariant,
                 ),
               ),
-              const SizedBox(width: 12),
-              ContainerSourceStamp(source: source, pollInterval: pollInterval),
-              const SizedBox(width: 8),
-              ...actions,
-            ],
-          ),
+            ),
+            const SizedBox(width: 12),
+            ContainerSourceStamp(source: source, pollInterval: pollInterval),
+            const SizedBox(width: 8),
+            ...actions,
+          ],
         ),
-        Divider(height: 1, color: scheme.outlineVariant),
-      ],
+      ),
     );
   }
 }
@@ -219,20 +216,17 @@ class ContainerGroup extends StatelessWidget {
     final scheme = theme.colorScheme;
     final trailing = titleTrailing;
     final body = <Widget>[
-      if (children.isNotEmpty)
-        Divider(height: 1, color: containerRowRule(scheme)),
       for (var i = 0; i < children.length; i++) ...[
         children[i],
-        if (i != children.length - 1)
-          Divider(height: 1, color: containerRowRule(scheme)),
+        if (i != children.length - 1) const SizedBox(height: MaidKitSpace.xxs),
       ],
     ];
     return ClipRRect(
       borderRadius: BorderRadius.circular(MaidKitRadius.md),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: containerCardColor(scheme),
-          border: Border.all(color: scheme.outlineVariant),
+          color:
+              Theme.of(context).cardTheme.color ?? containerCardColor(scheme),
           borderRadius: BorderRadius.circular(MaidKitRadius.md),
         ),
         child: Theme(
@@ -358,8 +352,7 @@ TextStyle containerMono(ThemeData theme, {double size = 12}) => theme
 
 /// The fill of a group card: a step up from the panel the list sits in, quiet
 /// enough that a list of ten groups is not ten boxes shouting.
-Color containerCardColor(ColorScheme scheme) =>
-    scheme.surfaceContainerHighest.withValues(alpha: 0.4);
+Color containerCardColor(ColorScheme scheme) => scheme.surfaceContainerHigh;
 
 /// The rule between rows inside a group: present, never loud.
 Color containerRowRule(ColorScheme scheme) =>

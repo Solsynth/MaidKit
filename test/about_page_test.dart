@@ -47,13 +47,14 @@ void main() {
     await pumpAboutPage(tester);
 
     // The ad section sits below the fold; the about ListView builds lazily.
+    final otherWorksHeader = 'aboutOtherWorks'.tr().toUpperCase();
     await tester.scrollUntilVisible(
-      find.text('aboutOtherWorks'.tr()),
+      find.text(otherWorksHeader),
       200,
       scrollable: find.byType(Scrollable).first,
     );
 
-    expect(find.text('aboutOtherWorks'.tr()), findsOneWidget);
+    expect(find.text(otherWorksHeader), findsOneWidget);
     expect(find.text('aboutSolianName'.tr()), findsOneWidget);
     expect(find.text('aboutSeeMore'.tr()), findsOneWidget);
   });

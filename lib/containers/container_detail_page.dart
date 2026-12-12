@@ -1570,7 +1570,7 @@ class _StatChip extends StatelessWidget {
       width: 150,
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh.withValues(alpha: 0.65),
+        color: scheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(MaidKitRadius.sm),
       ),
       child: Column(
@@ -1799,7 +1799,7 @@ class _LogsPane extends StatelessWidget {
             ],
           ),
         ),
-        Divider(height: 1, color: scheme.outlineVariant),
+        const SizedBox(height: MaidKitSpace.xs),
         Expanded(
           child: loading && !hasSession
               ? const Center(child: CircularProgressIndicator())
@@ -2220,7 +2220,6 @@ class _ContainerCommandDialogState extends State<_ContainerCommandDialog> {
                       decoration: InputDecoration(
                         labelText: 'containerCommand'.tr(),
                         hintText: 'containerCommandHint'.tr(),
-                        border: const OutlineInputBorder(),
                       ),
                     ),
                     const SizedBox(height: 16),

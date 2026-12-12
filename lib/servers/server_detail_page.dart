@@ -824,7 +824,7 @@ class _ServerSpecifications extends StatelessWidget {
     ].whereType<String>().where((part) => part.isNotEmpty).join(' · ');
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.35),
+        color: scheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(MaidKitRadius.sm),
       ),
       child: Padding(
@@ -1126,9 +1126,7 @@ class _InspectorTabsState extends State<_InspectorTabs> {
     ];
     final activeIsOverflow = overflow.contains(_activeTab);
     return Container(
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
-      ),
+      color: scheme.surfaceContainerLowest,
       child: Row(
         children: [
           Expanded(
@@ -1732,14 +1730,6 @@ class _ProcessListState extends ConsumerState<_ProcessList> {
                               onPressed: _clearFilter,
                             )
                           : null,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
-                        borderSide: BorderSide(color: scheme.outlineVariant),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
-                        borderSide: BorderSide(color: scheme.outlineVariant),
-                      ),
                     ),
                   ),
                 ),
@@ -1754,32 +1744,41 @@ class _ProcessListState extends ConsumerState<_ProcessList> {
             ],
           ),
         ),
-        Divider(height: 1, color: scheme.outlineVariant),
+        const SizedBox(height: MaidKitSpace.xs),
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
               final wide = constraints.maxWidth >= 640;
               return Column(
                 children: [
-                  _ProcessHeaderRow(
-                    wide: wide,
-                    sort: _sort,
-                    ascending: _ascending,
-                    onSort: _toggleSort,
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerHighest,
+                    ),
+                    child: _ProcessHeaderRow(
+                      wide: wide,
+                      sort: _sort,
+                      ascending: _ascending,
+                      onSort: _toggleSort,
+                    ),
                   ),
-                  Divider(height: 1, color: scheme.outlineVariant),
                   Expanded(
-                    child: ListView.separated(
+                    child: ListView.builder(
                       itemCount: items.length,
-                      separatorBuilder: (_, _) => Divider(
-                        height: 1,
-                        color: scheme.outlineVariant.withValues(alpha: 0.5),
-                      ),
-                      itemBuilder: (context, index) => _ProcessRow(
-                        process: items[index],
-                        wide: wide,
-                        killEnabled: !_killingPid && items[index].pid > 1,
-                        onKill: () => _killProcess(items[index]),
+                      itemBuilder: (context, index) => DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: index.isOdd
+                              ? scheme.surfaceContainerHigh.withValues(
+                                  alpha: 0.55,
+                                )
+                              : Colors.transparent,
+                        ),
+                        child: _ProcessRow(
+                          process: items[index],
+                          wide: wide,
+                          killEnabled: !_killingPid && items[index].pid > 1,
+                          onKill: () => _killProcess(items[index]),
+                        ),
                       ),
                     ),
                   ),

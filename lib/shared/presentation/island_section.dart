@@ -73,6 +73,48 @@ class MaidKitSegmentedList extends StatelessWidget {
   }
 }
 
+/// Lazy-list counterpart to [MaidKitSegmentedList] for `ListView.separated` /
+/// `ListView.builder`: gives each row Island's 16 dp outer / 4 dp inner corner
+/// geometry on the pane's card surface (`surfaceContainerHigh` when focused).
+class MaidKitSegmentedListItem extends StatelessWidget {
+  const MaidKitSegmentedListItem({
+    super.key,
+    required this.index,
+    required this.count,
+    required this.child,
+    this.color,
+  });
+
+  final int index;
+  final int count;
+  final Widget child;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tileColor =
+        color ??
+        theme.cardTheme.color ??
+        theme.colorScheme.surfaceContainerHigh;
+    const outer = Radius.circular(MaidKitRadius.lg);
+    const inner = Radius.circular(MaidKitRadius.xs);
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(
+        top: index == 0 ? outer : inner,
+        bottom: index == count - 1 ? outer : inner,
+      ),
+    );
+    return Material(
+      color: tileColor,
+      surfaceTintColor: Colors.transparent,
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    );
+  }
+}
+
 /// Borderless tonal surface for grouped non-list content (overview panels,
 /// inspector blocks, code previews, summaries).
 ///

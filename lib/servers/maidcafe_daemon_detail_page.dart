@@ -289,7 +289,8 @@ class _LogsTabState extends ConsumerState<_LogsTab> {
           final theme = Theme.of(context);
           return ListView.separated(
             itemCount: logs.length,
-            separatorBuilder: (_, _) => const Divider(height: 1),
+            separatorBuilder: (_, _) =>
+                const SizedBox(height: MaidKitSpace.xxs),
             itemBuilder: (context, index) {
               final log = logs[index];
               return ListTile(

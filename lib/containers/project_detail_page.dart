@@ -1345,8 +1345,7 @@ class _ResourceTileState extends ConsumerState<_ResourceTile> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Divider(height: 1, color: scheme.outlineVariant),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: MaidKitSpace.md),
                   if (kind == DeploymentResourceKind.compose &&
                       server != null &&
                       !kIsWeb)

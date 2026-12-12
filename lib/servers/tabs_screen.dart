@@ -182,26 +182,14 @@ class _SessionLayoutView extends ConsumerWidget {
           _AnimatedPaneTabContent(
             key: ValueKey('tab-layout-${tab.id}'),
             active: tabs.selectedTabId == tab.id,
-            // The pane area fills edge-to-edge flatly; a subtle top 1px border
-            // separates the workspace tab bar from the content panes.
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border(
-                  top: BorderSide(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.outlineVariant.withValues(alpha: 0.45),
-                    width: 1,
-                  ),
-                ),
-              ),
-              child: _LayoutNode(
-                tab: tab,
-                node: tab.layout,
-                active: tabs.selectedTabId == tab.id,
-                servers: servers,
-                sessions: sessions,
-              ),
+            // The pane area fills edge-to-edge flatly; surface tone separates
+            // the workspace tab bar from the content panes without a rule.
+            child: _LayoutNode(
+              tab: tab,
+              node: tab.layout,
+              active: tabs.selectedTabId == tab.id,
+              servers: servers,
+              sessions: sessions,
             ),
           ),
       ],
@@ -630,15 +618,7 @@ class _TerminalPaneHeader extends ConsumerWidget {
 
     return Container(
       height: 38,
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerLowest,
-        border: Border(
-          bottom: BorderSide(
-            color: scheme.outlineVariant.withValues(alpha: 0.5),
-            width: 1,
-          ),
-        ),
-      ),
+      color: scheme.surfaceContainerLowest,
       padding: const EdgeInsets.symmetric(horizontal: MaidKitSpace.sm),
       // The grab handle is the pane's, so it sits on the header's own centre
       // line. In a Row it could only centre inside whatever gap the title left

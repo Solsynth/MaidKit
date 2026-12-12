@@ -881,7 +881,6 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
                     icon: const Icon(Symbols.close, size: 16),
                     onPressed: () => setState(() => controller.clear()),
                   ),
-            border: const OutlineInputBorder(),
             contentPadding: const EdgeInsets.symmetric(
               horizontal: 8,
               vertical: 6,
@@ -3123,12 +3122,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       loading: _loadingRemote,
       error: _remoteError,
       clipboardHint: _clipboardHint(_FileSide.remote),
-      aboveList: _favoritePaths.isEmpty
-          ? null
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [_favoritePathsPanel(), const Divider(height: 1)],
-            ),
+      aboveList: _favoritePaths.isEmpty ? null : _favoritePathsPanel(),
       backgroundMenu: () => _paneBackgroundMenu(_FileSide.remote),
       canAcceptDrop: (data) => data.side == _FileSide.left,
       onDragEntered: () => setState(() => _dropTargetSide = _FileSide.remote),
@@ -3982,7 +3976,6 @@ class _FilePane extends StatelessWidget {
                         ],
                       ),
                     ),
-                    const Divider(height: 1),
                     ?searchInput,
                     ?aboveList,
                     Expanded(
@@ -3997,42 +3990,47 @@ class _FilePane extends StatelessWidget {
                             )
                           : child,
                     ),
-                    // Bottom status bar matching terminal status baseline
-                    const Divider(height: 1),
-                    SizedBox(
-                      height: 30,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: MaidKitSpace.md,
-                        ),
-                        child: Row(
-                          children: [
-                            Text(
-                              statusSummary,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                            if (clipboardHint != null) ...[
-                              const SizedBox(width: MaidKitSpace.sm),
+                    // Bottom status bar matching terminal status baseline,
+                    // separated by surface tone rather than a divider.
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainer.withValues(alpha: 0.65),
+                      ),
+                      child: SizedBox(
+                        height: 30,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: MaidKitSpace.md,
+                          ),
+                          child: Row(
+                            children: [
                               Text(
-                                '· $clipboardHint',
+                                statusSummary,
                                 style: theme.textTheme.labelSmall?.copyWith(
-                                  color: scheme.primary,
-                                  fontWeight: FontWeight.w500,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                              if (clipboardHint != null) ...[
+                                const SizedBox(width: MaidKitSpace.sm),
+                                Text(
+                                  '· $clipboardHint',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: scheme.primary,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                              const Spacer(),
+                              Text(
+                                'SFTP · UTF-8',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: scheme.onSurfaceVariant.withValues(
+                                    alpha: 0.8,
+                                  ),
                                 ),
                               ),
                             ],
-                            const Spacer(),
-                            Text(
-                              'SFTP · UTF-8',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurfaceVariant.withValues(
-                                  alpha: 0.8,
-                                ),
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
                     ),

@@ -5,6 +5,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:styled_widget/styled_widget.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:maid_kit/shared/presentation/island_section.dart';
 import 'package:maid_kit/shared/services/package_info_provider.dart';
 import 'package:maid_kit/theme.dart';
 
@@ -97,43 +98,43 @@ class AboutPage extends ConsumerWidget {
                       color: colorScheme.onSurfaceVariant,
                     ),
                   ),
-                  const SizedBox(height: 24),
-                  Text('aboutAppInfo'.tr(), style: theme.textTheme.titleMedium),
-                  const SizedBox(height: 8),
-                  Card(
-                    clipBehavior: Clip.antiAlias,
-                    child: Column(
-                      children: [
-                        ListTile(
-                          leading: const Icon(Symbols.info),
-                          title: Text('aboutVersion'.tr()),
-                          subtitle: Text(info.version),
-                        ),
-                        const Divider(height: 1),
-                        ListTile(
-                          leading: const Icon(Symbols.build),
-                          title: Text('aboutBuild'.tr()),
-                          subtitle: Text(info.buildNumber),
-                        ),
-                        if (info.packageName.isNotEmpty) ...[
-                          const Divider(height: 1),
-                          ListTile(
-                            leading: const Icon(Symbols.inventory_2),
-                            title: Text('aboutPackageName'.tr()),
-                            subtitle: SelectableText(info.packageName),
-                          ),
-                        ],
-                      ],
+                  const SizedBox(height: MaidKitSpace.xxl),
+                  MaidKitSectionLabel(
+                    'aboutAppInfo'.tr(),
+                    padding: const EdgeInsets.only(
+                      left: MaidKitSpace.xs,
+                      bottom: MaidKitSpace.sm,
                     ),
                   ),
-                  const SizedBox(height: 24),
-                  Text(
-                    'aboutOtherWorks'.tr(),
-                    style: theme.textTheme.titleMedium,
+                  MaidKitSegmentedList(
+                    children: [
+                      ListTile(
+                        leading: const Icon(Symbols.info_rounded),
+                        title: Text('aboutVersion'.tr()),
+                        subtitle: Text(info.version),
+                      ),
+                      ListTile(
+                        leading: const Icon(Symbols.build_rounded),
+                        title: Text('aboutBuild'.tr()),
+                        subtitle: Text(info.buildNumber),
+                      ),
+                      if (info.packageName.isNotEmpty)
+                        ListTile(
+                          leading: const Icon(Symbols.inventory_2_rounded),
+                          title: Text('aboutPackageName'.tr()),
+                          subtitle: SelectableText(info.packageName),
+                        ),
+                    ],
                   ),
-                  const SizedBox(height: 8),
-                  Card(
-                    clipBehavior: Clip.antiAlias,
+                  const SizedBox(height: MaidKitSpace.xxl),
+                  MaidKitSectionLabel(
+                    'aboutOtherWorks'.tr(),
+                    padding: const EdgeInsets.only(
+                      left: MaidKitSpace.xs,
+                      bottom: MaidKitSpace.sm,
+                    ),
+                  ),
+                  MaidKitTonalSurface(
                     child: ListTile(
                       leading: ClipRRect(
                         borderRadius: BorderRadius.circular(MaidKitRadius.sm),

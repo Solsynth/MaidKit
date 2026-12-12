@@ -1150,7 +1150,7 @@ class _ServicesPane extends StatelessWidget {
             ],
           ),
         ),
-        Divider(height: 1, color: scheme.outlineVariant),
+        const SizedBox(height: MaidKitSpace.xs),
         Expanded(
           child: loading
               ? const Center(child: CircularProgressIndicator())
@@ -1173,7 +1173,7 @@ class _ServicesPane extends StatelessWidget {
               : ListView.separated(
                   itemCount: containers.length,
                   separatorBuilder: (_, _) =>
-                      Divider(height: 1, color: scheme.outlineVariant),
+                      const SizedBox(height: MaidKitSpace.xxs),
                   itemBuilder: (context, index) {
                     final container = containers[index];
                     final running = isContainerRunning(container);
@@ -1328,7 +1328,7 @@ class _ComposeLogsPane extends StatelessWidget {
             ],
           ),
         ),
-        Divider(height: 1, color: scheme.outlineVariant),
+        const SizedBox(height: MaidKitSpace.xs),
         Expanded(
           child: loading && !hasSession
               ? const Center(child: CircularProgressIndicator())
@@ -1408,7 +1408,7 @@ class _ComposeFilePane extends StatelessWidget {
             ],
           ),
         ),
-        Divider(height: 1, color: scheme.outlineVariant),
+        const SizedBox(height: MaidKitSpace.xs),
         Expanded(
           child: loading
               ? const Center(child: CircularProgressIndicator())

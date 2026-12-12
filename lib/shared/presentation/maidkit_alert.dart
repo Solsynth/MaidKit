@@ -517,16 +517,15 @@ Future<T?> showMaidKitCommandPalette<T>({
                         width: width,
                         constraints: BoxConstraints(maxHeight: maxHeight),
                         decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.surface,
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.surfaceContainerLow,
                           borderRadius: MaidKitRadius.cardRadius,
-                          border: Border.all(
-                            color: Theme.of(context).colorScheme.outlineVariant,
-                          ),
                           boxShadow: [
                             BoxShadow(
                               color: Theme.of(
                                 context,
-                              ).colorScheme.shadow.withValues(alpha: 0.24),
+                              ).colorScheme.shadow.withValues(alpha: 0.22),
                               blurRadius: 24,
                               spreadRadius: 2,
                               offset: const Offset(0, 8),

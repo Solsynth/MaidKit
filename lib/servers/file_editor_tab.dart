@@ -390,9 +390,7 @@ class _FileEditorTabViewState extends ConsumerState<FileEditorTabView> {
             ListenableBuilder(
               listenable: _chromeListenable,
               builder: (context, _) => DecoratedBox(
-                decoration: BoxDecoration(
-                  border: Border(top: BorderSide(color: scheme.outlineVariant)),
-                ),
+                decoration: BoxDecoration(color: scheme.surfaceContainer),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
@@ -441,12 +439,7 @@ class _FileEditorTabViewState extends ConsumerState<FileEditorTabView> {
     // Stable subtree: parent chrome updates must not rebuild this when only
     // dirty/status notifiers change (ListenableBuilder isolates those).
     return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border(
-          top: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5)),
-        ),
-        color: scheme.surfaceContainerLowest,
-      ),
+      decoration: BoxDecoration(color: scheme.surfaceContainerLowest),
       child: CodeTheme(
         data: CodeThemeData(
           styles: {
@@ -523,10 +516,7 @@ class _EditorToolbar extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final theme = Theme.of(context);
     return DecoratedBox(
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
-      ),
+      decoration: BoxDecoration(color: scheme.surfaceContainer),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
         child: Row(
