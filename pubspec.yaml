@@ -19,7 +19,7 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
 version: 3.2.0+58
 
 environment:
-  sdk: ^3.12.2
+  sdk: ^3.13.0
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
@@ -51,7 +51,7 @@ dependencies:
     git:
       url: https://src.solsynth.dev/SoSYS/Socommon.git
       path: packages/solsynth_express
-      ref: 37d08d89ed7badb44d4d20cb50c0852ba663d68e
+      ref: 28dd8633903d60819696979787ed07b123f8763f
   flutter_secure_storage: ^11.2.0
   flutter_web_auth_2: ^6.1.0
   hooks_riverpod: ^3.5.0
@@ -61,7 +61,7 @@ dependencies:
     git:
       url: https://src.solsynth.dev/SoSYS/Socommon.git
       path: packages/island_ui_foundation
-      ref: 37d08d89ed7badb44d4d20cb50c0852ba663d68e
+      ref: 28dd8633903d60819696979787ed07b123f8763f
   window_manager:
     git:
       url: https://github.com/boyan01/window_manager.git
