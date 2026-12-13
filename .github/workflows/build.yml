@@ -16,6 +16,20 @@ on:
           - windows
           - linux
           - android
+      msstore:
+        description: "Submit the Windows build to Microsoft Store (draft = refresh the Partner Center draft only)"
+        required: true
+        default: "publish"
+        type: choice
+        options:
+          - publish
+          - draft
+          - skip
+      msstore_version:
+        description: "Optional Store package version override (x.y.z; the revision is always 0). Leave empty to derive it from the pubspec build number."
+        required: false
+        default: ""
+        type: string
 
 jobs:
   build-windows:
@@ -65,14 +79,46 @@ jobs:
       - run: flutter build windows --release --verbose --dart-define=DISTRIBUTION_API_BASE_URL="${{ vars.DISTRIBUTION_API_BASE_URL }}" --dart-define=DISTRIBUTION_PRODUCT_ID="${{ vars.DISTRIBUTION_PRODUCT_ID }}"
       - name: Extract Version
         id: extract_version
+        shell: pwsh
+        env:
+          MSSTORE_VERSION: ${{ inputs.msstore_version }}
         run: |
           $pubspec = Get-Content pubspec.yaml -Raw
-          if ($pubspec -match 'version:\s*(\d+\.\d+\.\d+)\+(\d+)') {
-            $appVersion = $matches[1]
-            $buildNumber = $matches[2]
-            Write-Host "app_version=$appVersion" >> $env:GITHUB_OUTPUT
-            Write-Host "build_number=$buildNumber" >> $env:GITHUB_OUTPUT
+          # Write-Host goes to the information stream and does not land in
+          # $GITHUB_OUTPUT, so use Add-Content. [regex]::Match keeps the groups
+          # explicit instead of relying on the $matches automatic variable.
+          $m = [regex]::Match($pubspec, '(?m)^version:\s*(\d+)\.(\d+)\.(\d+)\+(\d+)\s*$')
+          if (-not $m.Success) {
+            throw "Could not parse 'version: x.y.z+build' from pubspec.yaml"
           }
+          $major = $m.Groups[1].Value
+          $minor = $m.Groups[2].Value
+          $build = [int]$m.Groups[4].Value
+          $appVersion = "$major.$minor.$($m.Groups[3].Value)"
+
+          # Partner Center rejects a package whose full name matches an earlier
+          # submission, and the app manifest may not carry a revision (fourth
+          # component), so uniqueness has to come from the first three
+          # components. The build number is the only part of the pubspec version
+          # that moves on every release, so it becomes the third component:
+          # tag 3.2.0+59 publishes as 3.2.59.0, the next release as 3.2.60.0.
+          # That keeps the Store version unique without a manual patch bump.
+          # MSIX version components are UInt16.
+          if ($env:MSSTORE_VERSION) {
+            if ($env:MSSTORE_VERSION -notmatch '^\d+\.\d+\.\d+$') {
+              throw "msstore_version must be x.y.z without build metadata; got '$env:MSSTORE_VERSION'"
+            }
+            $storeVersion = $env:MSSTORE_VERSION
+          } else {
+            if ($build -gt 65535) {
+              throw "Build number $build does not fit the MSIX version (max 65535); pass msstore_version."
+            }
+            $storeVersion = "$major.$minor.$build"
+          }
+
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "app_version=$appVersion"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "build_number=$($m.Groups[4].Value)"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "store_version=$storeVersion"
       - name: Archive production artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -96,6 +142,69 @@ jobs:
         with:
           name: build-output-windows-installer
           path: Installer/windows-x86_64-setup.exe
+      - name: Verify installer version
+        shell: pwsh
+        run: |
+          $app = "${{ steps.extract_version.outputs.app_version }}"
+          $full = "$app.${{ steps.extract_version.outputs.build_number }}"
+          if (-not $app -or $full -eq "$app.") {
+            throw 'Extract Version produced no outputs.'
+          }
+          $vi = (Get-Item 'Installer/windows-x86_64-setup.exe').VersionInfo
+          # Inno stamps VersionInfoVersion into the binary version fields and
+          # AppVersion into the ProductVersion text. The text fields keep the
+          # trailing spaces of the fixed-width placeholder the compiler copies
+          # over, so only the binary parts can be compared verbatim.
+          $binary = "$($vi.FileMajorPart).$($vi.FileMinorPart).$($vi.FileBuildPart).$($vi.FilePrivatePart)"
+          if ($binary -ne $full) {
+            throw "Installer FileVersion '$binary' != pubspec build version '$full'; setup.iss failed to read the version."
+          }
+          if ($vi.ProductVersion.Trim() -ne $app) {
+            throw "Installer ProductVersion '$($vi.ProductVersion.Trim())' != pubspec version '$app'; setup.iss failed to read the version."
+          }
+          Write-Host "Installer version: $($vi.ProductVersion.Trim()) ($binary)"
+      # Microsoft Store package. msix_config has store: true, so the package is
+      # left unsigned for Partner Center to sign, and build_windows: false, so
+      # it packages the release output built above instead of rebuilding it.
+      # Keep this after the installer/portable steps: the msix tool strips the
+      # VC++ runtime DLLs from the Release folder (the package ships VCLibs
+      # instead), so anything packaged from that folder has to be cut first.
+      - name: Generate MSIX
+        shell: pwsh
+        run: |
+          # The Store forbids a non-zero revision (fourth component), so the
+          # package version is <major>.<minor>.<build>.0 -- see Extract Version.
+          $version = "${{ steps.extract_version.outputs.store_version }}.0"
+          if (-not "${{ steps.extract_version.outputs.store_version }}") {
+            throw 'Extract Version produced no store_version.'
+          }
+          dart run msix:create --version $version
+      - name: Verify MSIX version
+        shell: pwsh
+        run: |
+          $store = "${{ steps.extract_version.outputs.store_version }}"
+          if (-not $store) {
+            throw 'Extract Version produced no store_version.'
+          }
+          $expected = "$store.0"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path 'build/MaidKit.msix'))
+          try {
+            $entry = $zip.GetEntry('AppxManifest.xml')
+            if ($null -eq $entry) { throw 'AppxManifest.xml is missing from the MSIX.' }
+            $reader = [System.IO.StreamReader]::new($entry.Open())
+            try { $manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
+          } finally { $zip.Dispose() }
+          $needle = 'Version="' + $expected + '"'
+          if (-not $manifest.Contains($needle)) {
+            throw "MSIX AppxManifest.xml does not declare $needle."
+          }
+          Write-Host "MSIX version: $expected"
+      - name: Archive MSIX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-output-windows-msix
+          path: build/MaidKit.msix
 
   build-linux:
     if: github.event_name == 'push' || github.event.inputs.platform == 'all' || github.event.inputs.platform == 'linux'
@@ -375,3 +484,78 @@ jobs:
           platform: android
           architecture: x86_64
           mime-type: application/vnd.android.package-archive
+
+  # Submit the Windows MSIX to Partner Center.
+  #
+  # Runs on tag pushes (a real release), or on a manual run whose `msstore`
+  # input is draft/publish.
+  #
+  # The listing has to exist first: the CLI refuses to create a first submission
+  # from a loose .msix, so the initial package must be uploaded by hand in
+  # Partner Center. After that this swaps the package on the newest submission.
+  # It also deletes any pending draft, so stage metadata edits after it runs.
+  #
+  # Everything it needs lives in repository secrets — a variable cannot be read
+  # from a job's if:, and nothing here needs to be readable before the job runs:
+  #   MSSTORE_TENANT_ID / MSSTORE_SELLER_ID / MSSTORE_CLIENT_ID
+  #   MSSTORE_CLIENT_SECRET   (Entra app, Manager role in Partner Center)
+  #   MSSTORE_PRODUCT_ID      (Partner Center > Product identity > Store ID,
+  #                            MaidKit is 9MV1K0C7WD2R)
+  # A missing one fails the job with a named error instead of skipping it, so a
+  # half-configured Store never looks like a successful publish.
+  #
+  # Package version: the build job derives it from the pubspec build number
+  # (<major>.<minor>.<build>.0), so every release that bumps the build number
+  # also gets a fresh Store version. Re-running the *same* tag rebuilds a
+  # package with the same full name but different contents, which Partner
+  # Center rejects — bump the build number in pubspec, or dispatch the workflow
+  # manually with `msstore_version` set to the next x.y.z.
+  publish-msstore:
+    needs: [build-windows]
+    if: |
+      always() && needs.build-windows.result == 'success' && (
+        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) ||
+        (github.event_name == 'workflow_dispatch' && inputs.msstore != 'skip')
+      )
+    runs-on: windows-latest
+    steps:
+      - name: Download MSIX
+        uses: actions/download-artifact@v4
+        with:
+          name: build-output-windows-msix
+          path: ./msix
+      # Pinned on purpose: the action defaults to "latest" and the CLI's flags
+      # move between releases. These were checked against the v0.4.5 sources.
+      - name: Set up Microsoft Store Developer CLI
+        uses: microsoft/setup-msstore-cli@v1
+        with:
+          version: v0.4.5
+      - name: Submit to Partner Center
+        shell: pwsh
+        env:
+          TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
+          CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+          PRODUCT_ID: ${{ secrets.MSSTORE_PRODUCT_ID }}
+          NO_COMMIT: ${{ inputs.msstore == 'draft' }}
+        run: |
+          foreach ($name in 'TENANT_ID', 'SELLER_ID', 'CLIENT_ID', 'CLIENT_SECRET', 'PRODUCT_ID') {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              throw "MSSTORE_$name is empty; set the MSSTORE_* repository secrets described at the top of this job."
+            }
+          }
+
+          msstore reconfigure --tenantId $env:TENANT_ID --sellerId $env:SELLER_ID --clientId $env:CLIENT_ID --clientSecret $env:CLIENT_SECRET
+          if ($LASTEXITCODE -ne 0) { throw "msstore reconfigure failed ($LASTEXITCODE)" }
+
+          $msix = Get-ChildItem msix -Filter *.msix | Select-Object -First 1
+          if (-not $msix) { throw 'No MSIX in the downloaded artifact.' }
+
+          # publish swaps the package on the newest submission and commits it for
+          # certification; --noCommit only refreshes the draft. The default blob
+          # upload timeout is 100s, too tight for a Flutter bundle.
+          $publishArgs = @('publish', $msix.FullName, '--appId', $env:PRODUCT_ID, '--uploadTimeout', '1800')
+          if ($env:NO_COMMIT -eq 'true') { $publishArgs += '--noCommit' }
+          msstore @publishArgs
+          if ($LASTEXITCODE -ne 0) { throw "msstore publish failed ($LASTEXITCODE)" }

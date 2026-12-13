@@ -33,3 +33,19 @@ Read `docs/architecture.md` before making structural changes.
 ## Checks
 
 Run formatting, code generation when annotations or Drift schema change, then `flutter analyze` and `flutter test`.
+
+## Release CI
+
+`.github/workflows/build.yml` builds Windows, Linux, and Android on tag pushes
+(or a manual run) and uploads them to Solsynth Express. The Windows job also
+produces the Inno Setup installer and a Microsoft Store MSIX (`msix_config` in
+`pubspec.yaml`, store mode, unsigned for Partner Center). The installer reads
+its version from `setup.iss` defines that CI fills from `pubspec.yaml`; the
+MSIX is published as `<major>.<minor>.<build>.0` because the Store forbids a
+non-zero revision and rejects a package whose full name matches an earlier
+submission, so the build number goes into the third component (tag `3.2.0+59`
+-> `3.2.59.0`). A manual run can override it with the `msstore_version` input.
+A separate `publish-msstore` job uploads that MSIX to Partner Center on tag
+pushes (or a manual run with `msstore: draft`/`publish`); the five `MSSTORE_*`
+values are repository secrets and a missing one fails the job with a named
+error rather than skipping it.

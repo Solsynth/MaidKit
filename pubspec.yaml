@@ -129,6 +129,8 @@ dev_dependencies:
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
   flutter_launcher_icons: ^0.14.4
+  # Packages the Windows build for the Microsoft Store (see msix_config below).
+  msix: ^3.18.0
   path_provider_platform_interface: ^2.1.3
   shared_preferences_platform_interface: ^2.4.2
 
@@ -217,3 +219,37 @@ flutter:
         - asset: assets/fonts/mono/IBMPlexMono-BoldItalic.ttf
           weight: 700
           style: italic
+
+msix_config:
+  display_name: MaidKit
+  publisher_display_name: Solsynth
+  # Both values must match Partner Center > Product identity exactly, or the
+  # submission is rejected: `identity_name` is Package/Identity/Name and
+  # `publisher` is Package/Identity/Publisher. LittleSheep is the publisher
+  # account that also owns LittleSheep.Solian.
+  identity_name: LittleSheep.MaidKit
+  publisher: CN=8B500F48-CBAA-4C83-83B2-7BB79FE401EE
+  # No msix_version: CI passes --version <major>.<minor>.<build>.0. The Store
+  # forbids a non-zero revision in the app manifest ("Apps are not allowed to
+  # have a Version with a revision number other than zero") and rejects a
+  # package whose full name matches an earlier submission, so the build number
+  # -- the part of the pubspec version that moves on every release -- goes into
+  # the third component instead: 3.2.0+59 publishes as 3.2.59.0. The tool's own
+  # pubspec fallback would produce 3.2.0.0, which collides with the previous
+  # release.
+  #
+  # output_path, not output_directory: the tool ignores the latter and would
+  # drop the package inside the Release folder the installer packages. It does
+  # not create the directory either, so target build\ which always exists.
+  output_path: build
+  # Otherwise the package is named after the Dart package ("maid_kit").
+  output_name: MaidKit
+  # Never let packaging run `flutter build windows` itself: the rebuild drops
+  # the --dart-define distribution settings and overwrites the release output
+  # the installer and portable zip are cut from.
+  build_windows: false
+  logo_path: assets/icons/icon-padded.png
+  trim_logo: true
+  capabilities: "internetClient"
+  languages: en-US
+  store: true
