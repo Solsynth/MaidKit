@@ -17,8 +17,8 @@ const transferStallTimeout = Duration(seconds: 60);
 /// waiting for it.
 const _abandonTimeout = Duration(seconds: 5);
 
-/// Sends [file]'s chunks to [onChunk] until it ends, [control] is cancelled, or
-/// no chunk arrives within [stallTimeout].
+/// Streams [file]'s chunks until it ends, [control] is cancelled, or no chunk
+/// arrives within [stallTimeout].
 ///
 /// Racing cancellation against the read is what makes cancel real: the
 /// transport has nothing to check between chunks, so [abandon] tears it down
@@ -29,16 +29,19 @@ const _abandonTimeout = Duration(seconds: 5);
 ///
 /// Throws [RemoteTransferStalled] when the peer goes quiet and [TaskCancelled]
 /// when [control] is cancelled.
-Future<void> pumpRemoteFile(
+Stream<List<int>> streamRemoteFile(
   RemoteFile file,
   TaskControl? control, {
   required Future<void> Function() abandon,
-  required Future<void> Function(List<int> chunk) onChunk,
   int? length,
   Duration stallTimeout = transferStallTimeout,
-}) async {
+}) async* {
   final iterator = StreamIterator<List<int>>(
-    file.read(length: length, chunkSize: 64 * 1024, maxPendingRequests: 4),
+    file.read(
+      length: length,
+      chunkSize: kSftpReadChunkSize,
+      maxPendingRequests: kSftpReadMaxPendingRequests,
+    ),
   );
   // One completer and one armed timer for the whole transfer: a fresh
   // `Future.delayed` per chunk would leave a 60 s timer behind for every 64 KB
@@ -75,7 +78,7 @@ Future<void> pumpRemoteFile(
           // A cancel that raced this chunk still wins, so no bytes of a
           // cancelled transfer are written anywhere.
           control?.throwIfCancelled();
-          await onChunk(iterator.current);
+          yield iterator.current;
         case _EndOfFile():
           return;
         case _Stalled():
@@ -96,6 +99,27 @@ Future<void> pumpRemoteFile(
     try {
       await iterator.cancel().timeout(_abandonTimeout);
     } catch (_) {}
+  }
+}
+
+/// Sends [file]'s chunks to [onChunk] until it ends, [control] is cancelled, or
+/// no chunk arrives within [stallTimeout].
+Future<void> pumpRemoteFile(
+  RemoteFile file,
+  TaskControl? control, {
+  required Future<void> Function() abandon,
+  required Future<void> Function(List<int> chunk) onChunk,
+  int? length,
+  Duration stallTimeout = transferStallTimeout,
+}) async {
+  await for (final chunk in streamRemoteFile(
+    file,
+    control,
+    abandon: abandon,
+    length: length,
+    stallTimeout: stallTimeout,
+  )) {
+    await onChunk(chunk);
   }
 }
 

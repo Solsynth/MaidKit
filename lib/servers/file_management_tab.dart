@@ -1424,17 +1424,14 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
             SftpFileOpenMode.truncate,
       );
       try {
-        var fileOffset = 0;
-        await pumpRemoteFile(
-          input,
-          controller,
-          abandon: () => _abandonFiles(source),
-          onChunk: (chunk) async {
-            await controller.waitIfPaused();
-            await output.writeBytes(chunk, offset: fileOffset);
-            fileOffset += chunk.length;
-            reportProgress(transferredBytes + fileOffset);
-          },
+        await output.write(
+          streamRemoteFile(
+            input,
+            controller,
+            abandon: () => _abandonFiles(source),
+          ),
+          control: controller,
+          onProgress: (written) => reportProgress(transferredBytes + written),
         );
       } finally {
         await _closeRemoteFile(output);

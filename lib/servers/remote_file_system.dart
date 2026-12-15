@@ -3,6 +3,25 @@ import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
 
+import 'package:maid_kit/shared/presentation/task_progress.dart';
+
+/// SFTP `SSH_FXP_WRITE` payload size. Matches OpenSSH's `DEFAULT_COPY_BUFLEN`
+/// (32 KiB, the safe floor every SFTP v3 server accepts) — double dartssh2's
+/// 16 KiB default, halving per-packet framing and ACK overhead.
+const int kSftpWriteChunkSize = 32 * 1024;
+
+/// Maximum unacknowledged SFTP write requests kept in flight at once. Matches
+/// OpenSSH's `DEFAULT_NUM_REQUESTS` (64 × 32 KiB = 2 MiB on the wire, which
+/// fills dartssh2's 2 MiB SSH channel window without stalling between chunks).
+const int kSftpWriteMaxPendingRequests = 64;
+
+/// SFTP `SSH_FXP_READ` chunk size for streaming downloads.
+const int kSftpReadChunkSize = 64 * 1024;
+
+/// Maximum unacknowledged SFTP read requests kept in flight at once
+/// (32 × 64 KiB = 2 MiB in flight, matching the SSH channel window).
+const int kSftpReadMaxPendingRequests = 32;
+
 /// The remote filesystem operations MaidKit's file surfaces need, independent
 /// of the transport that provides them.
 ///
@@ -84,8 +103,8 @@ abstract class RemoteFile {
     int? length,
     int offset = 0,
     void Function(int bytesRead)? onProgress,
-    int chunkSize = 64 * 1024,
-    int maxPendingRequests = 4,
+    int chunkSize = kSftpReadChunkSize,
+    int maxPendingRequests = kSftpReadMaxPendingRequests,
   });
 
   /// Writes [data] at [offset], which defaults to the start of the file.
@@ -95,6 +114,23 @@ abstract class RemoteFile {
   /// caller streaming chunks passes the running byte count, exactly as it would
   /// to SFTP.
   Future<void> writeBytes(List<int> data, {int offset = 0});
+
+  /// Streams [stream] into the file starting at [offset], pipelining writes
+  /// across chunks where the transport supports it.
+  ///
+  /// Calling [writeBytes] in a loop over disk chunks drains every in-flight
+  /// ACK between chunks, capping SFTP throughput to one chunk per round trip.
+  /// [write] keeps up to [maxPendingRequests] packets of [chunkSize] bytes on
+  /// the wire continuously, pausing and aborting cooperatively through
+  /// [control]. [onProgress] receives the cumulative bytes acknowledged so far.
+  Future<void> write(
+    Stream<List<int>> stream, {
+    int offset = 0,
+    void Function(int bytesWritten)? onProgress,
+    int chunkSize = kSftpWriteChunkSize,
+    int maxPendingRequests = kSftpWriteMaxPendingRequests,
+    TaskControl? control,
+  });
 
   /// Writes everything buffered so far and releases the handle. A write handle
   /// that is never closed on a transport that buffers (the daemon API) has its
@@ -205,8 +241,8 @@ class _SftpRemoteFile implements RemoteFile {
     int? length,
     int offset = 0,
     void Function(int bytesRead)? onProgress,
-    int chunkSize = 64 * 1024,
-    int maxPendingRequests = 4,
+    int chunkSize = kSftpReadChunkSize,
+    int maxPendingRequests = kSftpReadMaxPendingRequests,
   }) => _file.read(
     length: length,
     offset: offset,
@@ -219,8 +255,59 @@ class _SftpRemoteFile implements RemoteFile {
   Future<void> writeBytes(List<int> data, {int offset = 0}) => _file.writeBytes(
     data is Uint8List ? data : Uint8List.fromList(data),
     offset: offset,
+    chunkSize: kSftpWriteChunkSize,
+    maxPendingRequests: kSftpWriteMaxPendingRequests,
   );
 
   @override
+  Future<void> write(
+    Stream<List<int>> stream, {
+    int offset = 0,
+    void Function(int bytesWritten)? onProgress,
+    int chunkSize = kSftpWriteChunkSize,
+    int maxPendingRequests = kSftpWriteMaxPendingRequests,
+    TaskControl? control,
+  }) async {
+    await control?.waitIfPaused();
+    final byteStream = _toNonEmptyUint8Stream(stream);
+    final writer = _file.write(
+      byteStream,
+      offset: offset,
+      onProgress: onProgress,
+      chunkSize: chunkSize,
+      maxPendingRequests: maxPendingRequests,
+    );
+    void onPauseChanged(bool paused) {
+      if (paused) {
+        writer.pause();
+      } else {
+        writer.resume();
+      }
+    }
+
+    if (control != null) {
+      control.addPauseListener(onPauseChanged);
+      if (control.isPaused) writer.pause();
+      unawaited(control.cancelled.then((_) => unawaited(writer.abort())));
+    }
+    try {
+      await writer.done;
+    } finally {
+      control?.removePauseListener(onPauseChanged);
+    }
+    control?.throwIfCancelled();
+  }
+
+  @override
   Future<void> close() => _file.close();
+}
+
+/// Adapts [stream] for `SftpFile.write` without copying chunks that are already
+/// [Uint8List]s, dropping empty chunks that `SftpFileWriter` would reject as a
+/// zero-sized write.
+Stream<Uint8List> _toNonEmptyUint8Stream(Stream<List<int>> stream) async* {
+  await for (final chunk in stream) {
+    if (chunk.isEmpty) continue;
+    yield chunk is Uint8List ? chunk : Uint8List.fromList(chunk);
+  }
 }

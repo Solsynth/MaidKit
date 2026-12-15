@@ -8,6 +8,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import 'package:maid_kit/routing/app_router.dart';
+import 'package:maid_kit/shared/presentation/window_chrome.dart';
 import 'package:maid_kit/theme.dart';
 
 enum TaskProgressStatus {
@@ -129,6 +130,9 @@ class TaskControl {
   var _isCancelled = false;
   Completer<void>? _resumeCompleter;
   final _cancelled = Completer<void>();
+  final _pauseListeners = <void Function(bool isPaused)>[];
+
+  bool get isPaused => _isPaused;
 
   bool get isCancelled => _isCancelled;
 
@@ -136,10 +140,25 @@ class TaskControl {
   /// cancelled, so a caller can race it against work that may not return.
   Future<void> get cancelled => _cancelled.future;
 
+  void addPauseListener(void Function(bool isPaused) listener) {
+    _pauseListeners.add(listener);
+  }
+
+  void removePauseListener(void Function(bool isPaused) listener) {
+    _pauseListeners.remove(listener);
+  }
+
+  void _notifyPauseListeners(bool paused) {
+    for (final listener in List<void Function(bool)>.of(_pauseListeners)) {
+      listener(paused);
+    }
+  }
+
   void pause() {
     if (_isCancelled || _isPaused) return;
     _isPaused = true;
     _resumeCompleter = Completer<void>();
+    _notifyPauseListeners(true);
   }
 
   void resume() {
@@ -148,6 +167,7 @@ class TaskControl {
     final completer = _resumeCompleter;
     _resumeCompleter = null;
     if (completer != null && !completer.isCompleted) completer.complete();
+    _notifyPauseListeners(false);
   }
 
   void cancel() {
@@ -545,15 +565,59 @@ class _TaskProgressSample {
   final DateTime timestamp;
 }
 
-class TaskProgressBar extends ConsumerWidget {
-  const TaskProgressBar({super.key});
+/// The capsule's own height: the 36px status ring plus the 6px padding that
+/// wraps it.
+const double _taskPillHeight = 48;
 
-  static const _showDuration = Duration(milliseconds: 220);
-  static const _hideDuration = Duration(milliseconds: 180);
-  static const _barHeight = 36.0;
+/// Clear space the capsule keeps from the window's bottom edge, so it never
+/// sits flush against it.
+const double _taskOverlayBottomMargin = 16;
+
+/// Height of the lane the task pill floats in, above the system bottom inset.
+const double taskOverlayHeight = _taskPillHeight + _taskOverlayBottomMargin * 2;
+
+/// Floating Live-Activity-style task progress overlay.
+///
+/// Sits in a bottom-anchored lane inside a [Stack] so appearing/disappearing
+/// never resizes the workspace or terminals behind it. The centered capsule
+/// rises from the bottom edge as a progress ring, unfolds its title, speed and
+/// controls beside that ring once landed, and retracts back into the ring as
+/// the lane closes.
+class TaskProgressOverlay extends ConsumerStatefulWidget {
+  const TaskProgressOverlay({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TaskProgressOverlay> createState() =>
+      _TaskProgressOverlayState();
+}
+
+class _TaskProgressOverlayState extends ConsumerState<TaskProgressOverlay>
+    with SingleTickerProviderStateMixin {
+  static const Duration _laneDuration = Duration(milliseconds: 320);
+
+  late final AnimationController _lane = AnimationController(
+    vsync: this,
+    duration: _laneDuration,
+    reverseDuration: const Duration(milliseconds: 260),
+  );
+  late final CurvedAnimation _laneCurve = CurvedAnimation(
+    parent: _lane,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
+  );
+
+  AppTaskProgress? _retainedPrimary;
+  int _retainedOtherCount = 0;
+
+  @override
+  void dispose() {
+    _lane.dispose();
+    _laneCurve.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final tasks = ref.watch(taskProgressProvider);
     final activeTasks = tasks.where((task) => task.isActive).toList();
     final visibleTasks = activeTasks.isEmpty ? tasks : activeTasks;
@@ -561,168 +625,368 @@ class TaskProgressBar extends ConsumerWidget {
         ? null
         : visibleTasks.where((task) => !task.isQueued).firstOrNull ??
               visibleTasks.first;
-    final progress = primaryTask?.progress;
-    final hasTask = primaryTask != null;
+    final isVisible = primaryTask != null;
+    if (isVisible) {
+      _retainedPrimary = primaryTask;
+      _retainedOtherCount = visibleTasks.length - 1;
+    }
 
-    return AnimatedSwitcher(
-      duration: _showDuration,
-      reverseDuration: _hideDuration,
-      switchInCurve: Curves.easeOutCubic,
-      switchOutCurve: Curves.easeInCubic,
-      transitionBuilder: (child, animation) {
-        final curved = CurvedAnimation(
-          parent: animation,
-          curve: Curves.easeOutCubic,
-          reverseCurve: Curves.easeInCubic,
-        );
-        return ClipRect(
-          child: SizeTransition(
-            sizeFactor: curved,
-            alignment: Alignment.bottomCenter,
-            child: SlideTransition(
-              position: Tween<Offset>(
-                begin: const Offset(0, 0.35),
-                end: Offset.zero,
-              ).animate(curved),
-              child: FadeTransition(opacity: curved, child: child),
+    final shownTask = primaryTask ?? _retainedPrimary;
+    final otherCount = isVisible
+        ? visibleTasks.length - 1
+        : _retainedOtherCount;
+    final laneHeight = taskOverlayHeight + MediaQuery.paddingOf(context).bottom;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final isDesktop = ref.watch(desktopWindowProvider);
+
+    if (!reduceMotion) {
+      if (isVisible) {
+        if (!_lane.isAnimating && !_lane.isCompleted) _lane.forward();
+      } else if (!_lane.isDismissed) {
+        _lane.reverse();
+      }
+    }
+
+    final shut = reduceMotion ? !isVisible : _lane.isDismissed;
+    if (!isVisible && shut) return const SizedBox.shrink();
+    if (shownTask == null) return const SizedBox.shrink();
+
+    return AnimatedBuilder(
+      animation: _laneCurve,
+      builder: (context, child) {
+        final t = reduceMotion ? (isVisible ? 1.0 : 0.0) : _laneCurve.value;
+        return SizedBox(
+          height: laneHeight * t,
+          child: ClipRect(
+            child: OverflowBox(
+              alignment: Alignment.bottomCenter,
+              minHeight: laneHeight,
+              maxHeight: laneHeight,
+              child: Opacity(opacity: t, child: child),
             ),
           ),
         );
       },
-      child: hasTask
-          ? SizedBox(
-              key: const ValueKey('task-progress-visible'),
-              height: _barHeight,
-              width: double.infinity,
-              child: _TaskProgressBarContent(
-                task: primaryTask,
-                progress: progress,
-              ),
-            )
-          : const SizedBox.shrink(key: ValueKey('task-progress-hidden')),
+      child: SizedBox(
+        height: laneHeight,
+        child: _TaskOverlayPillHost(
+          task: shownTask,
+          otherCount: otherCount,
+          isVisible: isVisible,
+          isDesktop: isDesktop,
+        ),
+      ),
     );
   }
 }
 
-class _TaskProgressBarContent extends StatelessWidget {
-  const _TaskProgressBarContent({required this.task, required this.progress});
+class _TaskOverlayPillHost extends StatefulWidget {
+  const _TaskOverlayPillHost({
+    required this.task,
+    required this.otherCount,
+    required this.isVisible,
+    required this.isDesktop,
+  });
 
   final AppTaskProgress task;
-  final double? progress;
+  final int otherCount;
+  final bool isVisible;
+  final bool isDesktop;
+
+  @override
+  State<_TaskOverlayPillHost> createState() => _TaskOverlayPillHostState();
+}
+
+class _TaskOverlayPillHostState extends State<_TaskOverlayPillHost>
+    with SingleTickerProviderStateMixin {
+  static const Duration _unfoldDelay = Duration(milliseconds: 200);
+  static const Duration _unfoldDuration = Duration(milliseconds: 300);
+  static const Duration _retractDuration = Duration(milliseconds: 160);
+
+  late final AnimationController _unfold = AnimationController(
+    vsync: this,
+    duration: _unfoldDuration,
+    reverseDuration: _retractDuration,
+  );
+  late final CurvedAnimation _unfoldCurve = CurvedAnimation(
+    parent: _unfold,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
+  );
+  Timer? _unfoldTimer;
+  var _initialized = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    _unfold.duration = reduceMotion ? Duration.zero : _unfoldDuration;
+    _unfold.reverseDuration = reduceMotion ? Duration.zero : _retractDuration;
+    if (!_initialized) {
+      _initialized = true;
+      if (reduceMotion) {
+        _unfold.value = widget.isVisible ? 1.0 : 0.0;
+      } else if (widget.isVisible) {
+        _scheduleUnfold();
+      }
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _TaskOverlayPillHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isVisible == oldWidget.isVisible) return;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (reduceMotion) {
+      _unfoldTimer?.cancel();
+      _unfold.value = widget.isVisible ? 1.0 : 0.0;
+      return;
+    }
+    if (widget.isVisible) {
+      _scheduleUnfold();
+    } else {
+      _unfoldTimer?.cancel();
+      _unfold.reverse();
+    }
+  }
+
+  void _scheduleUnfold() {
+    _unfoldTimer?.cancel();
+    _unfoldTimer = Timer(_unfoldDelay, () {
+      if (!mounted) return;
+      if (_unfold.status == AnimationStatus.dismissed) {
+        _unfold.forward();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _unfoldTimer?.cancel();
+    _unfold.dispose();
+    _unfoldCurve.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.bottomCenter,
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom:
+              _taskOverlayBottomMargin + MediaQuery.paddingOf(context).bottom,
+        ),
+        child: _TaskOverlayPill(
+          task: widget.task,
+          otherCount: widget.otherCount,
+          unfold: _unfoldCurve,
+          isDesktop: widget.isDesktop,
+        ),
+      ),
+    );
+  }
+}
+
+/// Slides a pill's payload out of its leading progress ring so the capsule
+/// unfolds horizontally after landing and retracts into the bare ring on exit.
+class _UnfoldReveal extends StatelessWidget {
+  const _UnfoldReveal({
+    required this.animation,
+    required this.child,
+    this.inset = 0,
+  });
+
+  final Animation<double> animation;
+  final Widget child;
+  final double inset;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, child) {
+        final t = animation.value.clamp(0.0, 1.0);
+        return ClipRect(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            widthFactor: t,
+            heightFactor: 1,
+            child: Opacity(opacity: t, child: child),
+          ),
+        );
+      },
+      child: Padding(
+        padding: EdgeInsets.only(left: inset),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _TaskOverlayPill extends StatelessWidget {
+  const _TaskOverlayPill({
+    required this.task,
+    required this.otherCount,
+    required this.unfold,
+    required this.isDesktop,
+  });
+
+  final AppTaskProgress task;
+  final int otherCount;
+  final Animation<double> unfold;
+  final bool isDesktop;
+
+  static const double _ringSize = 36;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final label = _taskLabel(task);
-    final color = _taskColor(task, colorScheme);
-    final icon = _taskIcon(task);
-    final details = _transferDetails(task);
-    final trackColor = colorScheme.surfaceContainerHighest;
-    final fillColor = color.withValues(alpha: 0.18);
+    final subtitle = _pillSubtitle(task, otherCount);
+    final statusColor = _taskColor(task, colorScheme);
+    final progress = task.progress;
+    final ringProgress = _ringProgress(task);
+    final fill = Color.alphaBlend(
+      statusColor.withValues(
+        alpha: theme.brightness == Brightness.dark ? 0.20 : 0.12,
+      ),
+      colorScheme.surfaceContainerHigh,
+    );
 
     return Material(
-      color: colorScheme.surfaceContainerHigh,
+      color: fill,
+      elevation: 4,
+      shadowColor: colorScheme.shadow.withValues(alpha: 0.22),
+      surfaceTintColor: Colors.transparent,
+      shape: const StadiumBorder(),
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => _showTaskProgressSheet(context),
-        child: DecoratedBox(
-          decoration: BoxDecoration(color: colorScheme.surfaceContainerHigh),
-          child: Stack(
-            fit: StackFit.expand,
+        customBorder: const StadiumBorder(),
+        child: Padding(
+          padding: const EdgeInsets.all(6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              // Soft determinate fill behind the content.
-              if (progress != null)
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    return Align(
-                      alignment: Alignment.centerLeft,
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        curve: Curves.easeOutCubic,
-                        width: constraints.maxWidth * progress!.clamp(0.0, 1.0),
-                        height: double.infinity,
-                        color: fillColor,
-                      ),
-                    );
-                  },
-                )
-              else if (task.status == TaskProgressStatus.inProgress ||
-                  task.status == TaskProgressStatus.queued)
-                // The wash is the bar's own paper, not a rounded control: the
-                // theme's pill radius would carve 18 px off each end of a
-                // 36 px-high bar and turn the sweep into a floating capsule.
-                LinearProgressIndicator(
-                  minHeight: TaskProgressBar._barHeight,
-                  color: fillColor,
-                  backgroundColor: Colors.transparent,
-                  borderRadius: BorderRadius.zero,
-                ),
-              // Thin accent track along the top edge for hierarchy.
-              Align(
-                alignment: Alignment.topCenter,
-                child: SizedBox(
-                  height: 2,
-                  width: double.infinity,
-                  child: LinearProgressIndicator(
-                    value: progress,
-                    minHeight: 2,
-                    color: color,
-                    backgroundColor: trackColor,
-                  ),
-                ),
+              _TaskRing(
+                task: task,
+                progress: ringProgress,
+                color: statusColor,
+                size: _ringSize,
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(
-                  children: [
-                    Icon(icon, size: 16, color: color),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Row(
-                        children: [
-                          Flexible(
-                            child: Text(
+              _UnfoldReveal(
+                animation: unfold,
+                inset: 10,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: isDesktop ? 260 : 190,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
                               label,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelMedium?.copyWith(
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                fontWeight: FontWeight.w700,
                                 color: colorScheme.onSurface,
                               ),
                             ),
-                          ),
-                          if (details != null) ...[
-                            const SizedBox(width: 8),
-                            Flexible(
-                              child: Text(
-                                details,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: colorScheme.onSurfaceVariant,
-                                ),
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: colorScheme.onSurfaceVariant,
                               ),
                             ),
                           ],
-                        ],
-                      ),
-                    ),
-                    if (progress != null) ...[
-                      const SizedBox(width: 8),
-                      Text(
-                        '${(progress! * 100).round()}%',
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
-                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
+                      if (progress != null) ...[
+                        const SizedBox(width: 10),
+                        Text(
+                          '${(progress * 100).round()}%',
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: statusColor,
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                      _TaskProgressActions(task: task),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Symbols.expand_less_rounded,
+                        size: 18,
+                        color: colorScheme.onSurfaceVariant,
+                      ),
                     ],
-                    _TaskProgressActions(task: task),
-                  ],
+                  ),
                 ),
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Progress ring with the status glyph centered in its hole.
+class _TaskRing extends StatelessWidget {
+  const _TaskRing({
+    required this.task,
+    required this.progress,
+    required this.color,
+    required this.size,
+  });
+
+  final AppTaskProgress task;
+  final double? progress;
+  final Color color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = this.progress;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          SizedBox.expand(
+            child: progress == null
+                ? CircularProgressIndicator(
+                    strokeWidth: 3,
+                    valueColor: AlwaysStoppedAnimation<Color>(color),
+                  )
+                : TweenAnimationBuilder<double>(
+                    tween: Tween<double>(begin: 0, end: progress),
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, value, _) {
+                      return CircularProgressIndicator(
+                        value: value,
+                        strokeWidth: 3,
+                        strokeCap: StrokeCap.round,
+                        valueColor: AlwaysStoppedAnimation<Color>(color),
+                      );
+                    },
+                  ),
+          ),
+          Icon(_taskIcon(task), size: size * 0.5, color: color),
+        ],
       ),
     );
   }
@@ -800,89 +1064,128 @@ class _TaskProgressSheet extends ConsumerWidget {
           ? Center(
               child: Text(
                 'taskProgressNoTransfers'.tr(),
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                ),
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: colorScheme.onSurfaceVariant),
               ),
             )
           : ListView.separated(
-              padding: const EdgeInsets.symmetric(vertical: 8),
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 20),
               itemCount: tasks.length,
               separatorBuilder: (_, _) =>
-                  const SizedBox(height: MaidKitSpace.xxs),
-              itemBuilder: (context, index) =>
-                  _TaskProgressListTile(task: tasks[index]),
+                  const SizedBox(height: MaidKitSpace.xs),
+              itemBuilder: (context, index) => _TaskProgressListTile(
+                key: ValueKey(tasks[index].id),
+                task: tasks[index],
+              ),
             ),
     );
   }
 }
 
 class _TaskProgressListTile extends StatelessWidget {
-  const _TaskProgressListTile({required this.task});
+  const _TaskProgressListTile({super.key, required this.task});
 
   final AppTaskProgress task;
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
     final progress = task.progress;
     final details = _transferDetails(task, includeFinished: true);
     final color = _taskColor(task, colorScheme);
 
-    return ListTile(
-      leading: Icon(_taskIcon(task), color: color),
-      title: Text(task.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            _taskStatusText(task),
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
-          ),
-          if (details != null) ...[
-            const SizedBox(height: 2),
-            Text(
-              details,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                fontFamily: MaidKitFonts.mono,
-                color: colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-          if (progress != null) ...[
-            const SizedBox(height: 8),
-            LinearProgressIndicator(
-              value: progress,
-              minHeight: 3,
-              color: color,
-              backgroundColor: colorScheme.surfaceContainerHighest,
-            ),
-          ],
-        ],
+    return Material(
+      color: colorScheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(MaidKitRadius.md),
+        side: BorderSide(
+          color: colorScheme.outlineVariant.withValues(alpha: 0.5),
+        ),
       ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (progress != null)
-            Text(
-              '${(progress * 100).round()}%',
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                _TaskRing(
+                  task: task,
+                  progress: _ringProgress(task),
+                  color: color,
+                  size: 34,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        task.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        details == null
+                            ? _taskStatusText(task)
+                            : '${_taskStatusText(task)} · $details',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontFamily: details != null
+                              ? MaidKitFonts.mono
+                              : null,
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (progress != null) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    '${(progress * 100).round()}%',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: color,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+                _TaskProgressActions(task: task),
+              ],
             ),
-          _TaskProgressActions(task: task),
-        ],
+            if (progress != null) ...[
+              const SizedBox(height: 10),
+              LinearProgressIndicator(
+                value: progress,
+                minHeight: 3,
+                color: color,
+                backgroundColor: colorScheme.surfaceContainerHighest,
+              ),
+            ] else if (task.status == TaskProgressStatus.inProgress) ...[
+              const SizedBox(height: 10),
+              LinearProgressIndicator(
+                minHeight: 3,
+                color: color,
+                backgroundColor: colorScheme.surfaceContainerHighest,
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
 }
 
 void _showTaskProgressSheet(BuildContext context) {
-  // TaskProgressBar lives in MaidKitWindowScaffold (outside the router
+  // TaskProgressOverlay lives in MaidKitWindowScaffold (outside the router
   // Navigator), so prefer the app navigator key when available.
   final navigatorContext =
       maidKitNavigatorKey.currentContext ??
@@ -896,6 +1199,23 @@ void _showTaskProgressSheet(BuildContext context) {
     isScrollControlled: true,
     builder: (_) => const _TaskProgressSheet(),
   );
+}
+
+double? _ringProgress(AppTaskProgress task) {
+  return switch (task.status) {
+    TaskProgressStatus.completed => 1.0,
+    TaskProgressStatus.failed ||
+    TaskProgressStatus.canceled => task.progress ?? 1.0,
+    TaskProgressStatus.queued => 0.0,
+    TaskProgressStatus.inProgress || TaskProgressStatus.paused => task.progress,
+  };
+}
+
+String _pillSubtitle(AppTaskProgress task, int otherCount) {
+  final details = _transferDetails(task);
+  final base = details ?? _taskStatusText(task);
+  if (otherCount <= 0) return base;
+  return '$base · +$otherCount';
 }
 
 String _taskLabel(AppTaskProgress task) {
@@ -928,8 +1248,8 @@ Color _taskColor(AppTaskProgress task, ColorScheme colorScheme) {
   return switch (task.status) {
     TaskProgressStatus.queued => colorScheme.secondary,
     TaskProgressStatus.inProgress => colorScheme.primary,
-    TaskProgressStatus.paused => colorScheme.secondary,
-    TaskProgressStatus.completed => colorScheme.primary,
+    TaskProgressStatus.paused => colorScheme.tertiary,
+    TaskProgressStatus.completed => Colors.green,
     TaskProgressStatus.failed => colorScheme.error,
     TaskProgressStatus.canceled => colorScheme.onSurfaceVariant,
   };
@@ -937,12 +1257,12 @@ Color _taskColor(AppTaskProgress task, ColorScheme colorScheme) {
 
 IconData _taskIcon(AppTaskProgress task) {
   return switch (task.status) {
-    TaskProgressStatus.queued => Symbols.schedule,
-    TaskProgressStatus.inProgress => Symbols.sync,
-    TaskProgressStatus.paused => Symbols.pause_circle,
-    TaskProgressStatus.completed => Symbols.check_circle,
-    TaskProgressStatus.failed => Symbols.error,
-    TaskProgressStatus.canceled => Symbols.cancel,
+    TaskProgressStatus.queued => Symbols.schedule_rounded,
+    TaskProgressStatus.inProgress => Symbols.sync_rounded,
+    TaskProgressStatus.paused => Symbols.pause_rounded,
+    TaskProgressStatus.completed => Symbols.check_rounded,
+    TaskProgressStatus.failed => Symbols.error_rounded,
+    TaskProgressStatus.canceled => Symbols.cancel_rounded,
   };
 }
 

@@ -191,4 +191,24 @@ void main() {
     container = ProviderContainer();
     tasks = container.read(taskProgressProvider.notifier);
   });
+
+  test('TaskControl notifies pause listeners on pause and resume', () {
+    final control = TaskControl();
+    final events = <bool>[];
+    control.addPauseListener(events.add);
+
+    control.pause();
+    control.pause();
+    expect(control.isPaused, isTrue);
+    expect(events, [true]);
+
+    control.resume();
+    control.resume();
+    expect(control.isPaused, isFalse);
+    expect(events, [true, false]);
+
+    control.removePauseListener(events.add);
+    control.pause();
+    expect(events, [true, false]);
+  });
 }

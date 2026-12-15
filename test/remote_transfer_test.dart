@@ -37,12 +37,20 @@ class _StalledFile implements RemoteFile {
   }
 
   @override
-  Future<List<int>> readBytes() async => [
-    for (final chunk in chunks) ...chunk,
-  ];
+  Future<List<int>> readBytes() async => [for (final chunk in chunks) ...chunk];
 
   @override
   Future<void> writeBytes(List<int> data, {int offset = 0}) async {}
+
+  @override
+  Future<void> write(
+    Stream<List<int>> stream, {
+    int offset = 0,
+    void Function(int bytesWritten)? onProgress,
+    int chunkSize = kSftpWriteChunkSize,
+    int maxPendingRequests = kSftpWriteMaxPendingRequests,
+    TaskControl? control,
+  }) async {}
 
   @override
   Future<void> close() async {
@@ -74,9 +82,12 @@ void main() {
     });
 
     test('fails with RemoteTransferStalled when nothing arrives', () async {
-      final file = _StalledFile(chunks: [
-        [1],
-      ], parkAfterChunks: 1);
+      final file = _StalledFile(
+        chunks: [
+          [1],
+        ],
+        parkAfterChunks: 1,
+      );
       var abandoned = false;
 
       await expectLater(
@@ -92,34 +103,40 @@ void main() {
       expect(abandoned, isTrue, reason: 'the parked request had to be failed');
     });
 
-    test('cancel aborts the transport instead of waiting for a chunk', () async {
-      final file = _StalledFile(chunks: [
-        [1],
-      ], parkAfterChunks: 1);
-      final control = TaskControl();
-      var abandoned = false;
-      final received = <int>[];
+    test(
+      'cancel aborts the transport instead of waiting for a chunk',
+      () async {
+        final file = _StalledFile(
+          chunks: [
+            [1],
+          ],
+          parkAfterChunks: 1,
+        );
+        final control = TaskControl();
+        var abandoned = false;
+        final received = <int>[];
 
-      final pump = pumpRemoteFile(
-        file,
-        control,
-        abandon: () async {
-          abandoned = true;
-          // What a real transport does: fails the pending read, unparking it.
-          file.close();
-        },
-        onChunk: (chunk) async => received.addAll(chunk),
-      );
+        final pump = pumpRemoteFile(
+          file,
+          control,
+          abandon: () async {
+            abandoned = true;
+            // What a real transport does: fails the pending read, unparking it.
+            file.close();
+          },
+          onChunk: (chunk) async => received.addAll(chunk),
+        );
 
-      // Let the first chunk land, then cancel while the read is parked.
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-      control.cancel();
+        // Let the first chunk land, then cancel while the read is parked.
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        control.cancel();
 
-      await expectLater(pump, throwsA(isA<TaskCancelled>()));
-      expect(received, [1]);
-      expect(abandoned, isTrue);
-      expect(file.closeCalls, 1, reason: 'the transport was torn down once');
-    });
+        await expectLater(pump, throwsA(isA<TaskCancelled>()));
+        expect(received, [1]);
+        expect(abandoned, isTrue);
+        expect(file.closeCalls, 1, reason: 'the transport was torn down once');
+      },
+    );
   });
 
   group('TaskProgressNotifier', () {
@@ -167,7 +184,11 @@ void main() {
       };
       expect(byId[id]!.status, TaskProgressStatus.canceled);
       expect(byId[next]!.status, TaskProgressStatus.completed);
-      expect(log.last, 'start:next', reason: 'the stuck task released the slot');
+      expect(
+        log.last,
+        'start:next',
+        reason: 'the stuck task released the slot',
+      );
     });
   });
 }

@@ -149,9 +149,9 @@ void main() {
   testWidgets('task progress sheet uses SheetScaffold chrome', (tester) async {
     // Prime translations so the sheet title resolves; the asset loader never
     // completes under FakeAsync.
-    final enMap =
-        jsonDecode(File('assets/translations/en-US.json').readAsStringSync())
-            as Map<String, dynamic>;
+    final enMap = jsonDecode(
+      File('assets/translations/en-US.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
     ez.Localization.load(
       const Locale('en', 'US'),
       translations: ez_tr.Translations(enMap),
@@ -186,9 +186,23 @@ void main() {
         container: container,
         child: MaterialApp(
           theme: createMaidKitTheme(Brightness.light),
-          home: const MaidKitWindowScaffold(child: SizedBox()),
+          home: const MaidKitWindowScaffold(
+            child: SizedBox(key: ValueKey('workspace-body')),
+          ),
         ),
       ),
+    );
+    final sizeBefore = tester.getSize(
+      find.byKey(const ValueKey('workspace-body')),
+    );
+    // Let the floating lane rise and the capsule unfold its label.
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.getSize(find.byKey(const ValueKey('workspace-body'))),
+      sizeBefore,
+      reason: 'floating task overlay must not resize the workspace behind it',
     );
 
     await tester.tap(find.text('Upload build.tar.gz'));

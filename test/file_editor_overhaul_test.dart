@@ -12,6 +12,7 @@ import 'package:maid_kit/servers/file_preview_kind.dart';
 import 'package:maid_kit/servers/remote_file_system.dart';
 import 'package:maid_kit/servers/server_models.dart';
 import 'package:maid_kit/servers/structured_document.dart';
+import 'package:maid_kit/shared/presentation/task_progress.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -50,6 +51,24 @@ class _MemoryRemoteFile implements RemoteFile {
         ..addAll(data);
     } else {
       _writeBuffer.addAll(data);
+    }
+  }
+
+  @override
+  Future<void> write(
+    Stream<List<int>> stream, {
+    int offset = 0,
+    void Function(int bytesWritten)? onProgress,
+    int chunkSize = kSftpWriteChunkSize,
+    int maxPendingRequests = kSftpWriteMaxPendingRequests,
+    TaskControl? control,
+  }) async {
+    var written = 0;
+    await for (final chunk in stream) {
+      await control?.waitIfPaused();
+      await writeBytes(chunk, offset: offset + written);
+      written += chunk.length;
+      onProgress?.call(written);
     }
   }
 

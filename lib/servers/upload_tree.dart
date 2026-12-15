@@ -151,7 +151,9 @@ Future<void> uploadNode(
 /// Streams one file's bytes into [remotePath].
 ///
 /// A native drop streams from disk so a large folder never has to fit in
-/// memory; a browser drop only has the bytes the drop handed over.
+/// memory; a browser drop only has the bytes the drop handed over. Both paths
+/// go through [RemoteFile.write] so SFTP pipelines write packets across the
+/// whole file instead of waiting a round trip per disk chunk.
 Future<void> _uploadFile(
   RemoteFileClient files,
   UploadNode node,
@@ -166,33 +168,39 @@ Future<void> _uploadFile(
         SftpFileOpenMode.create |
         SftpFileOpenMode.truncate,
   );
-  var offset = 0;
-  Future<void> write(List<int> chunk) async {
-    await control?.waitIfPaused();
-    await remoteFile.writeBytes(chunk, offset: offset);
-    offset += chunk.length;
-    onBytes(chunk.length);
-  }
-
+  var acknowledged = 0;
   try {
     final path = node.path;
+    final Stream<List<int>> stream;
     if (path != null) {
-      await for (final chunk in File(path).openRead()) {
-        await write(chunk);
-      }
+      stream = File(path).openRead();
     } else {
       final bytes = await node.source!.readAsBytes();
-      for (var start = 0; start < bytes.length; start += kUploadChunkSize) {
-        await write(
-          bytes.sublist(
-            start,
-            math.min(start + kUploadChunkSize, bytes.length),
-          ),
-        );
-      }
+      stream = _chunkedBytes(bytes, kUploadChunkSize);
     }
+    await remoteFile.write(
+      stream,
+      control: control,
+      onProgress: (total) {
+        final delta = total - acknowledged;
+        acknowledged = total;
+        if (delta > 0) onBytes(delta);
+      },
+    );
   } finally {
-    await remoteFile.close();
+    if (control?.isCancelled ?? false) {
+      try {
+        await remoteFile.close().timeout(const Duration(seconds: 5));
+      } catch (_) {}
+    } else {
+      await remoteFile.close();
+    }
+  }
+}
+
+Stream<List<int>> _chunkedBytes(List<int> bytes, int chunkSize) async* {
+  for (var start = 0; start < bytes.length; start += chunkSize) {
+    yield bytes.sublist(start, math.min(start + chunkSize, bytes.length));
   }
 }
 
@@ -201,6 +209,6 @@ String joinRemotePath(String directory, String name) =>
 
 /// Last path segment of a local path, without pulling in the filesystem entity
 /// types the callers do not otherwise use.
-String _fileNameOf(String path) => Uri.file(
-  path,
-).pathSegments.lastWhere((segment) => segment.isNotEmpty, orElse: () => '');
+String _fileNameOf(String path) =>
+    Uri.file(path).pathSegments
+        .lastWhere((segment) => segment.isNotEmpty, orElse: () => '');

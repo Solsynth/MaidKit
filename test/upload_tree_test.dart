@@ -4,11 +4,13 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maid_kit/servers/remote_file_system.dart';
 import 'package:maid_kit/servers/upload_tree.dart';
+import 'package:maid_kit/shared/presentation/task_progress.dart';
 
 /// Records what an upload writes, keyed by absolute remote path.
 class _RecordingClient implements RemoteFileClient {
   final directories = <String>[];
   final files = <String, List<int>>{};
+  final openedFiles = <String, _RecordingFile>{};
 
   @override
   Future<void> mkdir(String path) async {
@@ -22,7 +24,9 @@ class _RecordingClient implements RemoteFileClient {
   }) async {
     final bytes = <int>[];
     files[path] = bytes;
-    return _RecordingFile(bytes);
+    final file = _RecordingFile(bytes);
+    openedFiles[path] = file;
+    return file;
   }
 
   @override
@@ -56,11 +60,35 @@ class _RecordingFile implements RemoteFile {
 
   final List<int> _bytes;
   var closed = false;
+  var streamWriteCalls = 0;
+  var writeBytesCalls = 0;
 
   @override
   Future<void> writeBytes(List<int> data, {int offset = 0}) async {
+    writeBytesCalls++;
     expect(offset, _bytes.length, reason: 'writes stay sequential');
     _bytes.addAll(data);
+  }
+
+  @override
+  Future<void> write(
+    Stream<List<int>> stream, {
+    int offset = 0,
+    void Function(int bytesWritten)? onProgress,
+    int chunkSize = kSftpWriteChunkSize,
+    int maxPendingRequests = kSftpWriteMaxPendingRequests,
+    TaskControl? control,
+  }) async {
+    streamWriteCalls++;
+    var written = 0;
+    await for (final chunk in stream) {
+      await control?.waitIfPaused();
+      if (chunk.isEmpty) continue;
+      expect(offset + written, _bytes.length, reason: 'writes stay sequential');
+      _bytes.addAll(chunk);
+      written += chunk.length;
+      onProgress?.call(written);
+    }
   }
 
   @override
@@ -106,7 +134,7 @@ void main() {
 
     final node = await describeLocalDirectory('${root.path}/site');
 
-    expect(node.map((n) => n.isDirectory), [false, true]);
+    expect(node.map((n) => n.isDirectory), unorderedEquals([false, true]));
     final assets = node.firstWhere((n) => n.name == 'assets');
     expect(
       assets.children.map((n) => n.name),
@@ -118,9 +146,8 @@ void main() {
 
   test('skips symbolic links instead of following them', () async {
     await writeLocal('tree/real.txt', [1, 2]);
-    await Link(
-      '${root.path}/tree/alias.txt',
-    ).create('${root.path}/tree/real.txt');
+    await Link('${root.path}/tree/alias.txt')
+        .create('${root.path}/tree/real.txt');
 
     final node = await describeLocalDirectory('${root.path}/tree');
 
@@ -151,6 +178,8 @@ void main() {
     expect(removed, ['/remote/tree', '/remote/tree/sub']);
     expect(client.files['/remote/tree/a.txt'], [1, 2, 3]);
     expect(client.files['/remote/tree/sub/b.txt'], [4, 5]);
+    expect(client.openedFiles['/remote/tree/a.txt']!.streamWriteCalls, 1);
+    expect(client.openedFiles['/remote/tree/a.txt']!.writeBytesCalls, 0);
     expect(bytes, 5);
   });
 

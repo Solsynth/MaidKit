@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
 
+import 'package:maid_kit/shared/presentation/task_progress.dart';
+
 import 'maidcafe_stream.dart';
 import 'remote_file_system.dart';
 
@@ -351,6 +353,20 @@ class _MaidCafeReadFile implements RemoteFile {
   }
 
   @override
+  Future<void> write(
+    Stream<List<int>> stream, {
+    int offset = 0,
+    void Function(int bytesWritten)? onProgress,
+    int chunkSize = kSftpWriteChunkSize,
+    int maxPendingRequests = kSftpWriteMaxPendingRequests,
+    TaskControl? control,
+  }) {
+    throw const RemoteFileSystemException(
+      'This handle was opened for reading.',
+    );
+  }
+
+  @override
   Future<void> close() async {
     _closed = true;
   }
@@ -429,6 +445,25 @@ class _MaidCafeWriteFile implements RemoteFile {
       );
     }
     _buffer.add(data);
+  }
+
+  @override
+  Future<void> write(
+    Stream<List<int>> stream, {
+    int offset = 0,
+    void Function(int bytesWritten)? onProgress,
+    int chunkSize = kSftpWriteChunkSize,
+    int maxPendingRequests = kSftpWriteMaxPendingRequests,
+    TaskControl? control,
+  }) async {
+    var written = 0;
+    await for (final chunk in stream) {
+      await control?.waitIfPaused();
+      if (chunk.isEmpty) continue;
+      await writeBytes(chunk, offset: offset + written);
+      written += chunk.length;
+      onProgress?.call(written);
+    }
   }
 
   @override
