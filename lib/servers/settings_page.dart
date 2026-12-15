@@ -147,6 +147,7 @@ class SettingsPage extends HookConsumerWidget {
     final vaultLabels = ref.watch(vaultLabelsProvider);
     final cloudUser = ref.watch(cloudUserProvider);
     final runPolicyAsync = ref.watch(agentRunPolicyProvider);
+    final secretRedactionAsync = ref.watch(agentSecretRedactionProvider);
     final agentPersonalityAsync = ref.watch(agentPersonalityProvider);
     final agentPersonalityAgentAsync = ref.watch(agentPersonalityAgentProvider);
     final personalityAgentsAsync = ref.watch(personalityAgentsProvider);
@@ -351,9 +352,8 @@ class SettingsPage extends HookConsumerWidget {
                                   _SettingsTilePosition.only,
                                 ),
                               ),
-                              title: const Text(
-                                'settingsTerminalTransparent',
-                              ).tr(),
+                              title: const Text('settingsTerminalTransparent')
+                                  .tr(),
                               subtitle: const Text(
                                 'settingsTerminalTransparentHint',
                               ).tr(),
@@ -381,16 +381,16 @@ class SettingsPage extends HookConsumerWidget {
                                 children: [
                                   Text(
                                     'settingsWindowOpacity',
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.titleSmall,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleSmall,
                                   ).tr(),
                                   const SizedBox(height: 4),
                                   Text(
                                     'settingsWindowOpacityHint',
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.bodyMedium,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium,
                                   ).tr(),
                                   Slider(
                                     value: windowOpacity.asData?.value ?? 1.0,
@@ -411,9 +411,8 @@ class SettingsPage extends HookConsumerWidget {
                             SwitchListTile(
                               contentPadding: _sectionTilePadding,
                               title: const Text('settingsCloseToTray').tr(),
-                              subtitle: const Text(
-                                'settingsCloseToTrayHint',
-                              ).tr(),
+                              subtitle: const Text('settingsCloseToTrayHint')
+                                  .tr(),
                               value: closeToTray.asData?.value ?? false,
                               onChanged: (enabled) =>
                                   setMaidKitCloseToTray(ref, enabled),
@@ -468,9 +467,8 @@ class SettingsPage extends HookConsumerWidget {
                       children: [
                         SwitchListTile(
                           title: const Text('settingsAnimateCursor').tr(),
-                          subtitle: const Text(
-                            'settingsAnimateCursorHint',
-                          ).tr(),
+                          subtitle: const Text('settingsAnimateCursorHint')
+                              .tr(),
                           value: cursorAnimationEnabled,
                           onChanged: (enabled) async {
                             await ref
@@ -494,9 +492,8 @@ class SettingsPage extends HookConsumerWidget {
                               .setEnabled(enabled),
                         ),
                         SwitchListTile(
-                          title: const Text(
-                            'settingsTerminalSelectToCopy',
-                          ).tr(),
+                          title: const Text('settingsTerminalSelectToCopy')
+                              .tr(),
                           subtitle: const Text(
                             'settingsTerminalSelectToCopyHint',
                           ).tr(),
@@ -506,9 +503,8 @@ class SettingsPage extends HookConsumerWidget {
                               .setEnabled(enabled),
                         ),
                         SwitchListTile(
-                          title: const Text(
-                            'settingsTerminalShiftInsertPaste',
-                          ).tr(),
+                          title: const Text('settingsTerminalShiftInsertPaste')
+                              .tr(),
                           subtitle: const Text(
                             'settingsTerminalShiftInsertPasteHint',
                           ).tr(),
@@ -519,9 +515,8 @@ class SettingsPage extends HookConsumerWidget {
                         ),
                         _TerminalShortcutModeTile(mode: shortcutMode),
                         SwitchListTile(
-                          title: const Text(
-                            'settingsTerminalKeywordHighlight',
-                          ).tr(),
+                          title: const Text('settingsTerminalKeywordHighlight')
+                              .tr(),
                           subtitle: const Text(
                             'settingsTerminalKeywordHighlightHint',
                           ).tr(),
@@ -531,9 +526,8 @@ class SettingsPage extends HookConsumerWidget {
                               .setEnabled(enabled),
                         ),
                         SwitchListTile(
-                          title: const Text(
-                            'settingsTerminalSudoAutofill',
-                          ).tr(),
+                          title: const Text('settingsTerminalSudoAutofill')
+                              .tr(),
                           subtitle: const Text(
                             'settingsTerminalSudoAutofillHint',
                           ).tr(),
@@ -553,9 +547,8 @@ class SettingsPage extends HookConsumerWidget {
                         ),
                         SwitchListTile(
                           key: const Key('settingsTerminalTmuxDetachOnClose'),
-                          title: const Text(
-                            'settingsTerminalTmuxDetachOnClose',
-                          ).tr(),
+                          title: const Text('settingsTerminalTmuxDetachOnClose')
+                              .tr(),
                           subtitle: const Text(
                             'settingsTerminalTmuxDetachOnCloseHint',
                           ).tr(),
@@ -567,9 +560,8 @@ class SettingsPage extends HookConsumerWidget {
                         SwitchListTile(
                           key: const Key('settingsTerminalTmuxMouse'),
                           title: const Text('settingsTerminalTmuxMouse').tr(),
-                          subtitle: const Text(
-                            'settingsTerminalTmuxMouseHint',
-                          ).tr(),
+                          subtitle: const Text('settingsTerminalTmuxMouseHint')
+                              .tr(),
                           value: tmuxMouseEnabled,
                           onChanged: (enabled) => ref
                               .read(tmuxMouseEnabledProvider.notifier)
@@ -591,18 +583,16 @@ class SettingsPage extends HookConsumerWidget {
                       children: [
                         SwitchListTile(
                           title: const Text('settingsConnectOnStartup').tr(),
-                          subtitle: const Text(
-                            'settingsConnectOnStartupHint',
-                          ).tr(),
+                          subtitle: const Text('settingsConnectOnStartupHint')
+                              .tr(),
                           value: connectOnStartup,
                           onChanged: (value) => ref
                               .read(connectOnStartupProvider.notifier)
                               .setEnabled(value),
                         ),
                         SwitchListTile(
-                          title: const Text(
-                            'settingsRestoreWorkspaceOnStartup',
-                          ).tr(),
+                          title: const Text('settingsRestoreWorkspaceOnStartup')
+                              .tr(),
                           subtitle: const Text(
                             'settingsRestoreWorkspaceOnStartupHint',
                           ).tr(),
@@ -623,9 +613,8 @@ class SettingsPage extends HookConsumerWidget {
                         ),
                         SwitchListTile(
                           title: const Text('settingsServerMetrics').tr(),
-                          subtitle: const Text(
-                            'settingsServerMetricsHint',
-                          ).tr(),
+                          subtitle: const Text('settingsServerMetricsHint')
+                              .tr(),
                           value: serverMetricsEnabled,
                           onChanged: (value) => ref
                               .read(serverMetricsEnabledProvider.notifier)
@@ -736,14 +725,27 @@ class SettingsPage extends HookConsumerWidget {
                                 policy.descriptionKey.tr(),
                                 style: Theme.of(context).textTheme.bodySmall,
                               ),
+                              const SizedBox(height: 8),
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text(
+                                  'settingsAgentSecretRedaction',
+                                ).tr(),
+                                subtitle: const Text(
+                                  'settingsAgentSecretRedactionHint',
+                                ).tr(),
+                                value: secretRedactionAsync.value ?? true,
+                                onChanged: (value) => ref
+                                    .read(agentSecretRedactionProvider.notifier)
+                                    .setEnabled(value),
+                              ),
                               agentPersonalityAsync.when(
                                 loading: () => const LinearProgressIndicator(),
                                 error: (error, _) => Text(error.toString()),
                                 data: (personality) => ListTile(
                                   contentPadding: EdgeInsets.zero,
-                                  title: const Text(
-                                    'settingsAgentPersonality',
-                                  ).tr(),
+                                  title: const Text('settingsAgentPersonality')
+                                      .tr(),
                                   subtitle: Text(
                                     personality.isEmpty
                                         ? 'settingsAgentPersonalityHint'.tr()
@@ -809,9 +811,8 @@ class SettingsPage extends HookConsumerWidget {
                             ),
                           ListTile(
                             leading: const Icon(Symbols.password),
-                            title: const Text(
-                              'settingsVaultChangePassword',
-                            ).tr(),
+                            title: const Text('settingsVaultChangePassword')
+                                .tr(),
                             subtitle: const Text(
                               'settingsVaultChangePasswordHint',
                             ).tr(),
@@ -955,9 +956,9 @@ class SettingsPage extends HookConsumerWidget {
                                       child: Container(
                                         padding: const EdgeInsets.all(12),
                                         decoration: BoxDecoration(
-                                          color: Theme.of(
-                                            context,
-                                          ).colorScheme.errorContainer,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .errorContainer,
                                           borderRadius: BorderRadius.circular(
                                             MaidKitRadius.sm,
                                           ),
@@ -996,9 +997,9 @@ class SettingsPage extends HookConsumerWidget {
                                         const SizedBox(height: 4),
                                         Text(
                                           'settingsAgentPersonalityAgentHint',
-                                          style: Theme.of(
-                                            context,
-                                          ).textTheme.bodyMedium,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodyMedium,
                                         ).tr(),
                                         const SizedBox(height: 12),
                                         agentPersonalityAgentAsync.when(
@@ -1032,9 +1033,9 @@ class SettingsPage extends HookConsumerWidget {
                                         const SizedBox(height: 4),
                                         Text(
                                           'settingsBillingUsageHint',
-                                          style: Theme.of(
-                                            context,
-                                          ).textTheme.bodyMedium,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodyMedium,
                                         ).tr(),
                                       ],
                                     ),
@@ -1109,9 +1110,9 @@ class SettingsPage extends HookConsumerWidget {
                                         Expanded(
                                           child: Text(
                                             'settingsBillingSettleHint'.tr(),
-                                            style: Theme.of(
-                                              context,
-                                            ).textTheme.bodyMedium,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodyMedium,
                                           ),
                                         ),
                                         const SizedBox(width: 12),
@@ -1601,9 +1602,8 @@ class SettingsPage extends HookConsumerWidget {
                   RadioListTile<_ImportDestination>(
                     value: _ImportDestination.replaceCurrent,
                     title: const Text('settingsImportReplaceCurrent').tr(),
-                    subtitle: const Text(
-                      'settingsImportReplaceCurrentHint',
-                    ).tr(),
+                    subtitle: const Text('settingsImportReplaceCurrentHint')
+                        .tr(),
                   ),
                 ],
               ),
@@ -1730,18 +1730,16 @@ class SettingsPage extends HookConsumerWidget {
                 children: [
                   RadioListTile<_ConnectionsExportFormat>(
                     value: _ConnectionsExportFormat.jsonRedacted,
-                    title: const Text(
-                      'settingsConnectionsFormatJsonRedacted',
-                    ).tr(),
+                    title: const Text('settingsConnectionsFormatJsonRedacted')
+                        .tr(),
                     subtitle: const Text(
                       'settingsConnectionsFormatJsonRedactedHint',
                     ).tr(),
                   ),
                   RadioListTile<_ConnectionsExportFormat>(
                     value: _ConnectionsExportFormat.jsonProtected,
-                    title: const Text(
-                      'settingsConnectionsFormatJsonProtected',
-                    ).tr(),
+                    title: const Text('settingsConnectionsFormatJsonProtected')
+                        .tr(),
                     subtitle: const Text(
                       'settingsConnectionsFormatJsonProtectedHint',
                     ).tr(),
@@ -1749,9 +1747,8 @@ class SettingsPage extends HookConsumerWidget {
                   RadioListTile<_ConnectionsExportFormat>(
                     value: _ConnectionsExportFormat.csv,
                     title: const Text('settingsConnectionsFormatCsv').tr(),
-                    subtitle: const Text(
-                      'settingsConnectionsFormatCsvHint',
-                    ).tr(),
+                    subtitle: const Text('settingsConnectionsFormatCsvHint')
+                        .tr(),
                   ),
                 ],
               ),
@@ -2065,9 +2062,9 @@ class SettingsPage extends HookConsumerWidget {
                 leading: const Icon(Symbols.folder_open),
                 title: const Text('settingsVaultCreateExternal').tr(),
                 subtitle: const Text('settingsVaultCreateExternalHint').tr(),
-                onTap: () => Navigator.of(
-                  sheetContext,
-                ).pop(_VaultOnboardingChoice.external),
+                onTap: () =>
+                    Navigator.of(sheetContext)
+                        .pop(_VaultOnboardingChoice.external),
               ),
             ListTile(
               leading: const Icon(Symbols.cloud_download),
@@ -3181,9 +3178,9 @@ class _MaidCafePushSubscriptionsSheet extends ConsumerWidget {
                   return ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: CircleAvatar(
-                      backgroundColor: Theme.of(
-                        context,
-                      ).colorScheme.primaryContainer,
+                      backgroundColor: Theme.of(context)
+                          .colorScheme
+                          .primaryContainer,
                       child: Icon(
                         _pushProviderIcon(subscription.provider),
                         size: 18,
@@ -3297,9 +3294,8 @@ class _MaidCafePushSubscriptionDetailSheet extends HookConsumerWidget {
                   const SizedBox(height: 4),
                   Text(
                     subscription.deviceId,
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodySmall?.copyWith(color: colors.outline),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: colors.outline),
                   ),
                 ],
                 const SizedBox(height: 12),
@@ -3482,9 +3478,8 @@ class _MaidCafeNotificationScopesList extends StatelessWidget {
       children: [
         Text(
           'maidCafeNotificationPreferencesDescription'.tr(),
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
+          style: Theme.of(context).textTheme.bodyMedium
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
         const SizedBox(height: 16),
         _scopeTile(
@@ -3655,9 +3650,8 @@ class _MaidCafeNotificationTopicsSheet extends StatelessWidget {
         children: [
           Text(
             topic.topic,
-            style: Theme.of(
-              context,
-            ).textTheme.labelSmall?.copyWith(color: colors.outline),
+            style: Theme.of(context).textTheme.labelSmall
+                ?.copyWith(color: colors.outline),
           ),
           const SizedBox(height: 2),
           Text(label, style: TextStyle(color: color)),
@@ -4445,9 +4439,8 @@ class _LocalMcpServerSectionState
                     '    "url": "${state.url}"\n'
                     '  }\n'
                     '}',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      fontFamily: 'IBM Plex Mono',
-                    ),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(fontFamily: 'IBM Plex Mono'),
                   ),
                 ),
               ],
@@ -4485,9 +4478,8 @@ class _LocalMcpServerSectionState
               state.error!,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: scheme.error),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: scheme.error),
             ),
           ),
         ],
@@ -4625,9 +4617,8 @@ class _LanguageSwitcher extends StatelessWidget {
         const SizedBox(height: 2),
         Text(
           _languageDisplayName(currentLocale),
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
+          style: Theme.of(context).textTheme.bodyMedium
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
       ],
     );

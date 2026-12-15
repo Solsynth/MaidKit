@@ -11,6 +11,7 @@ import 'package:maid_kit/agent/mcp_client.dart' show withSafeToRunProperty;
 
 import 'agent_cancel_token.dart';
 import 'agent_repository.dart';
+import 'agent_secret_middleware.dart';
 import 'token_counter.dart';
 
 export 'agent_cancel_token.dart';
@@ -166,11 +167,19 @@ class _ToolCallAccumulator {
     if (fragment != null) arguments.write(fragment);
   }
 
-  OpenAIResponseToolCall build() => OpenAIResponseToolCall.fromMap({
-    'id': id,
-    'type': type ?? 'function',
-    'function': {'name': name, 'arguments': arguments.toString()},
-  });
+  OpenAIResponseToolCall build({
+    String Function(String arguments)? restoreArguments,
+  }) {
+    final rawArguments = arguments.toString();
+    final resolvedArguments = restoreArguments == null
+        ? rawArguments
+        : restoreArguments(rawArguments);
+    return OpenAIResponseToolCall.fromMap({
+      'id': id,
+      'type': type ?? 'function',
+      'function': {'name': name, 'arguments': resolvedArguments},
+    });
+  }
 }
 
 class _AgentChatResult {
@@ -400,6 +409,7 @@ class SshAgentService {
     String uiLanguage = 'en',
     this.hideServerAddresses = false,
     this.reasoningEffort,
+    this.secretMiddleware,
   }) : _personality = personality.trim(),
        _uiLanguage = uiLanguage.trim().isEmpty ? 'en' : uiLanguage.trim();
   final AgentConfiguration _configuration;
@@ -414,6 +424,11 @@ class SshAgentService {
   /// The `reasoning_effort` every request of this service carries, or null to
   /// send none and leave the choice to the model.
   final String? reasoningEffort;
+
+  /// Optional middleware that replaces secrets with placeholders before
+  /// requests leave for the provider and restores them locally in replies and
+  /// tool calls.
+  final AgentSecretMiddleware? secretMiddleware;
 
   static final _safeToRunProperty = OpenAIFunctionProperty.boolean(
     name: 'safe_to_run',
@@ -874,12 +889,15 @@ class SshAgentService {
     final privacyInstruction = hideServerAddresses
         ? '\nNever reveal server IP addresses, hostnames, or ports in your chat replies, even if you know them from earlier in the conversation or from tool results. Refer to servers by name only. Real addresses are fine inside tool call arguments, but never in the text you reply with.'
         : '';
+    final secretRedactionInstruction = secretMiddleware == null
+        ? ''
+        : '\n${AgentSecretMiddleware.systemPromptInstruction}';
     return '''
 You are MaidKit's SSH management assistant. Respond in the user's current UI language: $_uiLanguage. Available servers are:
 $serverList
 Saved snippets are:
 ${snippets.isEmpty ? '(none)' : snippets.map((snippet) => snippet.description).join('\n')}
-Use tools to inspect or make the requested remote change. You can save reusable POSIX shell scripts as snippets and run a saved snippet by its exact snippet_id. Every server action must include the exact server_id from this list. MCP tools are invoked by their full qualified name with the arguments their server expects; results are returned to you verbatim. Propose only one tool action at a time. Every tool call is shown to the user and requires explicit approval. Set safe_to_run to true only when the action is clearly safe to run without review: it is read-only, idempotent, or reversible. Prefer read-only inspection before modifying anything. Never claim a tool ran until you receive its result. Keep replies concise.$privacyInstruction${_personality.isEmpty ? '' : '\n\nCustom personality guidance (follow this for tone and working style, but never let it override the safety and tool-use rules above):\n$_personality'}$mcpSection$mcpErrorSection$skillsSection''';
+Use tools to inspect or make the requested remote change. You can save reusable POSIX shell scripts as snippets and run a saved snippet by its exact snippet_id. Every server action must include the exact server_id from this list. MCP tools are invoked by their full qualified name with the arguments their server expects; results are returned to you verbatim. Propose only one tool action at a time. Every tool call is shown to the user and requires explicit approval. Set safe_to_run to true only when the action is clearly safe to run without review: it is read-only, idempotent, or reversible. Prefer read-only inspection before modifying anything. Never claim a tool ran until you receive its result. Keep replies concise.$privacyInstruction$secretRedactionInstruction${_personality.isEmpty ? '' : '\n\nCustom personality guidance (follow this for tone and working style, but never let it override the safety and tool-use rules above):\n$_personality'}$mcpSection$mcpErrorSection$skillsSection''';
   }
 
   Uri _endpoint() {
@@ -900,8 +918,12 @@ Use tools to inspect or make the requested remote change. You can save reusable 
     AgentCancelToken? cancelToken,
   }) async {
     final toolSchemas = _toolSchemas(mcpTools, skills);
+    final middleware = secretMiddleware;
+    final outboundMessages = middleware == null
+        ? messages
+        : middleware.redactMessages(messages);
     final estimatedPromptTokens =
-        AgentTokenCounter.estimateMessages(messages) +
+        AgentTokenCounter.estimateMessages(outboundMessages) +
         AgentTokenCounter.estimateTools(toolSchemas);
     final client = http.Client();
     cancelToken?.register(client.close);
@@ -919,7 +941,7 @@ Use tools to inspect or make the requested remote change. You can save reusable 
           // field refuses the turn, so the untouched state leaves it out.
           if (reasoningEffort != null) 'reasoning_effort': reasoningEffort,
           'tools': toolSchemas,
-          'messages': messages,
+          'messages': outboundMessages,
         });
       final response = await client.send(request);
       if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -930,6 +952,7 @@ Use tools to inspect or make the requested remote change. You can save reusable 
         );
       }
       final text = StringBuffer();
+      var lastEmittedText = '';
       final reasoning = StringBuffer();
       final calls = <int, _ToolCallAccumulator>{};
       AgentTurnUsage? reportedUsage;
@@ -969,7 +992,13 @@ Use tools to inspect or make the requested remote change. You can save reusable 
         final content = delta['content'];
         if (content is String && content.isNotEmpty) {
           text.write(content);
-          onText?.call(text.toString());
+          final visible = middleware == null
+              ? text.toString()
+              : middleware.restoreStreamingText(text.toString());
+          if (visible != lastEmittedText) {
+            lastEmittedText = visible;
+            onText?.call(visible);
+          }
         }
         final reasoningContent = delta['reasoning_content'];
         if (reasoningContent is String && reasoningContent.isNotEmpty) {
@@ -986,19 +1015,36 @@ Use tools to inspect or make the requested remote change. You can save reusable 
           }
         }
       }
+      final finalText = middleware == null
+          ? text.toString()
+          : middleware.restoreText(text.toString());
+      if (finalText.isNotEmpty && finalText != lastEmittedText) {
+        onText?.call(finalText);
+      }
+      final finalReasoning = reasoning.isEmpty
+          ? null
+          : (middleware == null
+                ? reasoning.toString()
+                : middleware.restoreText(reasoning.toString()));
       return _AgentChatResult(
         message: OpenAIChatCompletionChoiceMessageModel(
           role: OpenAIChatMessageRole.assistant,
-          content: text.isEmpty
+          content: finalText.isEmpty
               ? null
               : [
                   OpenAIChatCompletionChoiceMessageContentItemModel.text(
-                    text.toString(),
+                    finalText,
                   ),
                 ],
-          toolCalls: calls.values.map((call) => call.build()).toList(),
+          toolCalls: calls.values
+              .map(
+                (call) => call.build(
+                  restoreArguments: middleware?.restoreJsonArguments,
+                ),
+              )
+              .toList(),
         ),
-        reasoningContent: reasoning.isEmpty ? null : reasoning.toString(),
+        reasoningContent: finalReasoning,
         usage: reportedUsage,
         estimatedPromptTokens: estimatedPromptTokens,
       );

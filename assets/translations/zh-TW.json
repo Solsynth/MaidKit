@@ -1685,6 +1685,8 @@
   "settingsAgentPersonalityHint": "為助手的語氣和工作方式提供可選指導。",
   "settingsAgentRunPolicy": "批准助手操作",
   "settingsAgentRunPolicyHint": "助手提出伺服器操作後的批准方式。",
+  "settingsAgentSecretRedaction": "請求中隱藏敏感憑證",
+  "settingsAgentSecretRedactionHint": "傳送至雲端模型前自動將密碼、權杖與私鑰替換為預留位置，並在收到回覆與工具呼叫時於本機還原。",
   "settingsAnimateCursor": "動畫游標移動",
   "settingsAnimateCursorHint": "在終端單元格之間平滑移動 Ghostty 游標。",
   "settingsAppIcon": "應用程式圖示",

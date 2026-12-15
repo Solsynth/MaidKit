@@ -30,6 +30,7 @@ import 'package:maid_kit/agent/mcp_config_parser.dart';
 import 'package:maid_kit/agent/mcp_repository.dart';
 import 'package:maid_kit/agent/skill_repository.dart';
 import 'package:maid_kit/agent/skill_registry.dart';
+
 import 'agent_attachment.dart';
 import 'agent_composer.dart';
 import 'agent_host_executor.dart';
@@ -37,6 +38,7 @@ import 'agent_mention.dart';
 import 'agent_reasoning.dart';
 import 'agent_repository.dart';
 import 'agent_run_policy.dart';
+import 'agent_secret_middleware.dart';
 import 'conversation_store.dart';
 import 'personality_service.dart';
 import 'token_counter.dart';
@@ -123,6 +125,10 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
   // matching tool result) to be meaningful on the next request. The rendered
   // chat messages alone cannot provide that because tool-call IDs are omitted.
   final _agentContext = <Map<String, dynamic>>[];
+  // Conversation-scoped secret vault shared across every request and tool
+  // continuation in this chat so the same secret always maps to the same
+  // placeholder and gets restored locally in replies and tool calls.
+  final _secretMiddleware = AgentSecretMiddleware();
   List<Map<String, dynamic>> _pendingContext = const [];
   final _queuedPrompts = <_QueuedPrompt>[];
   final _messagesScroll = ScrollController();
@@ -531,6 +537,7 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
         return;
       }
       final personality = await ref.read(agentPersonalityProvider.future);
+      final redactSecrets = await ref.read(agentSecretRedactionProvider.future);
       if (!mounted) return;
       final (mcpTools, skillTargets, mcpUnavailable) =
           await _gatherCapabilities();
@@ -547,6 +554,7 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
         uiLanguage: context.locale.toLanguageTag(),
         hideServerAddresses: ref.read(hideServerAddressesProvider),
         reasoningEffort: _reasoning.effort,
+        secretMiddleware: redactSecrets ? _secretMiddleware : null,
       );
       _measureLiveContext(
         agent: agent,
@@ -672,6 +680,7 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
       }
       _reconnectRequired = false;
       final personality = await ref.read(agentPersonalityProvider.future);
+      final redactSecrets = await ref.read(agentSecretRedactionProvider.future);
       if (!mounted) return;
       final agent = SshAgentService(
         config,
@@ -679,6 +688,7 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
         uiLanguage: context.locale.toLanguageTag(),
         hideServerAddresses: ref.read(hideServerAddressesProvider),
         reasoningEffort: _reasoning.effort,
+        secretMiddleware: redactSecrets ? _secretMiddleware : null,
       );
       final cancelToken = AgentCancelToken();
       _activeToken = cancelToken;
@@ -1062,9 +1072,8 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
       case AgentActionKind.readFile:
       case AgentActionKind.writeFile:
       case AgentActionKind.deleteFile:
-        return _requireExecutor(
-          executor,
-        ).run(proposal, cancelToken: cancelToken, sink: sink);
+        return _requireExecutor(executor)
+            .run(proposal, cancelToken: cancelToken, sink: sink);
       case AgentActionKind.mcpToolCall:
         final serverId = proposal.mcpServerId;
         if (serverId == null) {
@@ -1251,6 +1260,7 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
       _messages.clear();
       _attachments.clear();
       _agentContext.clear();
+      _secretMiddleware.clear();
       _pendingContext = const [];
       _conversationId = null;
       _proposal = null;
@@ -1311,6 +1321,7 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
       _agentContext
         ..clear()
         ..addAll(_contextFromMessages(_messages));
+      _secretMiddleware.clear();
       _pendingContext = List<Map<String, dynamic>>.from(_agentContext);
       _conversationId = conversation.id;
       _ghost = false;
@@ -1345,6 +1356,7 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
         _messages.clear();
         _attachments.clear();
         _agentContext.clear();
+        _secretMiddleware.clear();
         _pendingContext = const [];
         _conversationId = null;
         _proposal = null;
@@ -1736,9 +1748,8 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
               ? Center(
                   child: Text(
                     'agentNoConversations'.tr(),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: scheme.onSurfaceVariant),
                   ),
                 )
               : ListView.separated(
@@ -2554,9 +2565,8 @@ class _ConversationTile extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       _relativeTime(conversation.updatedAt),
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: scheme.onSurfaceVariant),
                     ),
                   ],
                 ),
@@ -3376,9 +3386,8 @@ class _AgentThinkingIndicator extends StatelessWidget {
             const SizedBox(width: 8),
             Text(
               'agentWorking'.tr(),
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
         ),
@@ -4043,9 +4052,8 @@ class _AgentCapabilitiesSheetState
       return Center(
         child: Text(
           'agentNoMcpServers'.tr(),
-          style: Theme.of(
-            context,
-          ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: scheme.onSurfaceVariant),
         ),
       );
     }
@@ -4113,9 +4121,8 @@ class _AgentCapabilitiesSheetState
       return Center(
         child: Text(
           'agentNoSkills'.tr(),
-          style: Theme.of(
-            context,
-          ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: scheme.onSurfaceVariant),
         ),
       );
     }
@@ -4191,9 +4198,8 @@ class _McpServerEditorSheetState extends State<_McpServerEditorSheet> {
   late final _environment = TextEditingController(
     text: widget.existing == null
         ? ''
-        : const JsonEncoder.withIndent(
-            '  ',
-          ).convert(decodeMcpEnvironment(widget.existing!.environment)),
+        : const JsonEncoder.withIndent('  ')
+              .convert(decodeMcpEnvironment(widget.existing!.environment)),
   );
   late bool _enabled = widget.existing?.enabled ?? true;
   var _saving = false;
@@ -4709,9 +4715,8 @@ class _SkillRegistrySheetState extends ConsumerState<_SkillRegistrySheet> {
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
             child: Text(
               'agentSkillRegistryInfo'.tr(),
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ),
           Padding(
@@ -4913,9 +4918,8 @@ class _SkillRegistrySheetState extends ConsumerState<_SkillRegistrySheet> {
     return Center(
       child: Text(
         message,
-        style: Theme.of(
-          context,
-        ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+        style: Theme.of(context).textTheme.bodySmall
+            ?.copyWith(color: scheme.onSurfaceVariant),
       ),
     );
   }

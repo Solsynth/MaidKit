@@ -1727,6 +1727,8 @@
   "settingsAgentPersonalityHint": "为助手的语气和工作方式提供可选指导。",
   "settingsAgentRunPolicy": "批准助手操作",
   "settingsAgentRunPolicyHint": "助手提出服务器操作后的批准方式。",
+  "settingsAgentSecretRedaction": "请求中隐藏敏感凭据",
+  "settingsAgentSecretRedactionHint": "发送到云端模型前自动将密码、令牌和私钥替换为占位符，并在收到回复和工具调用时在本地还原。",
   "settingsAnimateCursor": "动画光标移动",
   "settingsAnimateCursorHint": "在终端单元格之间平滑移动 Ghostty 光标。",
   "settingsAppIcon": "应用图标",

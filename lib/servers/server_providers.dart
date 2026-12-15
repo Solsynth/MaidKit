@@ -22,10 +22,12 @@ import 'package:maid_kit/agent/conversation_store.dart';
 import 'package:maid_kit/agent/agent_personality.dart';
 import 'package:maid_kit/agent/agent_run_policy.dart';
 import 'package:maid_kit/agent/agent_reasoning.dart';
+import 'package:maid_kit/agent/agent_secret_middleware.dart';
 import 'package:maid_kit/agent/agent_selection.dart';
 import 'package:maid_kit/agent/billing_service.dart';
 import 'package:maid_kit/agent/personality_service.dart';
 import 'package:maid_kit/shared/presentation/app_scaffold.dart';
+
 import 'app_theme_preferences.dart';
 import 'terminal_renderer_backend.dart';
 import 'cloud_sync_service.dart';
@@ -774,6 +776,25 @@ class AgentRunPolicyNotifier extends AsyncNotifier<AgentRunPolicy> {
       return settings.savePolicy(policy);
     });
     state = AsyncData(policy);
+  }
+}
+
+final agentSecretRedactionProvider =
+    AsyncNotifierProvider<AgentSecretRedactionNotifier, bool>(
+      AgentSecretRedactionNotifier.new,
+    );
+
+class AgentSecretRedactionNotifier extends AsyncNotifier<bool> {
+  @override
+  Future<bool> build() async {
+    return (await AgentSecretRedactionPreferences.load()).enabled;
+  }
+
+  Future<void> setEnabled(bool enabled) async {
+    await AgentSecretRedactionPreferences.load().then((settings) {
+      return settings.saveEnabled(enabled);
+    });
+    state = AsyncData(enabled);
   }
 }
 

@@ -1728,6 +1728,8 @@
   "settingsAgentPersonalityHint": "Optional guidance for the agent's tone and working style.",
   "settingsAgentRunPolicy": "Approve agent actions",
   "settingsAgentRunPolicyHint": "How proposed server actions are approved before they run.",
+  "settingsAgentSecretRedaction": "Redact secrets in requests",
+  "settingsAgentSecretRedactionHint": "Replace passwords, tokens, and private keys with placeholders before sending requests to the AI provider, and restore them locally in replies and tool calls.",
   "settingsAnimateCursor": "Animate cursor movement",
   "settingsAnimateCursorHint": "Smoothly move the Ghostty cursor between terminal cells.",
   "settingsAppIcon": "App icon",
