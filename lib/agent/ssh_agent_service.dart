@@ -1059,6 +1059,155 @@ Use tools to inspect or make the requested remote change. You can save reusable 
     }
   }
 
+  /// Generates a concise topic title for a conversation from its opening turn.
+  ///
+  /// Uses a lightweight non-streaming completion without tools, redacting
+  /// secrets when [secretMiddleware] is active. Returns `null` on failure or
+  /// unusable output so callers can keep their fallback title silently.
+  Future<String?> generateConversationTitle({
+    required String userPrompt,
+    String? assistantReply,
+    List<String> attachmentNames = const [],
+  }) async {
+    final excerpt = StringBuffer();
+    final trimmedPrompt = userPrompt.trim();
+    if (trimmedPrompt.isNotEmpty) {
+      excerpt.writeln('User: ${_truncateForTitle(trimmedPrompt, 600)}');
+    }
+    if (attachmentNames.isNotEmpty) {
+      excerpt.writeln('Attachments: ${attachmentNames.join(', ')}');
+    }
+    final trimmedReply = assistantReply?.trim() ?? '';
+    if (trimmedReply.isNotEmpty) {
+      excerpt.writeln('Assistant: ${_truncateForTitle(trimmedReply, 600)}');
+    }
+    if (excerpt.isEmpty) return null;
+
+    final privacyNote = hideServerAddresses
+        ? ' Never include IP addresses, hostnames, or ports.'
+        : '';
+    final secretNote = secretMiddleware == null
+        ? ''
+        : ' Never include placeholders like MAIDKIT_SECRET_1 or any credentials.';
+    final rawMessages = <Map<String, dynamic>>[
+      _rawMessage(
+        'system',
+        'Generate a short, descriptive conversation title (3 to 6 words, at '
+            'most 48 characters) summarizing the user task or topic. Respond '
+            'in $_uiLanguage with only the plain title text: no quotes, no '
+            'markdown, no bullet points, and no trailing punctuation.'
+            '$privacyNote$secretNote',
+      ),
+      _rawMessage('user', excerpt.toString().trim()),
+    ];
+    final outboundMessages = secretMiddleware == null
+        ? rawMessages
+        : secretMiddleware!.redactMessages(rawMessages);
+
+    final client = http.Client();
+    try {
+      final response = await client
+          .post(
+            _endpoint(),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ${_configuration.apiKey}',
+            },
+            body: jsonEncode({
+              'model': _configuration.model,
+              'stream': false,
+              'temperature': 0.2,
+              'max_tokens': 48,
+              'messages': outboundMessages,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return null;
+      }
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) return null;
+      final choices = decoded['choices'];
+      if (choices is! List || choices.isEmpty) return null;
+      final choice = choices.first;
+      if (choice is! Map<String, dynamic>) return null;
+      final message = choice['message'];
+      if (message is! Map<String, dynamic>) return null;
+      final content = message['content'];
+      final raw = switch (content) {
+        final String text => text,
+        final List parts =>
+          parts
+              .whereType<Map>()
+              .map((part) => part['text'] as String? ?? '')
+              .join(),
+        _ => '',
+      };
+      return sanitizeGeneratedTitle(raw);
+    } catch (_) {
+      return null;
+    } finally {
+      client.close();
+    }
+  }
+
+  static String _truncateForTitle(String value, int maxChars) =>
+      value.length <= maxChars ? value : value.substring(0, maxChars);
+
+  /// Cleans a model-generated conversation title: removes `<think>` blocks,
+  /// surrounding quotes, markdown markers, and trailing punctuation, and
+  /// rejects empty or placeholder-leaking strings.
+  static String? sanitizeGeneratedTitle(String raw) {
+    // Strip reasoning tags some local/DeepSeek models emit in plain content.
+    var cleaned = raw.replaceAll(
+      RegExp(r'<think>[\s\S]*?(?:</think>|$)', caseSensitive: false),
+      '',
+    );
+    final firstLine = cleaned
+        .split(RegExp(r'[\r\n]+'))
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .firstOrNull;
+    if (firstLine == null) return null;
+
+    cleaned = firstLine
+        .replaceFirst(
+          RegExp(r'^(?:title|topic)\s*[:：]\s*', caseSensitive: false),
+          '',
+        )
+        .replaceFirst(RegExp(r'^(?:[#>\-\s]+|\*\s+)'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+
+    // Strip paired markdown bold/italic or surrounding quotes/backticks/brackets.
+    while (cleaned.length >= 2) {
+      if (cleaned.length >= 4 &&
+          cleaned.startsWith('**') &&
+          cleaned.endsWith('**')) {
+        cleaned = cleaned.substring(2, cleaned.length - 2).trim();
+        continue;
+      }
+      final first = cleaned[0];
+      final last = cleaned[cleaned.length - 1];
+      final isQuotePair =
+          (first == '"' && last == '"') ||
+          (first == "'" && last == "'") ||
+          (first == '`' && last == '`') ||
+          (first == '*' && last == '*') ||
+          (first == '«' && last == '»') ||
+          (first == '「' && last == '」') ||
+          (first == '《' && last == '》') ||
+          (first == '“' && last == '”');
+      if (!isQuotePair) break;
+      cleaned = cleaned.substring(1, cleaned.length - 1).trim();
+    }
+
+    cleaned = cleaned.replaceFirst(RegExp(r'[.。:：!！?？]+$'), '').trim();
+    if (cleaned.isEmpty) return null;
+    if (cleaned.contains(AgentSecretMiddleware.placeholderPrefix)) return null;
+    return cleaned.length <= 48 ? cleaned : '${cleaned.substring(0, 48)}…';
+  }
+
   String? _apiErrorMessage(String body) {
     try {
       final decoded = jsonDecode(body);

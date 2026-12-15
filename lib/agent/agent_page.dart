@@ -141,6 +141,9 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
   int? _activeModelId;
   AgentReasoning _reasoning = AgentReasoning.modelDefault;
   int? _conversationId;
+  String? _generatedTitle;
+  bool _titleGenerationRequested = false;
+  int _conversationEpoch = 0;
   bool _ghost = false;
   bool _working = false;
   bool _personalityProviderProvisioned = false;
@@ -357,7 +360,74 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
   }
 
   /// Keeps the tab chip label in sync with the conversation title.
-  void _reportTitle() => widget.onTitleChanged(_conversationTitle(_messages));
+  void _reportTitle() => widget.onTitleChanged(
+    _messages.isEmpty ? '' : _effectiveConversationTitle(_messages),
+  );
+
+  String _effectiveConversationTitle(List<_AgentMessage> snapshot) {
+    final custom = _generatedTitle?.trim();
+    if (custom != null && custom.isNotEmpty) return custom;
+    return _conversationTitle(snapshot);
+  }
+
+  /// Generates a concise topic title in the background after the opening turn
+  /// so conversations are easy to tell apart in the sidebar and tab strip.
+  void _maybeGenerateConversationTitle(
+    AgentConfiguration config, {
+    String? assistantReply,
+  }) {
+    if (_titleGenerationRequested || _generatedTitle != null) return;
+    final firstUser = _messages
+        .where((message) => message.kind == _MessageKind.user)
+        .firstOrNull;
+    if (firstUser == null) return;
+    _titleGenerationRequested = true;
+    final epoch = _conversationEpoch;
+    final uiLanguage = context.locale.toLanguageTag();
+    final hideAddresses = ref.read(hideServerAddressesProvider);
+    final redactSecrets = ref.read(agentSecretRedactionProvider).value ?? true;
+    unawaited(
+      _generateConversationTitle(
+        config: config,
+        epoch: epoch,
+        uiLanguage: uiLanguage,
+        hideAddresses: hideAddresses,
+        redactSecrets: redactSecrets,
+        userPrompt: firstUser.text,
+        assistantReply: assistantReply,
+        attachmentNames: [
+          for (final attachment in firstUser.attachments) attachment.name,
+        ],
+      ),
+    );
+  }
+
+  Future<void> _generateConversationTitle({
+    required AgentConfiguration config,
+    required int epoch,
+    required String uiLanguage,
+    required bool hideAddresses,
+    required bool redactSecrets,
+    required String userPrompt,
+    required String? assistantReply,
+    required List<String> attachmentNames,
+  }) async {
+    final service = SshAgentService(
+      config,
+      uiLanguage: uiLanguage,
+      hideServerAddresses: hideAddresses,
+      secretMiddleware: redactSecrets ? _secretMiddleware : null,
+    );
+    final title = await service.generateConversationTitle(
+      userPrompt: userPrompt,
+      assistantReply: assistantReply,
+      attachmentNames: attachmentNames,
+    );
+    if (!mounted || epoch != _conversationEpoch || title == null) return;
+    setState(() => _generatedTitle = title);
+    _reportTitle();
+    await _persistConversation();
+  }
 
   void _updateScrollToBottomVisibility() {
     if (!_messagesScroll.hasClients) return;
@@ -600,6 +670,10 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
         }
       });
       _scrollToBottom();
+      _maybeGenerateConversationTitle(
+        config,
+        assistantReply: turn.text ?? turn.proposal?.title,
+      );
       await _handleTurn(turn);
     } on AgentCancelledException {
       if (mounted) {
@@ -1233,7 +1307,7 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
         .read(conversationStoreProvider)
         .saveConversation(
           AgentConversationDraft(
-            title: _conversationTitle(snapshot),
+            title: _effectiveConversationTitle(snapshot),
             providerId: providerId,
             modelId: modelId,
             messages: [
@@ -1256,6 +1330,7 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
     if (_working) return;
     await _persistConversation();
     setState(() {
+      _conversationEpoch++;
       _queuedPrompts.clear();
       _messages.clear();
       _attachments.clear();
@@ -1263,6 +1338,8 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
       _secretMiddleware.clear();
       _pendingContext = const [];
       _conversationId = null;
+      _generatedTitle = null;
+      _titleGenerationRequested = false;
       _proposal = null;
       _reconnectRequired = false;
       _pendingPrompt = null;
@@ -1303,6 +1380,7 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
         .conversation(id);
     if (!mounted || conversation == null) return;
     setState(() {
+      _conversationEpoch++;
       _queuedPrompts.clear();
       _attachments.clear();
       _mentions.clear();
@@ -1324,6 +1402,13 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
       _secretMiddleware.clear();
       _pendingContext = List<Map<String, dynamic>>.from(_agentContext);
       _conversationId = conversation.id;
+      final loadedTitle = conversation.title.trim();
+      _generatedTitle =
+          loadedTitle.isEmpty ||
+              loadedTitle == 'agentDefaultConversationTitle'.tr()
+          ? null
+          : loadedTitle;
+      _titleGenerationRequested = _generatedTitle != null;
       _ghost = false;
       _activeProviderId = conversation.providerId;
       _activeModelId = conversation.modelId;
@@ -1352,6 +1437,7 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
         .deleteConversation(conversation.id);
     if (mounted && _conversationId == conversation.id) {
       setState(() {
+        _conversationEpoch++;
         _queuedPrompts.clear();
         _messages.clear();
         _attachments.clear();
@@ -1359,6 +1445,8 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
         _secretMiddleware.clear();
         _pendingContext = const [];
         _conversationId = null;
+        _generatedTitle = null;
+        _titleGenerationRequested = false;
         _proposal = null;
         _reconnectRequired = false;
         _pendingPrompt = null;

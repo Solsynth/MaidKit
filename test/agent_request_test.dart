@@ -21,14 +21,34 @@ class _FakeEndpoint {
   /// request). Defaults to one `"ok"` text chunk.
   final scriptedResponses = <List<Map<String, dynamic>>>[];
 
+  /// Optional scripted non-streaming JSON responses (used when `stream: false`).
+  final scriptedJsonResponses = <Map<String, dynamic>>[];
+
   String get baseUrl => 'http://127.0.0.1:${_server!.port}';
 
   Future<void> start() async {
     _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     _server!.listen((request) async {
-      bodies.add(
-        jsonDecode(await utf8.decodeStream(request)) as Map<String, dynamic>,
-      );
+      final body =
+          jsonDecode(await utf8.decodeStream(request)) as Map<String, dynamic>;
+      bodies.add(body);
+      if (body['stream'] == false) {
+        final payload = scriptedJsonResponses.isNotEmpty
+            ? scriptedJsonResponses.removeAt(0)
+            : {
+                'choices': [
+                  {
+                    'message': {'role': 'assistant', 'content': 'ok'},
+                  },
+                ],
+              };
+        request.response
+          ..statusCode = 200
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode(payload));
+        await request.response.close();
+        return;
+      }
       final frames = scriptedResponses.isNotEmpty
           ? scriptedResponses.removeAt(0)
           : const [
@@ -232,5 +252,59 @@ void main() {
     final outboundJson = jsonEncode(endpoint.bodies.single);
     expect(outboundJson, contains('SuperSecretPass99'));
     expect(outboundJson, isNot(contains('MAIDKIT_SECRET_')));
+  });
+
+  test(
+    'generateConversationTitle creates a clean topic title and redacts secrets',
+    () async {
+      final middleware = AgentSecretMiddleware();
+      final agent = service(AgentReasoning.high, secretMiddleware: middleware);
+      endpoint.scriptedJsonResponses.add({
+        'choices': [
+          {
+            'message': {
+              'role': 'assistant',
+              'content': '<think>Need a concise title</think>\n"Update Database Credentials."',
+            },
+          },
+        ],
+      });
+
+      final title = await agent.generateConversationTitle(
+        userPrompt:
+            'Please update DB_PASSWORD=SuperSecretPass99 in /etc/app.env',
+        assistantReply: 'I will update /etc/app.env for you.',
+      );
+
+      expect(title, 'Update Database Credentials');
+      final body = endpoint.bodies.single;
+      expect(body['stream'], isFalse);
+      expect(body.containsKey('tools'), isFalse);
+      expect(body.containsKey('reasoning_effort'), isFalse);
+      final outboundJson = jsonEncode(body);
+      expect(outboundJson, isNot(contains('SuperSecretPass99')));
+      expect(outboundJson, contains('MAIDKIT_SECRET_1'));
+    },
+  );
+
+  test('sanitizeGeneratedTitle strips formatting and rejects placeholders', () {
+    expect(
+      SshAgentService.sanitizeGeneratedTitle('  Title: **Fix Nginx SSL**  '),
+      'Fix Nginx SSL',
+    );
+    expect(
+      SshAgentService.sanitizeGeneratedTitle('「修复 Nginx 证书配置。」'),
+      '修复 Nginx 证书配置',
+    );
+    expect(
+      SshAgentService.sanitizeGeneratedTitle(
+        'Rotate MAIDKIT_SECRET_1 in production',
+      ),
+      isNull,
+    );
+    expect(
+      SshAgentService.sanitizeGeneratedTitle('<think>only thinking</think>'),
+      isNull,
+    );
   });
 }
