@@ -156,8 +156,183 @@ String _formatYaml(String text) {
 
 String _formatToml(String text) {
   final document = TomlDocument.parse(text);
+  // Preserve comments and section order when the file contains `#` comments,
+  // because re-serializing via `TomlDocument.fromMap` drops all comments.
+  if (_tomlHasComments(text)) {
+    return _formatTomlPreservingComments(text);
+  }
   final map = document.toMap();
   return '${TomlDocument.fromMap(map)}\n';
+}
+
+bool _tomlHasComments(String text) {
+  var inSingle = false;
+  var inDouble = false;
+  for (var i = 0; i < text.length; i++) {
+    final ch = text[i];
+    if (ch == '\n') {
+      inSingle = false;
+      inDouble = false;
+      continue;
+    }
+    if (inDouble) {
+      if (ch == r'\') {
+        i++;
+      } else if (ch == '"') {
+        inDouble = false;
+      }
+      continue;
+    }
+    if (inSingle) {
+      if (ch == "'") inSingle = false;
+      continue;
+    }
+    if (ch == '"') {
+      inDouble = true;
+    } else if (ch == "'") {
+      inSingle = true;
+    } else if (ch == '#') {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Comment-preserving TOML formatter: trims trailing whitespace, normalizes
+/// `[table]` / `[[array]]` headers and `key = value` spacing, and collapses
+/// excessive blank lines while keeping every comment and multiline string
+/// intact.
+String _formatTomlPreservingComments(String text) {
+  final rawLines = text.replaceAll('\r\n', '\n').split('\n');
+  final out = <String>[];
+  var inMultilineDouble = false;
+  var inMultilineSingle = false;
+  var consecutiveBlanks = 0;
+
+  for (final rawLine in rawLines) {
+    if (inMultilineDouble || inMultilineSingle) {
+      out.add(rawLine);
+      if (inMultilineDouble && _togglesTripleQuote(rawLine, '"""')) {
+        inMultilineDouble = false;
+      } else if (inMultilineSingle && _togglesTripleQuote(rawLine, "'''")) {
+        inMultilineSingle = false;
+      }
+      consecutiveBlanks = 0;
+      continue;
+    }
+
+    final trimmedRight = rawLine.trimRight();
+    final trimmed = trimmedRight.trim();
+
+    if (trimmed.isEmpty) {
+      if (out.isNotEmpty && consecutiveBlanks == 0) {
+        out.add('');
+        consecutiveBlanks++;
+      }
+      continue;
+    }
+
+    consecutiveBlanks = 0;
+
+    if (trimmed.startsWith('#')) {
+      out.add(trimmedRight);
+      continue;
+    }
+
+    // Normalize table / array-of-tables headers (keeping trailing comments).
+    final arrayHeader = RegExp(r'^\s*\[\[([^\]]+)\]\]\s*(#.*)?$')
+        .firstMatch(trimmedRight);
+    if (arrayHeader != null) {
+      final name = arrayHeader.group(1)!.trim();
+      final comment = arrayHeader.group(2);
+      if (out.isNotEmpty &&
+          out.last.isNotEmpty &&
+          !out.last.trimLeft().startsWith('#')) {
+        out.add('');
+      }
+      out.add(comment == null ? '[[$name]]' : '[[$name]] $comment');
+      continue;
+    }
+
+    final tableHeader = RegExp(r'^\s*\[([^\[\]]+)\]\s*(#.*)?$')
+        .firstMatch(trimmedRight);
+    if (tableHeader != null) {
+      final name = tableHeader.group(1)!.trim();
+      final comment = tableHeader.group(2);
+      if (out.isNotEmpty &&
+          out.last.isNotEmpty &&
+          !out.last.trimLeft().startsWith('#')) {
+        out.add('');
+      }
+      out.add(comment == null ? '[$name]' : '[$name] $comment');
+      continue;
+    }
+
+    // Normalize top-level `key = value` spacing outside quotes/comments.
+    final eqIndex = _findTopLevelEquals(trimmedRight);
+    final formattedLine = eqIndex > 0
+        ? '${trimmedRight.substring(0, eqIndex).trimRight()} = ${trimmedRight.substring(eqIndex + 1).trimLeft()}'
+        : trimmedRight;
+    out.add(formattedLine);
+
+    // Track multiline string openings on this line.
+    if (_togglesTripleQuote(formattedLine, '"""')) {
+      inMultilineDouble = !inMultilineDouble;
+    } else if (_togglesTripleQuote(formattedLine, "'''")) {
+      inMultilineSingle = !inMultilineSingle;
+    }
+  }
+
+  while (out.isNotEmpty && out.last.isEmpty) {
+    out.removeLast();
+  }
+  return '${out.join('\n')}\n';
+}
+
+int _findTopLevelEquals(String line) {
+  var inSingle = false;
+  var inDouble = false;
+  var depth = 0;
+  for (var i = 0; i < line.length; i++) {
+    final ch = line[i];
+    if (inDouble) {
+      if (ch == r'\') {
+        i++;
+      } else if (ch == '"') {
+        inDouble = false;
+      }
+      continue;
+    }
+    if (inSingle) {
+      if (ch == "'") inSingle = false;
+      continue;
+    }
+    if (ch == '#') return -1;
+    if (ch == '"') {
+      inDouble = true;
+    } else if (ch == "'") {
+      inSingle = true;
+    } else if (ch == '[' || ch == '{') {
+      depth++;
+    } else if (ch == ']' || ch == '}') {
+      depth--;
+    } else if (ch == '=' && depth == 0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+bool _togglesTripleQuote(String line, String delimiter) {
+  var count = 0;
+  var index = 0;
+  while (true) {
+    final found = line.indexOf(delimiter, index);
+    if (found == -1) break;
+    count++;
+    index = found + 3;
+  }
+  return count.isOdd;
 }
 
 List<StructuredDocumentIssue> _lintJson(String text) {

@@ -20,11 +20,13 @@ import 'package:super_context_menu/super_context_menu.dart';
 
 import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/platform/platform_support.dart'
-    show platformPathSeparator;
+    show isDesktopPlatform, platformPathSeparator;
 import 'package:maid_kit/shared/presentation/app_context_menu.dart';
 import 'package:maid_kit/shared/presentation/maidkit_alert.dart';
 import 'package:maid_kit/shared/presentation/task_progress.dart';
 import 'package:maid_kit/theme.dart';
+
+import 'external_file_sync_service.dart';
 import 'file_editor_tab.dart';
 import 'remote_file_client_resolver.dart';
 import 'remote_file_system.dart';
@@ -2328,7 +2330,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
     if (server == null) return;
     final path = _joinRemotePath(_leftRemotePath, entry.filename);
     try {
-      validateEditableText(entry.attr.size, path);
+      validateOpenableFileSize(entry.attr.size, path, fileName: entry.filename);
     } catch (error) {
       if (!mounted) return;
       showMaidKitErrorAlert(
@@ -2352,7 +2354,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
     if (server == null) return;
     final path = _joinRemotePath(_remotePath, entry.filename);
     try {
-      validateEditableText(entry.attr.size, path);
+      validateOpenableFileSize(entry.attr.size, path, fileName: entry.filename);
     } catch (error) {
       if (!mounted) return;
       showMaidKitErrorAlert(
@@ -2369,6 +2371,49 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
           fileName: entry.filename,
           isRemote: true,
         );
+  }
+
+  Future<void> _openInExternalEditor(
+    SftpName entry, {
+    required bool isLeft,
+  }) async {
+    if (!isDesktopPlatform) return;
+    final server = isLeft
+        ? await _serverById(_leftServerId ?? widget.tab.serverId)
+        : _serverForTab();
+    if (server == null) return;
+    final path = _joinRemotePath(
+      isLeft ? _leftRemotePath : _remotePath,
+      entry.filename,
+    );
+    try {
+      ref
+          .read(terminalTabsProvider.notifier)
+          .openFileEditor(
+            server: server,
+            path: path,
+            fileName: entry.filename,
+            isRemote: true,
+          );
+      await ref
+          .read(externalFileSyncProvider.notifier)
+          .openAndWatch(
+            server: server,
+            remotePath: path,
+            fileName: entry.filename,
+          );
+    } catch (error) {
+      if (!mounted) return;
+      showMaidKitErrorAlert(error, title: 'fileEditorExternalOpenFailed'.tr());
+    }
+  }
+
+  String _openActionLabel(String fileName) {
+    final kind = classifyFileViewKind(fileName);
+    if (kind == FileViewKind.image || kind == FileViewKind.binary) {
+      return 'fileManagerPreview'.tr();
+    }
+    return 'fileManagerEdit'.tr();
   }
 
   Server? _serverForTab() {
@@ -2409,8 +2454,13 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
           ),
         if (onlyThis && entry.attr.isFile)
           MenuAction(
-            title: 'fileManagerEdit'.tr(),
+            title: _openActionLabel(entry.filename),
             callback: () => _editRemote(entry),
+          ),
+        if (onlyThis && entry.attr.isFile && isDesktopPlatform)
+          MenuAction(
+            title: 'fileEditorOpenExternal'.tr(),
+            callback: () => _openInExternalEditor(entry, isLeft: false),
           ),
         MenuAction(
           title: transferLabel,
@@ -2523,6 +2573,16 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
               });
               await _refreshLeftRemote();
             },
+          ),
+        if (onlyThis && entry.attr.isFile)
+          MenuAction(
+            title: _openActionLabel(entry.filename),
+            callback: () => _editLeft(entry),
+          ),
+        if (onlyThis && entry.attr.isFile && isDesktopPlatform)
+          MenuAction(
+            title: 'fileEditorOpenExternal'.tr(),
+            callback: () => _openInExternalEditor(entry, isLeft: true),
           ),
         MenuAction(
           title: entries.length == 1

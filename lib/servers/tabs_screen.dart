@@ -18,6 +18,7 @@ import 'package:maid_kit/shared/presentation/window_chrome.dart';
 import 'package:maid_kit/snippets/snippet_confirmation.dart';
 import 'package:maid_kit/snippets/snippet_repository.dart';
 import 'package:maid_kit/theme.dart';
+
 import 'assets_page.dart';
 import 'maidcafe_cloud_page.dart';
 import 'server_connection_actions.dart';
@@ -1717,19 +1718,31 @@ RelativeRect _relativeMenuPosition(Rect anchor, Size overlaySize) {
   );
 }
 
-IconData _tabIcon(SessionTab tab) => switch (tab.type) {
-  SessionTabType.dashboard => Symbols.dashboard,
-  SessionTabType.serverDetail => Symbols.dns,
-  SessionTabType.maidCafePayload => Symbols.coffee,
-  SessionTabType.terminal => Symbols.terminal,
-  SessionTabType.fileManagement => Symbols.folder,
-  SessionTabType.fileEditor => Symbols.edit_document,
-  SessionTabType.assets => Symbols.inventory_2,
-  SessionTabType.projects => Symbols.deployed_code,
-  SessionTabType.maidCafeCloud => Symbols.cloud,
-  SessionTabType.settings => Symbols.settings,
-  SessionTabType.agentChat => Symbols.smart_toy,
-};
+IconData _tabIcon(SessionTab tab) {
+  if (tab is FileEditorTab) {
+    return switch (classifyFileViewKind(tab.fileName)) {
+      FileViewKind.image || FileViewKind.svg => Symbols.image,
+      FileViewKind.markdown => Symbols.article,
+      FileViewKind.csv => Symbols.table_chart,
+      FileViewKind.binary => Symbols.data_array,
+      FileViewKind.code => Symbols.edit_document,
+    };
+  }
+  return switch (tab.type) {
+    SessionTabType.dashboard => Symbols.dashboard,
+    SessionTabType.serverDetail => Symbols.dns,
+    SessionTabType.maidCafePayload => Symbols.coffee,
+    SessionTabType.terminal => Symbols.terminal,
+    SessionTabType.fileManagement => Symbols.folder,
+    SessionTabType.fileEditor => Symbols.edit_document,
+    SessionTabType.assets => Symbols.inventory_2,
+    SessionTabType.projects => Symbols.deployed_code,
+    SessionTabType.maidCafeCloud => Symbols.cloud,
+    SessionTabType.settings => Symbols.settings,
+    SessionTabType.agentChat => Symbols.smart_toy,
+  };
+}
+
 String _tabLabel(SessionTab tab) {
   if (tab is DashboardTab) return 'tabDashboard'.tr();
   if (tab is FileEditorTab) {
