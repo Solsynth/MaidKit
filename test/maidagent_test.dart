@@ -1,0 +1,233 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:maid_kit/agent/maidagent/maidagent_agents.dart';
+import 'package:maid_kit/agent/maidagent/maidagent_models.dart';
+import 'package:maid_kit/agent/maidagent/maidagent_terminal.dart';
+
+final _pngBytes = Uint8List.fromList([
+  0x89,
+  0x50,
+  0x4E,
+  0x47,
+  0x0D,
+  0x0A,
+  0x1A,
+  0x0A,
+  0x00,
+  0x00,
+  0x00,
+  0x0D,
+  0x49,
+  0x48,
+  0x44,
+  0x52,
+]);
+
+void main() {
+  group('agent detection', () {
+    test('recognises commands, argv hints and titles', () {
+      expect(
+        detectMaidAgent(command: '/usr/local/bin/codex'),
+        MaidAgentKind.codex,
+      );
+      expect(
+        detectMaidAgent(args: '/opt/oh-my-pi/dist/cli.js'),
+        MaidAgentKind.omp,
+      );
+      expect(
+        detectMaidAgent(
+          args: '/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js',
+        ),
+        MaidAgentKind.claude,
+      );
+      expect(detectMaidAgent(command: 'opencode'), MaidAgentKind.opencode);
+      expect(
+        detectMaidAgent(command: 'antigravity-cli'),
+        MaidAgentKind.antigravity,
+      );
+      expect(detectMaidAgent(command: 'pi'), MaidAgentKind.pi);
+      expect(detectMaidAgent(title: 'π Oh My Pi'), MaidAgentKind.omp);
+      expect(
+        detectMaidAgent(title: 'Claude Code — working'),
+        MaidAgentKind.claude,
+      );
+      expect(detectMaidAgent(command: 'bash'), MaidAgentKind.unknown);
+    });
+
+    test('builds sessions from tmux panes and a process tree', () {
+      const paneRow =
+          'work\t0\t1\t%3\tbash\t/srv/app\t1234\t1\t2\tclaude — session';
+      const procRows =
+          ' 1234 1 bash /bin/bash\n'
+          ' 1250 1234 node /opt/omp/dist/cli.js\n'
+          ' 2000 1 codex /usr/bin/codex --model x\n';
+      final sessions = buildMaidAgentSessionsFromHost(
+        tmuxOutput: paneRow,
+        psOutput: procRows,
+        source: MaidAgentSource.ssh,
+        hostKey: 'server-7',
+        hostName: 'build host',
+        serverId: 7,
+      );
+      expect(sessions, hasLength(2));
+      final tmux = sessions.firstWhere((s) => s.tmuxSession != null);
+      expect(tmux.kind, MaidAgentKind.omp);
+      expect(tmux.cwd, '/srv/app');
+      expect(tmux.tmuxPane, '%3');
+      expect(tmux.serverId, 7);
+      expect(tmux.isInteractive, isTrue);
+      final proc = sessions.firstWhere((s) => s.tmuxSession == null);
+      expect(proc.kind, MaidAgentKind.codex);
+      expect(proc.remoteId, 'proc:2000');
+      expect(proc.isReadOnly, isTrue);
+    });
+  });
+
+  group('terminal parsing', () {
+    test('strips ANSI and control sequences from plain text', () {
+      final parsed = parseMaidAgentTerminal(
+        '\x1b[32mhello\x1b[0m \x1b]0;title\x07world\r\nnext\x08',
+      );
+      expect(parsed.plainText, 'hello world\nnext');
+      expect(parsed.displayText, contains('\x1b[32m'));
+      expect(parsed.images, isEmpty);
+    });
+
+    test('extracts an iTerm2 OSC 1337 inline image', () {
+      final encoded = base64Encode(_pngBytes);
+      final parsed = parseMaidAgentTerminal(
+        'before\n\x1b]1337;File=name=${base64Encode(utf8.encode('shot.png'))};inline=1:$encoded\x07after',
+      );
+      expect(parsed.images, hasLength(1));
+      expect(parsed.images.single.mimeType, 'image/png');
+      expect(parsed.images.single.name, 'shot.png');
+      expect(parsed.images.single.bytes, _pngBytes);
+      expect(parsed.plainText, contains('before'));
+      expect(parsed.plainText, contains('after'));
+      expect(parsed.displayText, isNot(contains('1337;File')));
+    });
+
+    test('extracts a chunked Kitty graphics image', () {
+      final encoded = base64Encode(_pngBytes);
+      final half = encoded.length ~/ 2;
+      final chunk1 = encoded.substring(0, half);
+      final chunk2 = encoded.substring(half);
+      final parsed = parseMaidAgentTerminal(
+        'x\x1b_Ga=T,f=100,m=1;$chunk1\x1b\\'
+        '\x1b_Gm=0;$chunk2\x1b\\y',
+      );
+      expect(parsed.images, hasLength(1));
+      expect(parsed.images.single.bytes, _pngBytes);
+      expect(parsed.plainText, 'xy');
+    });
+
+    test('unwraps tmux DCS passthrough around an inline image', () {
+      final encoded = base64Encode(_pngBytes);
+      final inner = '\x1b]1337;File=inline=1:$encoded\x07';
+      final passthrough =
+          '\x1bPtmux;${inner.replaceAll('\x1b', '\x1b\x1b')}\x1b\\';
+      final parsed = parseMaidAgentTerminal('a${passthrough}b');
+      expect(parsed.images, hasLength(1));
+      expect(parsed.plainText, 'ab');
+    });
+  });
+
+  group('JSONL session logs', () {
+    test('parses Claude Code messages, tools and images', () {
+      final log = [
+        jsonEncode({
+          'type': 'user',
+          'message': {
+            'role': 'user',
+            'content': [
+              {'type': 'text', 'text': 'fix the bug'},
+            ],
+          },
+        }),
+        jsonEncode({
+          'type': 'assistant',
+          'message': {
+            'role': 'assistant',
+            'content': [
+              {'type': 'text', 'text': 'reading files'},
+              {
+                'type': 'tool_use',
+                'name': 'read_file',
+                'input': {'path': 'lib/main.dart'},
+              },
+              {
+                'type': 'image',
+                'source': {
+                  'type': 'base64',
+                  'media_type': 'image/png',
+                  'data': base64Encode(_pngBytes),
+                },
+              },
+            ],
+          },
+        }),
+      ].join('\n');
+      final events = parseMaidAgentJsonLines(log);
+      expect(events.map((e) => e.kind), [
+        MaidAgentEventKind.message,
+        MaidAgentEventKind.message,
+        MaidAgentEventKind.tool,
+        MaidAgentEventKind.image,
+      ]);
+      expect(events[0].role, 'user');
+      expect(events[2].title, 'read_file');
+      expect(events[3].images.single.bytes, _pngBytes);
+    });
+
+    test('parses Codex rollout records', () {
+      final log = [
+        jsonEncode({
+          'type': 'response_item',
+          'payload': {
+            'type': 'message',
+            'role': 'assistant',
+            'content': [
+              {'type': 'output_text', 'text': 'done'},
+            ],
+          },
+        }),
+        jsonEncode({
+          'type': 'event_msg',
+          'payload': {'type': 'agent_message', 'message': 'all set'},
+        }),
+      ].join('\n');
+      final events = parseMaidAgentJsonLines(log);
+      expect(events, hasLength(2));
+      expect(events[0].text, 'done');
+      expect(events[1].text, 'all set');
+    });
+  });
+
+  test('parses daemon session JSON', () {
+    final session = MaidAgentSession.fromDaemonJson(
+      {
+        'id': 'tmux:abc',
+        'agent': 'omp',
+        'title': 'Oh My Pi',
+        'cwd': '/srv/app',
+        'source': 'tmux',
+        'status': 'running',
+        'tmux_session': 'work',
+        'tmux_pane': '%1',
+        'managed': true,
+        'supports_images': true,
+      },
+      serverId: 3,
+      hostName: 'host',
+    );
+    expect(session.id, 'server-3:tmux:abc');
+    expect(session.remoteId, 'tmux:abc');
+    expect(session.kind, MaidAgentKind.omp);
+    expect(session.supportsImages, isTrue);
+    expect(session.isInteractive, isTrue);
+    expect(session.managed, isTrue);
+  });
+}

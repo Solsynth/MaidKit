@@ -1,0 +1,392 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+enum MaidAgentKind { codex, claude, antigravity, opencode, pi, omp, unknown }
+
+enum MaidAgentSource { local, ssh, daemon }
+
+enum MaidAgentStatus { running, idle, waiting, exited, unknown }
+
+enum MaidAgentEventKind { message, tool, terminal, image, status, error }
+
+/// One coding-agent session, wherever it was discovered.
+///
+/// [remoteId] is the identifier the transport understands (the daemon's
+/// session id, or the `tmux:<base64>` / `proc:<pid>` id built over SSH or on
+/// this machine); [id] is unique across hosts so the UI can select one.
+@immutable
+class MaidAgentSession {
+  const MaidAgentSession({
+    required this.id,
+    required this.remoteId,
+    required this.kind,
+    required this.title,
+    required this.source,
+    required this.hostKey,
+    required this.hostName,
+    this.cwd,
+    this.serverId,
+    this.status = MaidAgentStatus.running,
+    this.tmuxSession,
+    this.tmuxPane,
+    this.command,
+    this.pid,
+    this.attached = false,
+    this.managed = false,
+    this.supportsImages = false,
+    this.updatedAt,
+    this.cursor = 0,
+  });
+
+  final String id;
+  final String remoteId;
+  final MaidAgentKind kind;
+  final String title;
+  final MaidAgentSource source;
+
+  /// Stable host identity: `local` or `server-<id>`.
+  final String hostKey;
+  final String hostName;
+  final String? cwd;
+  final int? serverId;
+  final MaidAgentStatus status;
+  final String? tmuxSession;
+  final String? tmuxPane;
+  final String? command;
+  final int? pid;
+  final bool attached;
+  final bool managed;
+  final bool supportsImages;
+  final DateTime? updatedAt;
+  final int cursor;
+
+  bool get isInteractive =>
+      tmuxSession != null && tmuxSession!.isNotEmpty && tmuxPane != null;
+  bool get isReadOnly => !isInteractive && source != MaidAgentSource.daemon;
+
+  MaidAgentSession copyWith({
+    String? title,
+    String? cwd,
+    MaidAgentStatus? status,
+    bool? attached,
+    bool? managed,
+    int? cursor,
+    DateTime? updatedAt,
+  }) => MaidAgentSession(
+    id: id,
+    remoteId: remoteId,
+    kind: kind,
+    title: title ?? this.title,
+    source: source,
+    hostKey: hostKey,
+    hostName: hostName,
+    cwd: cwd ?? this.cwd,
+    serverId: serverId,
+    status: status ?? this.status,
+    tmuxSession: tmuxSession,
+    tmuxPane: tmuxPane,
+    command: command,
+    pid: pid,
+    attached: attached ?? this.attached,
+    managed: managed ?? this.managed,
+    supportsImages: supportsImages,
+    updatedAt: updatedAt ?? this.updatedAt,
+    cursor: cursor ?? this.cursor,
+  );
+
+  factory MaidAgentSession.fromDaemonJson(
+    Map<String, dynamic> json, {
+    required int serverId,
+    required String hostName,
+  }) {
+    final remoteId = json['id']?.toString() ?? '';
+    final hostKey = 'server-$serverId';
+    final kind = switch (json['agent']?.toString().trim().toLowerCase()) {
+      'codex' => MaidAgentKind.codex,
+      'claude' || 'claude-code' => MaidAgentKind.claude,
+      'antigravity' || 'antigravity-cli' => MaidAgentKind.antigravity,
+      'opencode' => MaidAgentKind.opencode,
+      'pi' => MaidAgentKind.pi,
+      'omp' || 'oh-my-pi' => MaidAgentKind.omp,
+      _ => MaidAgentKind.unknown,
+    };
+    return MaidAgentSession(
+      id: '$hostKey:$remoteId',
+      remoteId: remoteId,
+      kind: kind,
+      title: json['title']?.toString() ?? '',
+      source: MaidAgentSource.daemon,
+      hostKey: hostKey,
+      hostName: hostName,
+      cwd: _optionalString(json['cwd']),
+      serverId: serverId,
+      status: _parseStatus(json['status']?.toString()),
+      tmuxSession: _optionalString(json['tmux_session']),
+      tmuxPane: _optionalString(json['tmux_pane']),
+      command: _optionalString(json['command']),
+      pid: json['pid'] is num ? (json['pid'] as num).toInt() : null,
+      attached: json['attached'] == true,
+      managed: json['managed'] == true,
+      supportsImages:
+          json['supports_images'] == true || kind == MaidAgentKind.omp,
+      updatedAt: _parseDate(json['updated_at']),
+    );
+  }
+}
+
+String? _optionalString(Object? value) {
+  final text = value?.toString().trim();
+  return text == null || text.isEmpty ? null : text;
+}
+
+DateTime? _parseDate(Object? value) {
+  if (value == null) return null;
+  return DateTime.tryParse(value.toString())?.toLocal();
+}
+
+MaidAgentStatus _parseStatus(String? value) => switch (value) {
+  'running' => MaidAgentStatus.running,
+  'idle' => MaidAgentStatus.idle,
+  'waiting' => MaidAgentStatus.waiting,
+  'exited' => MaidAgentStatus.exited,
+  _ => MaidAgentStatus.unknown,
+};
+
+/// Inline image carried by an agent event or extracted from terminal output.
+@immutable
+class MaidAgentImage {
+  const MaidAgentImage({
+    required this.bytes,
+    required this.mimeType,
+    this.name,
+  });
+
+  final Uint8List bytes;
+  final String mimeType;
+  final String? name;
+
+  String get dataUrl => 'data:$mimeType;base64,${base64Encode(bytes)}';
+  int get byteLength => bytes.length;
+
+  factory MaidAgentImage.fromBase64({
+    required String data,
+    String? mimeType,
+    String? name,
+  }) {
+    final bytes = base64Decode(data.replaceAll(RegExp(r'\s+'), ''));
+    return MaidAgentImage(
+      bytes: bytes,
+      mimeType: mimeType ?? _sniffImageMime(bytes),
+      name: name,
+    );
+  }
+
+  factory MaidAgentImage.fromDataUrl(String url, {String? name}) {
+    final comma = url.indexOf(',');
+    if (!url.startsWith('data:') || comma < 0) {
+      throw const FormatException('Not a data URL');
+    }
+    final header = url.substring(5, comma);
+    final mime = header.split(';').first.trim();
+    return MaidAgentImage.fromBase64(
+      data: url.substring(comma + 1),
+      mimeType: mime.startsWith('image/') ? mime : null,
+      name: name,
+    );
+  }
+
+  factory MaidAgentImage.fromJson(Map<String, dynamic> json) {
+    final mime =
+        _optionalString(json['mime_type']) ?? _optionalString(json['mimeType']);
+    final data =
+        _optionalString(json['data_base64']) ??
+        _optionalString(json['data']) ??
+        _optionalString(json['base64']) ??
+        '';
+    if (data.isEmpty) {
+      final url = json['url']?.toString();
+      if (url != null && url.startsWith('data:')) {
+        return MaidAgentImage.fromDataUrl(
+          url,
+          name: _optionalString(json['name']),
+        );
+      }
+      throw const FormatException('Image carries no data');
+    }
+    return MaidAgentImage.fromBase64(
+      data: data,
+      mimeType: mime,
+      name: _optionalString(json['name']),
+    );
+  }
+
+  static String sniffMime(Uint8List bytes) => _sniffImageMime(bytes);
+}
+
+String _sniffImageMime(Uint8List bytes) {
+  if (bytes.length >= 8 &&
+      bytes[0] == 0x89 &&
+      bytes[1] == 0x50 &&
+      bytes[2] == 0x4E &&
+      bytes[3] == 0x47) {
+    return 'image/png';
+  }
+  if (bytes.length >= 3 &&
+      bytes[0] == 0xFF &&
+      bytes[1] == 0xD8 &&
+      bytes[2] == 0xFF) {
+    return 'image/jpeg';
+  }
+  if (bytes.length >= 6 &&
+      bytes[0] == 0x47 &&
+      bytes[1] == 0x49 &&
+      bytes[2] == 0x46) {
+    return 'image/gif';
+  }
+  if (bytes.length >= 12 &&
+      String.fromCharCodes(bytes.sublist(0, 4)) == 'RIFF' &&
+      String.fromCharCodes(bytes.sublist(8, 12)) == 'WEBP') {
+    return 'image/webp';
+  }
+  return 'image/png';
+}
+
+@immutable
+class MaidAgentEvent {
+  const MaidAgentEvent({
+    required this.id,
+    required this.kind,
+    this.role,
+    this.text = '',
+    this.title,
+    this.images = const [],
+    this.timestamp,
+    this.streaming = false,
+  });
+
+  final String id;
+  final MaidAgentEventKind kind;
+  final String? role;
+  final String text;
+  final String? title;
+  final List<MaidAgentImage> images;
+  final DateTime? timestamp;
+  final bool streaming;
+
+  bool get isTerminal => kind == MaidAgentEventKind.terminal;
+
+  factory MaidAgentEvent.fromDaemonJson(Map<String, dynamic> json) {
+    final kind = switch (json['kind']?.toString()) {
+      'tool' => MaidAgentEventKind.tool,
+      'terminal' => MaidAgentEventKind.terminal,
+      'image' => MaidAgentEventKind.image,
+      'status' => MaidAgentEventKind.status,
+      'error' => MaidAgentEventKind.error,
+      _ => MaidAgentEventKind.message,
+    };
+    final images = <MaidAgentImage>[];
+    final rawImages = json['images'];
+    if (rawImages is List) {
+      for (final item in rawImages) {
+        if (item is! Map) continue;
+        try {
+          images.add(MaidAgentImage.fromJson(Map<String, dynamic>.from(item)));
+        } catch (_) {
+          // One malformed image must not discard the rest of the event.
+        }
+      }
+    }
+    return MaidAgentEvent(
+      id: json['id']?.toString() ?? '',
+      kind: kind,
+      role: _optionalString(json['role']),
+      text: json['text']?.toString() ?? '',
+      title: _optionalString(json['title']),
+      images: images,
+      timestamp: _parseDate(json['timestamp']),
+    );
+  }
+}
+
+@immutable
+class MaidAgentEventPage {
+  const MaidAgentEventPage({required this.events, required this.cursor});
+
+  final List<MaidAgentEvent> events;
+  final int cursor;
+}
+
+@immutable
+class MaidAgentFileEntry {
+  const MaidAgentFileEntry({
+    required this.path,
+    required this.name,
+    required this.isDir,
+  });
+
+  final String path;
+  final String name;
+  final bool isDir;
+
+  factory MaidAgentFileEntry.fromJson(Map<String, dynamic> json) =>
+      MaidAgentFileEntry(
+        path: json['path']?.toString() ?? '',
+        name: json['name']?.toString() ?? '',
+        isDir: json['is_dir'] == true,
+      );
+}
+
+@immutable
+class MaidAgentFilePreview {
+  const MaidAgentFilePreview({
+    required this.path,
+    required this.name,
+    required this.size,
+    required this.kind,
+    this.mimeType,
+    this.text,
+    this.bytes,
+    this.truncated = false,
+  });
+
+  final String path;
+  final String name;
+  final int size;
+
+  /// `text`, `image` or `binary`.
+  final String kind;
+  final String? mimeType;
+  final String? text;
+  final Uint8List? bytes;
+  final bool truncated;
+
+  bool get isText => kind == 'text';
+  bool get isImage => kind == 'image' && bytes != null;
+
+  factory MaidAgentFilePreview.fromJson(Map<String, dynamic> json) {
+    final base64 = _optionalString(json['data_base64']);
+    return MaidAgentFilePreview(
+      path: json['path']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      size: json['size'] is num ? (json['size'] as num).toInt() : 0,
+      kind: json['kind']?.toString() ?? 'binary',
+      mimeType: _optionalString(json['mime_type']),
+      text: json['text']?.toString(),
+      bytes: base64 == null ? null : base64Decode(base64),
+      truncated: json['truncated'] == true,
+    );
+  }
+}
+
+/// One discovered host's sessions and the error that kept a host out.
+@immutable
+class MaidAgentScanResult {
+  const MaidAgentScanResult({
+    required this.sessions,
+    this.hostErrors = const {},
+  });
+
+  final List<MaidAgentSession> sessions;
+  final Map<String, String> hostErrors;
+}

@@ -1479,7 +1479,7 @@ class _SessionTabBody extends ConsumerWidget {
     }
     if (tab is AgentChatSessionTab) {
       final notifier = ref.read(terminalTabsProvider.notifier);
-      return AgentChatView(
+      return AgentPage(
         key: key,
         tabId: tab.id,
         autofocus: autofocus,

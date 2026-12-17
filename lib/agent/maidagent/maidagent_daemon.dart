@@ -1,0 +1,261 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+
+import 'package:maid_kit/servers/maidcafe_stream.dart';
+import 'package:maid_kit/shared/services/user_agent.dart';
+
+import 'maidagent_agents.dart';
+import 'maidagent_models.dart';
+
+bool _acceptHttpStatus(int? status) =>
+    status != null && status >= 200 && status < 400;
+
+bool _isMissingRoute(DioException error) {
+  if (error.response?.statusCode != 404) return false;
+  final data = error.response?.data;
+  return !(data is Map && data['error'] != null);
+}
+
+/// Client for the MaidCafe daemon's `maidagent` module (`/api/v1/agent`).
+///
+/// Rides the shared [MaidCafeStreamSession]'s resolved route and credential
+/// (including its SSH forward) without opening a second connection. Requests
+/// are JSON over that route; long-polls stay under the session's timeout.
+class MaidAgentDaemonClient {
+  MaidAgentDaemonClient(MaidCafeStreamSession session)
+    : _dio = maidKitDio(
+        Dio(
+          BaseOptions(
+            baseUrl: session.baseUrl,
+            headers: session.apiSecret == null
+                ? null
+                : {'Authorization': 'Bearer ${session.apiSecret}'},
+            validateStatus: _acceptHttpStatus,
+            connectTimeout: const Duration(seconds: 3),
+            sendTimeout: const Duration(seconds: 10),
+            receiveTimeout: const Duration(seconds: 10),
+          ),
+        ),
+      );
+
+  final Dio _dio;
+
+  void close() => _dio.close(force: true);
+
+  String _sessionPath(String id, [String suffix = '']) =>
+      '/api/v1/agent/sessions/${Uri.encodeComponent(id)}$suffix';
+
+  Map<String, dynamic> _responseMap(Response<Object?> response) {
+    final status = response.statusCode ?? 500;
+    final data = response.data;
+    if (status == 401) {
+      throw const MaidCafeUnauthorizedException();
+    }
+    if (status >= 400) {
+      final message = data is Map ? data['error']?.toString() : null;
+      throw StateError(message ?? 'MaidCafe HTTP request failed ($status).');
+    }
+    if (data is! Map) {
+      throw StateError('MaidCafe returned an invalid response.');
+    }
+    return data.map((key, value) => MapEntry(key.toString(), value));
+  }
+
+  Future<Map<String, dynamic>> _get(String path) async {
+    try {
+      final response = await _dio.get<Object?>(path);
+      return _responseMap(response);
+    } on DioException catch (error) {
+      if (_isMissingRoute(error)) throw MaidCafeRouteMissingException(path);
+      if (error.response?.statusCode == 401) {
+        throw const MaidCafeUnauthorizedException();
+      }
+      throw StateError(_dioError(error));
+    }
+  }
+
+  Future<Map<String, dynamic>> _post(String path, {Object? body}) async {
+    try {
+      final response = await _dio.post<Object?>(
+        path,
+        data: body,
+        options: Options(contentType: Headers.jsonContentType),
+      );
+      return _responseMap(response);
+    } on DioException catch (error) {
+      if (_isMissingRoute(error)) throw MaidCafeRouteMissingException(path);
+      if (error.response?.statusCode == 401) {
+        throw const MaidCafeUnauthorizedException();
+      }
+      throw StateError(_dioError(error));
+    }
+  }
+
+  Future<Map<String, dynamic>> _delete(String path) async {
+    try {
+      final response = await _dio.delete<Object?>(path);
+      return _responseMap(response);
+    } on DioException catch (error) {
+      if (_isMissingRoute(error)) throw MaidCafeRouteMissingException(path);
+      if (error.response?.statusCode == 401) {
+        throw const MaidCafeUnauthorizedException();
+      }
+      throw StateError(_dioError(error));
+    }
+  }
+
+  String _dioError(DioException error) {
+    final data = error.response?.data;
+    if (data is Map && data['error'] != null) return data['error'].toString();
+    return error.message ?? 'MaidCafe HTTP request failed.';
+  }
+
+  /// Whether this daemon has the module enabled. A daemon that predates the
+  /// module answers 404; one that disabled it answers 403 with a named error.
+  Future<bool> probe() async {
+    try {
+      final result = await _get('/api/v1/agent/health');
+      return result['ok'] == true;
+    } on MaidCafeRouteMissingException {
+      return false;
+    } on StateError catch (error) {
+      final message = error.message.toLowerCase();
+      if (message.contains('agent module disabled') ||
+          message.contains('not found')) {
+        return false;
+      }
+      rethrow;
+    }
+  }
+
+  Future<List<MaidAgentSession>> sessions({
+    required int serverId,
+    required String hostName,
+  }) async {
+    final payload = await _get('/api/v1/agent/sessions');
+    return parseMaidAgentDaemonSessions(
+      payload,
+      serverId: serverId,
+      hostName: hostName,
+    );
+  }
+
+  Future<MaidAgentEventPage> events(
+    String id, {
+    int since = 0,
+    Duration wait = Duration.zero,
+  }) async {
+    // The Dio client's receive timeout is 10s, so cap the long-poll under it.
+    final effectiveWait = wait > const Duration(seconds: 8)
+        ? const Duration(seconds: 8)
+        : wait;
+    final query = <String, String>{
+      if (since > 0) 'since': '$since',
+      if (effectiveWait > Duration.zero) 'wait': '${effectiveWait.inSeconds}s',
+    };
+    final path = _sessionPath(id, '/events');
+    final uri = query.isEmpty
+        ? path
+        : '$path?${Uri(queryParameters: query).query}';
+    final payload = await _get(uri);
+    final rawEvents = payload['events'];
+    final events = <MaidAgentEvent>[];
+    if (rawEvents is List) {
+      for (final item in rawEvents) {
+        if (item is Map) {
+          events.add(
+            MaidAgentEvent.fromDaemonJson(Map<String, dynamic>.from(item)),
+          );
+        }
+      }
+    }
+    final cursor = payload['cursor'];
+    return MaidAgentEventPage(
+      events: events,
+      cursor: cursor is num ? cursor.toInt() : since,
+    );
+  }
+
+  Future<void> sendInput(String id, String text, {bool submit = true}) async {
+    await _post(
+      _sessionPath(id, '/input'),
+      body: {'text': text, 'submit': submit},
+    );
+  }
+
+  Future<void> sendKeys(String id, List<String> keys) async {
+    await _post(_sessionPath(id, '/keys'), body: {'keys': keys});
+  }
+
+  Future<MaidAgentSession> start({
+    required MaidAgentKind kind,
+    required String cwd,
+    required int serverId,
+    required String hostName,
+    String? title,
+  }) async {
+    final payload = await _post(
+      '/api/v1/agent/sessions',
+      body: {
+        'agent': maidAgentId(kind),
+        'cwd': cwd,
+        if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+      },
+    );
+    final raw = payload['session'];
+    if (raw is! Map) {
+      throw StateError('The daemon did not return the started session.');
+    }
+    return MaidAgentSession.fromDaemonJson(
+      Map<String, dynamic>.from(raw),
+      serverId: serverId,
+      hostName: hostName,
+    );
+  }
+
+  Future<void> delete(String id) async {
+    await _delete(_sessionPath(id));
+  }
+
+  Future<List<MaidAgentFileEntry>> complete(
+    String id,
+    String prefix, {
+    int limit = 50,
+  }) async {
+    final query = Uri(queryParameters: {'path': prefix, 'limit': '$limit'})
+        .query;
+    final payload = await _get(_sessionPath(id, '/complete?$query'));
+    final raw = payload['entries'];
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (item is Map)
+          MaidAgentFileEntry.fromJson(Map<String, dynamic>.from(item)),
+    ];
+  }
+
+  Future<MaidAgentFilePreview> preview(String id, String path) async {
+    final query = Uri(queryParameters: {'path': path}).query;
+    final payload = await _get(_sessionPath(id, '/preview?$query'));
+    final raw = payload['file'];
+    if (raw is! Map) {
+      throw StateError('The daemon did not return a file preview.');
+    }
+    return MaidAgentFilePreview.fromJson(Map<String, dynamic>.from(raw));
+  }
+
+  Future<String> upload(
+    String id,
+    String name,
+    Uint8List bytes, {
+    String dir = '',
+  }) async {
+    final payload = await _post(
+      _sessionPath(id, '/files'),
+      body: {'name': name, 'dir': dir, 'content_base64': base64Encode(bytes)},
+    );
+    return payload['path']?.toString() ?? name;
+  }
+}
