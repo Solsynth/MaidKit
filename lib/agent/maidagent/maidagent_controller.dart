@@ -521,6 +521,27 @@ class MaidAgentWorkspaceController extends Notifier<MaidAgentWorkspaceState> {
     state = state.copyWith(sessions: [session, ...state.sessions]);
   }
 
+  Future<void> updateSessionConfig(
+    MaidAgentSession session, {
+    String? model,
+    bool clearModel = false,
+    String? reasoningEffort,
+    bool clearReasoningEffort = false,
+    MaidAgentPermissionMode? permissionMode,
+    String? title,
+  }) async {
+    final updated = await service.updateSessionConfig(
+      session,
+      model: model,
+      clearModel: clearModel,
+      reasoningEffort: reasoningEffort,
+      clearReasoningEffort: clearReasoningEffort,
+      permissionMode: permissionMode,
+      title: title,
+    );
+    if (updated != null) refreshSession(updated);
+  }
+
   Future<void> sendInput(MaidAgentSession session, String text) =>
       service.sendInput(session, text);
 

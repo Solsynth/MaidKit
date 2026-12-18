@@ -229,8 +229,51 @@ class MaidAgentService {
     }
   }
 
-  /// Updates model, reasoning effort, or permission mode on a live structured
-  /// session so subsequent turns use the new values.
+  /// Updates model, reasoning effort, title or permission mode on a live
+  /// session. Daemon sessions PATCH the daemon; local/SSH structured sessions
+  /// update the in-process runtime.
+  Future<MaidAgentSession?> updateSessionConfig(
+    MaidAgentSession session, {
+    String? model,
+    bool clearModel = false,
+    String? reasoningEffort,
+    bool clearReasoningEffort = false,
+    MaidAgentPermissionMode? permissionMode,
+    String? title,
+  }) async {
+    if (session.source == MaidAgentSource.daemon) {
+      final server = await _serverFor(session);
+      final client = await _daemonClientFor(server);
+      if (client == null) {
+        throw const MaidAgentUnavailableException('Daemon route unavailable.');
+      }
+      return client.updateConfig(
+        session.remoteId,
+        serverId: server.id,
+        hostName: server.name,
+        model: model,
+        clearModel: clearModel,
+        reasoningEffort: reasoningEffort,
+        clearReasoningEffort: clearReasoningEffort,
+        permissionMode: permissionMode,
+        title: title,
+      );
+    }
+    if (session.isStructured) {
+      return structuredRuntime.updateSessionConfig(
+        session.id,
+        model: model,
+        clearModel: clearModel,
+        reasoningEffort: reasoningEffort,
+        clearReasoningEffort: clearReasoningEffort,
+        permissionMode: permissionMode,
+        title: title,
+      );
+    }
+    return null;
+  }
+
+  /// Backwards-compatible wrapper for older call sites.
   MaidAgentSession? updateStructuredSessionConfig(
     String sessionId, {
     String? model,
@@ -280,6 +323,7 @@ class MaidAgentService {
       hostKey: hostKey,
       kind: kind,
       cwd: cwd,
+      forceRefresh: forceRefresh,
     );
     _inFlightProbes[cacheKey] = future;
     try {
@@ -298,8 +342,35 @@ class MaidAgentService {
     required String hostKey,
     required MaidAgentKind kind,
     String? cwd,
+    bool forceRefresh = false,
   }) async {
     final definition = maidAgentDefinition(kind);
+    if (serverId != null) {
+      final server = await repository.serverById(serverId);
+      if (server != null) {
+        final client = await _daemonClientFor(server);
+        if (client != null) {
+          try {
+            if (await client.probe()) {
+              final raw = await client.capabilities(
+                kind: kind,
+                cwd: cwd,
+                refresh: forceRefresh,
+              );
+              if (raw != null) {
+                return _parseDaemonCapabilities(
+                  raw,
+                  kind: kind,
+                  hostKey: hostKey,
+                );
+              }
+            }
+          } catch (_) {
+            // Fall through to the direct host probe.
+          }
+        }
+      }
+    }
     if (serverId == null && kIsWeb) {
       return MaidAgentCapabilities(
         kind: kind,
@@ -460,6 +531,61 @@ class MaidAgentService {
         loadedAt: DateTime.now(),
       );
     }
+  }
+
+  MaidAgentCapabilities _parseDaemonCapabilities(
+    Map<String, dynamic> raw, {
+    required MaidAgentKind kind,
+    required String hostKey,
+  }) {
+    final models = <MaidAgentModelOption>[];
+    final rawModels = raw['models'];
+    if (rawModels is List) {
+      for (final item in rawModels) {
+        if (item is! Map) continue;
+        final m = item.map((k, v) => MapEntry(k.toString(), v));
+        final id = m['id']?.toString().trim() ?? '';
+        if (id.isEmpty) continue;
+        final efforts = <String>[
+          for (final e
+              in m['reasoning_efforts'] is List
+                  ? m['reasoning_efforts'] as List
+                  : const [])
+            if (e.toString().trim().isNotEmpty) e.toString().trim(),
+        ];
+        models.add(
+          MaidAgentModelOption(
+            id: id,
+            displayName: m['display_name']?.toString(),
+            provider: m['provider']?.toString(),
+            supportsReasoning:
+                m['supports_reasoning'] == true || efforts.isNotEmpty,
+            reasoningEfforts: efforts,
+            defaultReasoningEffort: m['default_reasoning_effort']?.toString(),
+            contextWindow: m['context_window'] is num
+                ? (m['context_window'] as num).toInt()
+                : null,
+          ),
+        );
+      }
+    }
+    final rawEfforts = raw['reasoning_efforts'];
+    final globalEfforts = <String>[
+      for (final e in rawEfforts is List ? rawEfforts : const [])
+        if (e.toString().trim().isNotEmpty) e.toString().trim(),
+    ];
+    return MaidAgentCapabilities(
+      kind: kind,
+      hostKey: hostKey,
+      available: raw['available'] == true,
+      binaryPath: raw['binary_path']?.toString(),
+      models: models,
+      defaultModel: raw['default_model']?.toString(),
+      defaultReasoningEffort: raw['default_reasoning_effort']?.toString(),
+      reasoningEfforts: globalEfforts,
+      error: raw['error']?.toString(),
+      loadedAt: DateTime.now(),
+    );
   }
 
   /// Loads on-disk JSONL transcript history for a discovered structured session
@@ -896,7 +1022,22 @@ class MaidAgentService {
     MaidAgentSession session,
     String text, {
     bool submit = true,
+    String? mode,
   }) async {
+    if (session.source == MaidAgentSource.daemon) {
+      final server = await _serverFor(session);
+      final client = await _daemonClientFor(server);
+      if (client == null) {
+        throw const MaidAgentUnavailableException('Daemon route unavailable.');
+      }
+      await client.sendInput(
+        session.remoteId,
+        text,
+        submit: submit,
+        mode: mode,
+      );
+      return;
+    }
     if (session.isStructured) {
       final definition = maidAgentDefinition(session.kind);
       if (session.source == MaidAgentSource.local) {
@@ -956,15 +1097,6 @@ class MaidAgentService {
       );
       return;
     }
-    if (session.source == MaidAgentSource.daemon) {
-      final server = await _serverFor(session);
-      final client = await _daemonClientFor(server);
-      if (client == null) {
-        throw const MaidAgentUnavailableException('Daemon route unavailable.');
-      }
-      await client.sendInput(session.remoteId, text, submit: submit);
-      return;
-    }
     final pane = session.tmuxPane;
     if (pane == null) {
       throw const MaidAgentUnavailableException(
@@ -988,16 +1120,25 @@ class MaidAgentService {
 
   /// Whether [session] runs on a persistent RPC process that can accept
   /// mid-turn steering.
-  bool supportsSteering(MaidAgentSession session) =>
-      session.isStructured && maidAgentSupportsPersistentRpc(session.kind);
+  bool supportsSteering(MaidAgentSession session) {
+    if (session.source == MaidAgentSource.daemon) {
+      return session.kind == MaidAgentKind.pi ||
+          session.kind == MaidAgentKind.omp;
+    }
+    return session.isStructured && maidAgentSupportsPersistentRpc(session.kind);
+  }
 
   /// Injects a steering message into the active turn of a persistent RPC
-  /// session (omp/pi).
+  /// session (omp/pi), either on the daemon or the local/SSH runtime.
   Future<void> steer(MaidAgentSession session, String text) async {
     if (!supportsSteering(session)) {
       throw const MaidAgentUnavailableException(
         'This agent cannot be steered while it is running.',
       );
+    }
+    if (session.source == MaidAgentSource.daemon) {
+      await sendInput(session, text, mode: 'steer');
+      return;
     }
     await structuredRuntime.steer(session.id, text);
   }
@@ -1064,6 +1205,34 @@ class MaidAgentService {
       );
     }
     final definition = maidAgentDefinition(kind);
+    if (serverId != null) {
+      final server = await repository.serverById(serverId);
+      if (server == null) {
+        throw const MaidAgentUnavailableException(
+          'The server no longer exists.',
+        );
+      }
+      final client = await _daemonClientFor(server);
+      if (client != null) {
+        try {
+          if (await client.probe()) {
+            return await client.start(
+              kind: kind,
+              cwd: effectiveCwd,
+              serverId: server.id,
+              hostName: server.name,
+              title: title,
+              backend: backend == MaidAgentBackend.tmux ? 'tmux' : null,
+              model: effectiveModel,
+              reasoningEffort: effectiveEffort,
+              permissionMode: permissionMode.name,
+            );
+          }
+        } catch (_) {
+          // Fall through to SSH structured/tmux fallback.
+        }
+      }
+    }
     final useStructured =
         backend == MaidAgentBackend.structured &&
         maidAgentSupportsStructured(kind);
@@ -1135,23 +1304,6 @@ class MaidAgentService {
         throw const MaidAgentUnavailableException(
           'The server no longer exists.',
         );
-      }
-      final client = await _daemonClientFor(server);
-      if (client != null) {
-        try {
-          if (await client.probe()) {
-            await client.start(
-              kind: kind,
-              cwd: effectiveCwd,
-              serverId: server.id,
-              hostName: server.name,
-              title: title,
-            );
-            return null;
-          }
-        } catch (_) {
-          // Fall through to SSH.
-        }
       }
       final ssh = manager.clientFor(server.id);
       if (ssh == null) {

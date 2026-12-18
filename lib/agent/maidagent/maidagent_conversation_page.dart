@@ -1292,23 +1292,29 @@ class _MaidAgentConversationPageState
                       ),
                     ),
                     onModelChanged: (model) {
-                      _agentService.updateStructuredSessionConfig(
-                        session.id,
-                        model: model,
-                        clearModel: model == null,
+                      unawaited(
+                        _workspaceController.updateSessionConfig(
+                          session,
+                          model: model,
+                          clearModel: model == null,
+                        ),
                       );
                     },
                     onReasoningEffortChanged: (effort) {
-                      _agentService.updateStructuredSessionConfig(
-                        session.id,
-                        reasoningEffort: effort,
-                        clearReasoningEffort: effort == null,
+                      unawaited(
+                        _workspaceController.updateSessionConfig(
+                          session,
+                          reasoningEffort: effort,
+                          clearReasoningEffort: effort == null,
+                        ),
                       );
                     },
                     onPermissionModeChanged: (mode) {
-                      _agentService.updateStructuredSessionConfig(
-                        session.id,
-                        permissionMode: mode,
+                      unawaited(
+                        _workspaceController.updateSessionConfig(
+                          session,
+                          permissionMode: mode,
+                        ),
                       );
                     },
                     commands: commands.isEmpty ? null : commands,

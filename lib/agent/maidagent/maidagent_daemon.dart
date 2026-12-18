@@ -93,6 +93,23 @@ class MaidAgentDaemonClient {
     }
   }
 
+  Future<Map<String, dynamic>> _patch(String path, {Object? body}) async {
+    try {
+      final response = await _dio.patch<Object?>(
+        path,
+        data: body,
+        options: Options(contentType: Headers.jsonContentType),
+      );
+      return _responseMap(response);
+    } on DioException catch (error) {
+      if (_isMissingRoute(error)) throw MaidCafeRouteMissingException(path);
+      if (error.response?.statusCode == 401) {
+        throw const MaidCafeUnauthorizedException();
+      }
+      throw StateError(_dioError(error));
+    }
+  }
+
   Future<Map<String, dynamic>> _delete(String path) async {
     try {
       final response = await _dio.delete<Object?>(path);
@@ -187,10 +204,15 @@ class MaidAgentDaemonClient {
     );
   }
 
-  Future<void> sendInput(String id, String text, {bool submit = true}) async {
+  Future<void> sendInput(
+    String id,
+    String text, {
+    bool submit = true,
+    String? mode,
+  }) async {
     await _post(
       _sessionPath(id, '/input'),
-      body: {'text': text, 'submit': submit},
+      body: {'text': text, 'submit': submit, 'mode': ?mode},
     );
   }
 
@@ -204,6 +226,10 @@ class MaidAgentDaemonClient {
     required int serverId,
     required String hostName,
     String? title,
+    String? backend,
+    String? model,
+    String? reasoningEffort,
+    String? permissionMode,
   }) async {
     final payload = await _post(
       '/api/v1/agent/sessions',
@@ -211,6 +237,15 @@ class MaidAgentDaemonClient {
         'agent': maidAgentId(kind),
         'cwd': cwd,
         if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+        if (backend != null && backend.trim().isNotEmpty) 'backend': backend,
+        if (model != null &&
+            model.trim().isNotEmpty &&
+            model.trim() != 'default')
+          'model': model.trim(),
+        if (reasoningEffort != null && reasoningEffort.trim().isNotEmpty)
+          'reasoning_effort': reasoningEffort.trim(),
+        if (permissionMode != null && permissionMode.trim().isNotEmpty)
+          'permission_mode': permissionMode.trim(),
       },
     );
     final raw = payload['session'];
@@ -222,6 +257,60 @@ class MaidAgentDaemonClient {
       serverId: serverId,
       hostName: hostName,
     );
+  }
+
+  Future<MaidAgentSession> updateConfig(
+    String id, {
+    required int serverId,
+    required String hostName,
+    String? model,
+    bool clearModel = false,
+    String? reasoningEffort,
+    bool clearReasoningEffort = false,
+    MaidAgentPermissionMode? permissionMode,
+    String? title,
+  }) async {
+    final payload = await _patch(
+      _sessionPath(id, '/config'),
+      body: {
+        'title': ?title,
+        if (clearModel) 'clear_model': true,
+        if (model != null && model.trim().isNotEmpty) 'model': model.trim(),
+        if (clearReasoningEffort) 'clear_reasoning_effort': true,
+        if (reasoningEffort != null && reasoningEffort.trim().isNotEmpty)
+          'reasoning_effort': reasoningEffort.trim(),
+        if (permissionMode != null) 'permission_mode': permissionMode.name,
+      },
+    );
+    final raw = payload['session'];
+    if (raw is! Map) {
+      throw StateError('The daemon did not return the updated session.');
+    }
+    return MaidAgentSession.fromDaemonJson(
+      Map<String, dynamic>.from(raw),
+      serverId: serverId,
+      hostName: hostName,
+    );
+  }
+
+  Future<Map<String, dynamic>?> capabilities({
+    required MaidAgentKind kind,
+    String? cwd,
+    bool refresh = false,
+  }) async {
+    final query = Uri(
+      queryParameters: {
+        'agent': maidAgentId(kind),
+        if (cwd != null && cwd.trim().isNotEmpty) 'cwd': cwd.trim(),
+        if (refresh) 'refresh': '1',
+      },
+    ).query;
+    final payload = await _get('/api/v1/agent/capabilities?$query');
+    final raw = payload['capabilities'];
+    if (raw is List && raw.isNotEmpty && raw.first is Map) {
+      return Map<String, dynamic>.from(raw.first as Map);
+    }
+    return null;
   }
 
   Future<void> delete(String id) async {
