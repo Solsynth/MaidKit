@@ -8,7 +8,26 @@ enum MaidAgentSource { local, ssh, daemon }
 
 enum MaidAgentStatus { running, idle, waiting, exited, unknown }
 
-enum MaidAgentEventKind { message, tool, terminal, image, status, error }
+/// How MaidKit drives or observes a session.
+enum MaidAgentBackend { structured, tmux, daemon, process }
+
+/// Execution permission tier passed to native CLIs (modeled after Paseo's
+/// provider permission/sandbox modes).
+enum MaidAgentPermissionMode { standard, acceptEdits, plan, fullAccess }
+
+enum MaidAgentToolStatus { running, completed, failed }
+
+enum MaidAgentEventKind {
+  message,
+  thinking,
+  tool,
+  todo,
+  metrics,
+  terminal,
+  image,
+  status,
+  error,
+}
 
 /// One coding-agent session, wherever it was discovered.
 ///
@@ -37,6 +56,11 @@ class MaidAgentSession {
     this.supportsImages = false,
     this.updatedAt,
     this.cursor = 0,
+    this.backend,
+    this.providerSessionId,
+    this.model,
+    this.permissionMode = MaidAgentPermissionMode.standard,
+    this.transcriptPath,
   });
 
   final String id;
@@ -60,9 +84,26 @@ class MaidAgentSession {
   final bool supportsImages;
   final DateTime? updatedAt;
   final int cursor;
+  final MaidAgentBackend? backend;
+  final String? providerSessionId;
+  final String? model;
+  final MaidAgentPermissionMode permissionMode;
+  final String? transcriptPath;
+
+  MaidAgentBackend get effectiveBackend {
+    if (backend != null) return backend!;
+    if (source == MaidAgentSource.daemon) return MaidAgentBackend.daemon;
+    if (tmuxSession != null && tmuxSession!.isNotEmpty) {
+      return MaidAgentBackend.tmux;
+    }
+    return MaidAgentBackend.process;
+  }
+
+  bool get isStructured => effectiveBackend == MaidAgentBackend.structured;
 
   bool get isInteractive =>
-      tmuxSession != null && tmuxSession!.isNotEmpty && tmuxPane != null;
+      isStructured ||
+      (tmuxSession != null && tmuxSession!.isNotEmpty && tmuxPane != null);
   bool get isReadOnly => !isInteractive && source != MaidAgentSource.daemon;
 
   MaidAgentSession copyWith({
@@ -73,6 +114,11 @@ class MaidAgentSession {
     bool? managed,
     int? cursor,
     DateTime? updatedAt,
+    MaidAgentBackend? backend,
+    String? providerSessionId,
+    String? model,
+    MaidAgentPermissionMode? permissionMode,
+    String? transcriptPath,
   }) => MaidAgentSession(
     id: id,
     remoteId: remoteId,
@@ -93,6 +139,11 @@ class MaidAgentSession {
     supportsImages: supportsImages,
     updatedAt: updatedAt ?? this.updatedAt,
     cursor: cursor ?? this.cursor,
+    backend: backend ?? this.backend,
+    providerSessionId: providerSessionId ?? this.providerSessionId,
+    model: model ?? this.model,
+    permissionMode: permissionMode ?? this.permissionMode,
+    transcriptPath: transcriptPath ?? this.transcriptPath,
   );
 
   factory MaidAgentSession.fromDaemonJson(
@@ -263,6 +314,17 @@ class MaidAgentEvent {
     this.images = const [],
     this.timestamp,
     this.streaming = false,
+    this.toolCallId,
+    this.toolName,
+    this.toolInput,
+    this.toolOutput,
+    this.toolStatus,
+    this.durationMs,
+    this.inputTokens,
+    this.outputTokens,
+    this.cachedTokens,
+    this.costUsd,
+    this.model,
   });
 
   final String id;
@@ -273,12 +335,62 @@ class MaidAgentEvent {
   final List<MaidAgentImage> images;
   final DateTime? timestamp;
   final bool streaming;
+  final String? toolCallId;
+  final String? toolName;
+  final String? toolInput;
+  final String? toolOutput;
+  final MaidAgentToolStatus? toolStatus;
+  final int? durationMs;
+  final int? inputTokens;
+  final int? outputTokens;
+  final int? cachedTokens;
+  final double? costUsd;
+  final String? model;
 
   bool get isTerminal => kind == MaidAgentEventKind.terminal;
 
+  MaidAgentEvent copyWith({
+    String? text,
+    String? title,
+    List<MaidAgentImage>? images,
+    bool? streaming,
+    String? toolInput,
+    String? toolOutput,
+    MaidAgentToolStatus? toolStatus,
+    int? durationMs,
+    int? inputTokens,
+    int? outputTokens,
+    int? cachedTokens,
+    double? costUsd,
+    String? model,
+  }) => MaidAgentEvent(
+    id: id,
+    kind: kind,
+    role: role,
+    text: text ?? this.text,
+    title: title ?? this.title,
+    images: images ?? this.images,
+    timestamp: timestamp,
+    streaming: streaming ?? this.streaming,
+    toolCallId: toolCallId,
+    toolName: toolName,
+    toolInput: toolInput ?? this.toolInput,
+    toolOutput: toolOutput ?? this.toolOutput,
+    toolStatus: toolStatus ?? this.toolStatus,
+    durationMs: durationMs ?? this.durationMs,
+    inputTokens: inputTokens ?? this.inputTokens,
+    outputTokens: outputTokens ?? this.outputTokens,
+    cachedTokens: cachedTokens ?? this.cachedTokens,
+    costUsd: costUsd ?? this.costUsd,
+    model: model ?? this.model,
+  );
+
   factory MaidAgentEvent.fromDaemonJson(Map<String, dynamic> json) {
     final kind = switch (json['kind']?.toString()) {
+      'thinking' => MaidAgentEventKind.thinking,
       'tool' => MaidAgentEventKind.tool,
+      'todo' => MaidAgentEventKind.todo,
+      'metrics' => MaidAgentEventKind.metrics,
       'terminal' => MaidAgentEventKind.terminal,
       'image' => MaidAgentEventKind.image,
       'status' => MaidAgentEventKind.status,

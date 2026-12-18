@@ -8,6 +8,7 @@ import 'package:maid_kit/theme.dart';
 
 import 'maidagent_agents.dart';
 import 'maidagent_models.dart';
+import 'maidagent_protocol.dart';
 
 enum MaidAgentWorkspaceMode { directory, newWorktree }
 
@@ -20,6 +21,9 @@ class MaidAgentLaunchRequest {
     this.title,
     this.worktreeBranch,
     this.initialPrompt,
+    this.backend = MaidAgentBackend.structured,
+    this.permissionMode = MaidAgentPermissionMode.standard,
+    this.model,
   });
 
   /// Null means this local device.
@@ -29,6 +33,9 @@ class MaidAgentLaunchRequest {
   final String? title;
   final String? worktreeBranch;
   final String? initialPrompt;
+  final MaidAgentBackend backend;
+  final MaidAgentPermissionMode permissionMode;
+  final String? model;
 }
 
 /// Paseo-inspired dialog to start a coding-agent session on this device or a
@@ -52,9 +59,12 @@ Future<MaidAgentLaunchRequest?> showMaidAgentNewSessionDialog(
     hostId = -1;
   }
   var kind = MaidAgentKind.codex;
+  var backend = MaidAgentBackend.structured;
+  var permissionMode = MaidAgentPermissionMode.standard;
   var workspaceMode = MaidAgentWorkspaceMode.directory;
   final cwd = TextEditingController(text: initialCwd ?? '');
   final branch = TextEditingController();
+  final model = TextEditingController();
   final prompt = TextEditingController();
   final title = TextEditingController();
   String? validationError;
@@ -111,11 +121,100 @@ Future<MaidAgentLaunchRequest?> showMaidAgentNewSessionDialog(
                                 ? '${definition.name} · img'
                                 : definition.name,
                           ),
-                          onSelected: (_) =>
-                              setDialogState(() => kind = definition.kind),
+                          onSelected: (_) => setDialogState(() {
+                            kind = definition.kind;
+                            if (!maidAgentSupportsStructured(kind)) {
+                              backend = MaidAgentBackend.tmux;
+                            }
+                          }),
                         ),
                     ],
                   ),
+                  const SizedBox(height: MaidKitSpace.md),
+                  Text(
+                    'agentHostRuntimeMode'.tr(),
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: MaidKitSpace.xs),
+                  SegmentedButton<MaidAgentBackend>(
+                    showSelectedIcon: false,
+                    style: ButtonStyle(
+                      visualDensity: VisualDensity.compact,
+                      textStyle: WidgetStatePropertyAll(
+                        theme.textTheme.labelMedium,
+                      ),
+                    ),
+                    segments: [
+                      ButtonSegment(
+                        value: MaidAgentBackend.structured,
+                        enabled: maidAgentSupportsStructured(kind),
+                        icon: const Icon(Symbols.view_agenda, size: 16),
+                        label: Text('agentHostRuntimeStructured'.tr()),
+                      ),
+                      ButtonSegment(
+                        value: MaidAgentBackend.tmux,
+                        icon: const Icon(Symbols.terminal, size: 16),
+                        label: Text('agentHostRuntimeTmux'.tr()),
+                      ),
+                    ],
+                    selected: {backend},
+                    onSelectionChanged: (selection) {
+                      if (selection.isEmpty) return;
+                      setDialogState(() => backend = selection.first);
+                    },
+                  ),
+                  if (backend == MaidAgentBackend.structured) ...[
+                    const SizedBox(height: MaidKitSpace.sm),
+                    Row(
+                      children: [
+                        Expanded(
+                          child:
+                              DropdownButtonFormField<MaidAgentPermissionMode>(
+                                initialValue: permissionMode,
+                                decoration: InputDecoration(
+                                  labelText: 'agentHostPermissionMode'.tr(),
+                                ),
+                                items: [
+                                  DropdownMenuItem(
+                                    value: MaidAgentPermissionMode.standard,
+                                    child: Text('agentHostPermStandard'.tr()),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: MaidAgentPermissionMode.acceptEdits,
+                                    child: Text(
+                                      'agentHostPermAcceptEdits'.tr(),
+                                    ),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: MaidAgentPermissionMode.plan,
+                                    child: Text('agentHostPermPlan'.tr()),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: MaidAgentPermissionMode.fullAccess,
+                                    child: Text('agentHostPermFull'.tr()),
+                                  ),
+                                ],
+                                onChanged: (value) => setDialogState(
+                                  () => permissionMode =
+                                      value ?? MaidAgentPermissionMode.standard,
+                                ),
+                              ),
+                        ),
+                        const SizedBox(width: MaidKitSpace.sm),
+                        Expanded(
+                          child: TextField(
+                            controller: model,
+                            decoration: InputDecoration(
+                              labelText: 'agentHostModelField'.tr(),
+                              hintText: 'default',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: MaidKitSpace.md),
                   TextField(
                     controller: cwd,
@@ -278,11 +377,15 @@ Future<MaidAgentLaunchRequest?> showMaidAgentNewSessionDialog(
               ? branch.text.trim()
               : null,
           initialPrompt: prompt.text.trim().isEmpty ? null : prompt.text.trim(),
+          backend: backend,
+          permissionMode: permissionMode,
+          model: model.text.trim().isEmpty ? null : model.text.trim(),
         )
       : null;
 
   cwd.dispose();
   branch.dispose();
+  model.dispose();
   prompt.dispose();
   title.dispose();
   return request;

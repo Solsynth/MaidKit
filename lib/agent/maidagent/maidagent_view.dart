@@ -24,6 +24,7 @@ import 'maidagent_new_session_dialog.dart';
 import 'maidagent_providers.dart';
 import 'maidagent_service.dart';
 import 'maidagent_terminal.dart';
+import 'maidagent_timeline.dart';
 
 enum _SessionFilter { all, active, attention, exited }
 
@@ -79,6 +80,7 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
   final Map<String, List<String>> _sentHistoryBySession = {};
   final Map<String, List<MaidAgentQueuedPrompt>> _queueBySession = {};
   final Map<String, MaidAgentStatus> _lastStatusBySession = {};
+  StreamSubscription<String>? _structuredSub;
   int _queueSeq = 0;
 
   MaidAgentService get _service => ref.read(maidAgentServiceProvider);
@@ -86,6 +88,7 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
   @override
   void initState() {
     super.initState();
+    _structuredSub = _service.structuredChanges.listen(_onStructuredChange);
     _scanTimer = Timer.periodic(const Duration(seconds: 8), (_) {
       if (!_scanning && mounted) unawaited(_scan(silent: true));
     });
@@ -96,12 +99,56 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
 
   @override
   void dispose() {
+    _structuredSub?.cancel();
     _scanTimer?.cancel();
     _stopDetail();
     _completeDebounce?.cancel();
     _input.dispose();
     _inputFocus.dispose();
     super.dispose();
+  }
+
+  void _onStructuredChange(String sessionId) {
+    if (!mounted) return;
+    final updated = _service.structuredRuntime.sessionById(sessionId);
+    MaidAgentQueuedPrompt? nextQueued;
+    if (updated != null) {
+      final prev = _lastStatusBySession[sessionId];
+      _lastStatusBySession[sessionId] = updated.status;
+      if (prev == MaidAgentStatus.running &&
+          updated.status == MaidAgentStatus.idle) {
+        final queue = _queueBySession[sessionId];
+        if (queue != null && queue.isNotEmpty) {
+          nextQueued = queue.removeAt(0);
+        }
+      }
+    }
+    setState(() {
+      if (updated == null) {
+        _sessions = _sessions.where((s) => s.id != sessionId).toList();
+      } else {
+        final idx = _sessions.indexWhere((s) => s.id == sessionId);
+        if (idx >= 0) {
+          final copy = [..._sessions];
+          copy[idx] = updated;
+          _sessions = copy;
+        } else {
+          _sessions = [updated, ..._sessions];
+        }
+      }
+      if (_selectedId == sessionId) {
+        if (updated == null) {
+          _selectedId = null;
+          _events = const [];
+        } else {
+          _events = _service.structuredTimeline(updated);
+          _detailLoading = false;
+        }
+      }
+    });
+    if (updated != null && nextQueued != null) {
+      unawaited(_sendToSession(updated, nextQueued.text));
+    }
   }
 
   void _stopDetail() {
@@ -199,7 +246,16 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
     if (session == null) return;
     final generation = ++_detailGeneration;
     unawaited(_loadGitStatus(session, generation));
-    if (session.source == MaidAgentSource.daemon) {
+    if (session.isStructured) {
+      final initial = _service.structuredTimeline(session);
+      if (initial.isNotEmpty) {
+        setState(() {
+          _events = initial;
+          _detailLoading = false;
+        });
+      }
+      unawaited(_loadStructuredTranscript(session, generation));
+    } else if (session.source == MaidAgentSource.daemon) {
       unawaited(_pollDaemon(session, generation));
     } else {
       _terminalTimer = Timer.periodic(
@@ -207,6 +263,27 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
         (_) => unawaited(_captureTerminal(session, generation)),
       );
       unawaited(_captureTerminal(session, generation));
+    }
+  }
+
+  Future<void> _loadStructuredTranscript(
+    MaidAgentSession session,
+    int generation,
+  ) async {
+    try {
+      final events = await _service.loadStructuredTranscript(session);
+      if (!mounted || generation != _detailGeneration) return;
+      setState(() {
+        _events = events;
+        _detailLoading = false;
+        _detailError = null;
+      });
+    } catch (error) {
+      if (!mounted || generation != _detailGeneration) return;
+      setState(() {
+        _detailLoading = false;
+        _detailError = '$error';
+      });
     }
   }
 
@@ -532,14 +609,30 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
     if (request == null || !mounted) return;
 
     try {
-      final effectiveCwd = await _service.start(
+      final created = await _service.start(
         serverId: request.serverId,
         kind: request.kind,
         cwd: request.cwd,
         title: request.title,
         worktreeBranch: request.worktreeBranch,
+        backend: request.backend,
+        permissionMode: request.permissionMode,
+        model: request.model,
       );
       if (!mounted) return;
+      if (created != null) {
+        setState(() {
+          if (!_sessions.any((s) => s.id == created.id)) {
+            _sessions = [created, ..._sessions];
+          }
+        });
+        _select(created);
+        if (request.initialPrompt != null &&
+            request.initialPrompt!.isNotEmpty) {
+          unawaited(_send(request.initialPrompt));
+        }
+        return;
+      }
       await _scan();
       if (!mounted) return;
       final match = _sessions
@@ -550,16 +643,14 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
                 (request.serverId == null
                     ? session.source == MaidAgentSource.local
                     : session.serverId == request.serverId) &&
-                (session.cwd == effectiveCwd ||
-                    session.cwd == request.cwd ||
-                    session.cwd == null),
+                (session.cwd == request.cwd || session.cwd == null),
           )
           .firstOrNull;
       if (match != null) {
         _select(match);
         if (request.initialPrompt != null &&
             request.initialPrompt!.isNotEmpty) {
-          // Give the CLI a moment to initialize its input prompt.
+          // Give the TUI CLI a moment to initialize its input prompt.
           unawaited(
             Future<void>.delayed(const Duration(milliseconds: 900), () {
               if (mounted && _selectedId == match.id) {
@@ -1022,7 +1113,8 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
     final terminalText = parsed?.displayText.trim() ?? '';
     final hasTerminal = terminalText.isNotEmpty;
     final hasEvents = _events.isNotEmpty;
-    final interactive =
+    final interactive = session.isInteractive;
+    final hasTmux =
         session.tmuxSession != null && session.tmuxSession!.isNotEmpty;
     final changesCount = _gitStatus?.files.length ?? 0;
 
@@ -1078,6 +1170,17 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
                             color: scheme.onSurfaceVariant,
                           ),
                         ),
+                        _MetaTag(
+                          icon: session.isStructured
+                              ? Symbols.view_agenda
+                              : Symbols.terminal,
+                          label: session.isStructured ? 'JSON' : 'tmux',
+                        ),
+                        if (session.model?.isNotEmpty == true)
+                          _MetaTag(
+                            icon: Symbols.auto_awesome,
+                            label: session.model!,
+                          ),
                         if (_gitStatus?.isGitRepo == true &&
                             _gitStatus?.branch != null)
                           _MetaTag(
@@ -1120,7 +1223,7 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
                     color: scheme.error,
                   ),
                 ),
-              if (server != null && interactive)
+              if (server != null && hasTmux)
                 IconButton(
                   tooltip: 'agentHostAttachTerminal'.tr(),
                   visualDensity: VisualDensity.compact,
@@ -1319,9 +1422,13 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
     if (!hasTerminal && !hasEvents) {
       return MaidKitEmptyState(
         compact: true,
-        icon: Symbols.terminal,
-        title: 'agentHostWaiting'.tr(),
-        description: 'agentHostWaitingHint'.tr(),
+        icon: session.isStructured ? Symbols.view_agenda : Symbols.terminal,
+        title: session.isStructured
+            ? 'agentHostStructuredReady'.tr()
+            : 'agentHostWaiting'.tr(),
+        description: session.isStructured
+            ? 'agentHostStructuredReadyHint'.tr()
+            : 'agentHostWaitingHint'.tr(),
       );
     }
     return Column(
@@ -1338,13 +1445,9 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
         if (hasEvents)
           Expanded(
             flex: hasTerminal ? 1 : 2,
-            child: ListView.separated(
-              padding: const EdgeInsets.only(bottom: MaidKitSpace.sm),
-              itemCount: _events.length,
-              separatorBuilder: (_, _) =>
-                  const SizedBox(height: MaidKitSpace.xs),
-              itemBuilder: (context, index) =>
-                  _EventCard(event: _events[index]),
+            child: MaidAgentTimeline(
+              events: _events,
+              isRunning: session.status == MaidAgentStatus.running,
             ),
           ),
         if (hasTerminal)
@@ -1761,64 +1864,6 @@ class _SessionTile extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _EventCard extends StatelessWidget {
-  const _EventCard({required this.event});
-
-  final MaidAgentEvent event;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final isTool = event.kind == MaidAgentEventKind.tool;
-    return Container(
-      padding: const EdgeInsets.all(MaidKitSpace.sm),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (event.title != null || event.role != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Text(
-                [
-                  if (event.role != null) event.role!,
-                  if (event.title != null) event.title!,
-                ].join(' · '),
-                style: theme.textTheme.labelSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          if (event.text.isNotEmpty)
-            SelectableText(
-              event.text,
-              style: theme.textTheme.bodySmall?.copyWith(
-                fontFamily: isTool ? MaidKitFonts.mono : null,
-              ),
-            ),
-          if (event.images.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: MaidKitSpace.xs),
-              child: Wrap(
-                spacing: MaidKitSpace.xs,
-                runSpacing: MaidKitSpace.xs,
-                children: [
-                  for (final image in event.images)
-                    MaidAgentImageCard(image: image, maxHeight: 200),
-                ],
-              ),
-            ),
-        ],
       ),
     );
   }

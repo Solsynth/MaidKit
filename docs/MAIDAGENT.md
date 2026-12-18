@@ -5,6 +5,18 @@ opened via `TerminalTabsNotifier.openCodingAgents` and listed in `PaneLauncher`
 and the command palette), separate from the built-in Assistant chat tab. Its
 control-plane layout and workflow take inspiration from Paseo (`paseo.sh`):
 
+* **Structured native CLI runtime (Paseo-style).** For `claude`, `codex`,
+  `opencode`, `pi` and `omp`, MaidKit can drive the CLI directly in native
+  headless JSONL streaming mode (`claude -p --output-format stream-json`,
+  `codex exec --json`, `opencode run --format json`, `pi/omp --mode json`)
+  over local processes or SSH—rendering structured messages, collapsible
+  thinking blocks, live expandable tool-call cards, todos and turn token/cost
+  metrics while preserving native session/thread ids for `--resume` and real
+  `SIGINT` interruption.
+* **Resumable history discovery.** On this device, discovery also surfaces
+  recent Claude Code (`~/.claude/projects/*/*.jsonl`) and Codex
+  (`~/.codex/sessions/*/*/*/rollout-*.jsonl`) sessions so you can inspect
+  their structured transcript and resume them directly.
 * **Status-first sidebar.** Filter sessions by `All`, `Active`, `Attention`
   (waiting/idle) or `Exited`, pin active sessions to a top shelf, collapse host
   groups, and launch directly on a chosen host.

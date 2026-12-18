@@ -2578,5 +2578,20 @@
   "agentHostInitialPromptHint": "描述智能体启动后要执行的任务…",
   "agentHostQueueTooltip": "加入后续队列 (Alt+Enter)",
   "agentHostQueueSendNow": "立即发送",
-  "agentHostQueueEdit": "放回输入框编辑"
+  "agentHostQueueEdit": "放回输入框编辑",
+  "agentHostRuntimeMode": "运行模式",
+  "agentHostRuntimeStructured": "结构化 (JSON)",
+  "agentHostRuntimeTmux": "终端 (tmux)",
+  "agentHostPermissionMode": "权限模式",
+  "agentHostPermStandard": "默认",
+  "agentHostPermAcceptEdits": "自动接受编辑",
+  "agentHostPermPlan": "规划 / 只读",
+  "agentHostPermFull": "完全访问",
+  "agentHostModelField": "模型（可选）",
+  "agentHostRoleUser": "你",
+  "agentHostRoleAssistant": "智能体",
+  "agentHostThinking": "思考过程",
+  "agentHostWorking": "智能体正在执行…",
+  "agentHostStructuredReady": "准备就绪",
+  "agentHostStructuredReadyHint": "在下方发送消息以启动结构化对话，实时查看工具调用、推理过程和用量统计。"
 }

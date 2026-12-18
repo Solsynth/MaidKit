@@ -7,6 +7,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_agents.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_composer.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_models.dart';
+import 'package:maid_kit/agent/maidagent/maidagent_protocol.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_status_notifier.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_terminal.dart';
 import 'package:maid_kit/servers/terminal_tabs_provider.dart';
@@ -518,5 +519,106 @@ R  old/path.dart -> new/path.dart
       ),
       isNull,
     );
+  });
+
+  test('protocol decodes Claude stream-json thinking, tool_use/tool_result correlation, and metrics', () {
+    final decoder = MaidAgentProtocolDecoder(MaidAgentKind.claude);
+    final timeline = <MaidAgentEvent>[];
+
+    const lines = [
+      '{"type":"system","subtype":"init","session_id":"sess-42","model":"claude-sonnet-4-5","cwd":"/srv/app"}',
+      '{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"Inspecting pubspec"},{"type":"tool_use","id":"call_1","name":"Read","input":{"file_path":"/srv/app/pubspec.yaml"}}]}}',
+      '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"call_1","content":"name: app"}]}}',
+      '{"type":"assistant","message":{"content":[{"type":"text","text":"All set!"}]}}',
+      '{"type":"result","session_id":"sess-42","duration_ms":2400,"total_cost_usd":0.012,"usage":{"input_tokens":1200,"output_tokens":340,"cache_read_input_tokens":600}}',
+    ];
+
+    for (final line in lines) {
+      final delta = decoder.decodeLine(line);
+      MaidAgentProtocolDecoder.applyDelta(timeline, delta);
+    }
+
+    expect(decoder.providerSessionId, 'sess-42');
+    expect(decoder.model, 'claude-sonnet-4-5');
+    expect(timeline, hasLength(4));
+    expect(timeline[0].kind, MaidAgentEventKind.thinking);
+    expect(timeline[0].text, 'Inspecting pubspec');
+    expect(timeline[1].kind, MaidAgentEventKind.tool);
+    expect(timeline[1].title, 'Read · app/pubspec.yaml');
+    expect(timeline[1].toolStatus, MaidAgentToolStatus.completed);
+    expect(timeline[1].toolOutput, 'name: app');
+    expect(timeline[2].kind, MaidAgentEventKind.message);
+    expect(timeline[2].text, 'All set!');
+    expect(timeline[3].kind, MaidAgentEventKind.metrics);
+    expect(timeline[3].inputTokens, 1200);
+    expect(timeline[3].outputTokens, 340);
+    expect(timeline[3].cachedTokens, 600);
+    expect(timeline[3].costUsd, 0.012);
+  });
+
+  test('protocol decodes Codex exec --json events and updates command_execution in place', () {
+    final decoder = MaidAgentProtocolDecoder(MaidAgentKind.codex);
+    final timeline = <MaidAgentEvent>[];
+
+    const lines = [
+      '{"type":"thread.started","thread_id":"thr-99"}',
+      '{"type":"item.started","item":{"id":"cmd1","type":"command_execution","command":"flutter test"}}',
+      '{"type":"item.completed","item":{"id":"cmd1","type":"command_execution","command":"flutter test","aggregated_output":"All tests passed","exit_code":0}}',
+      '{"type":"item.completed","item":{"id":"msg1","type":"agent_message","text":"Tests are green."}}',
+      '{"type":"turn.completed","usage":{"input_tokens":500,"cached_input_tokens":100,"output_tokens":80}}',
+    ];
+
+    for (final line in lines) {
+      final delta = decoder.decodeLine(line);
+      MaidAgentProtocolDecoder.applyDelta(timeline, delta);
+    }
+
+    expect(decoder.providerSessionId, 'thr-99');
+    expect(timeline, hasLength(3));
+    expect(timeline[0].kind, MaidAgentEventKind.tool);
+    expect(timeline[0].toolStatus, MaidAgentToolStatus.completed);
+    expect(timeline[0].toolOutput, 'All tests passed');
+    expect(timeline[1].kind, MaidAgentEventKind.message);
+    expect(timeline[1].text, 'Tests are green.');
+    expect(timeline[2].kind, MaidAgentEventKind.metrics);
+    expect(timeline[2].inputTokens, 500);
+  });
+
+  test('buildStructuredTurnCommand builds resume & permission flags for Claude and Codex', () {
+    final claude = buildStructuredTurnCommand(
+      kind: MaidAgentKind.claude,
+      binary: '/usr/local/bin/claude',
+      prompt: 'fix tests',
+      cwd: '/srv/app',
+      providerSessionId: 'sess-1',
+      model: 'claude-sonnet-4-5',
+      permissionMode: MaidAgentPermissionMode.acceptEdits,
+    );
+    expect(
+      claude.args,
+      containsAll([
+        '-p',
+        'fix tests',
+        '--output-format',
+        'stream-json',
+        '--resume',
+        'sess-1',
+        '--model',
+        'claude-sonnet-4-5',
+        '--permission-mode',
+        'acceptEdits',
+      ]),
+    );
+
+    final codexResume = buildStructuredTurnCommand(
+      kind: MaidAgentKind.codex,
+      binary: 'codex',
+      prompt: 'continue',
+      cwd: '/srv/app',
+      providerSessionId: 'thr-1',
+    );
+    expect(codexResume.args, ['exec', 'resume', '--json', 'thr-1', 'continue']);
+
+    expect(claudeProjectDirEncode('/Users/alice/app'), '-Users-alice-app');
   });
 }

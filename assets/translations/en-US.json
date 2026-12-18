@@ -2578,5 +2578,20 @@
   "agentHostInitialPromptHint": "Describe the task to send once the agent starts…",
   "agentHostQueueTooltip": "Queue follow-up (Alt+Enter)",
   "agentHostQueueSendNow": "Send now",
-  "agentHostQueueEdit": "Edit in composer"
+  "agentHostQueueEdit": "Edit in composer",
+  "agentHostRuntimeMode": "Runtime",
+  "agentHostRuntimeStructured": "Structured (JSON)",
+  "agentHostRuntimeTmux": "Terminal (tmux)",
+  "agentHostPermissionMode": "Permissions",
+  "agentHostPermStandard": "Default",
+  "agentHostPermAcceptEdits": "Accept edits",
+  "agentHostPermPlan": "Plan / Read-only",
+  "agentHostPermFull": "Full access",
+  "agentHostModelField": "Model (optional)",
+  "agentHostRoleUser": "You",
+  "agentHostRoleAssistant": "Agent",
+  "agentHostThinking": "Thinking",
+  "agentHostWorking": "Agent is working…",
+  "agentHostStructuredReady": "Ready for your prompt",
+  "agentHostStructuredReadyHint": "Send a message below to run a structured turn with live tool calls, reasoning and metrics."
 }

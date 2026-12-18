@@ -18,6 +18,8 @@ import 'package:maid_kit/servers/ssh_connection_manager.dart';
 import 'maidagent_agents.dart';
 import 'maidagent_daemon.dart';
 import 'maidagent_models.dart';
+import 'maidagent_protocol.dart';
+import 'maidagent_runner.dart';
 
 /// Raised when a host has no route this build can use for an agent operation.
 class MaidAgentUnavailableException implements Exception {
@@ -79,6 +81,64 @@ class MaidAgentService {
 
   final Map<int, Server> _retained = {};
   final Map<int, (MaidCafeStreamSession, MaidAgentDaemonClient)> _clients = {};
+  final MaidAgentStructuredRuntime structuredRuntime =
+      MaidAgentStructuredRuntime();
+
+  Stream<String> get structuredChanges => structuredRuntime.changes;
+
+  List<MaidAgentEvent> structuredTimeline(MaidAgentSession session) =>
+      structuredRuntime.timelineFor(session.id);
+
+  /// Loads on-disk JSONL transcript history for a discovered structured session
+  /// (Claude Code `~/.claude/projects/` or Codex `~/.codex/sessions/`).
+  Future<List<MaidAgentEvent>> loadStructuredTranscript(
+    MaidAgentSession session,
+  ) async {
+    if (!session.isStructured) return const [];
+    if (structuredRuntime.isTranscriptLoaded(session.id)) {
+      return structuredRuntime.timelineFor(session.id);
+    }
+    final path = session.transcriptPath;
+    if (path == null || path.isEmpty) {
+      structuredRuntime.markTranscriptLoaded(session.id, const []);
+      return structuredRuntime.timelineFor(session.id);
+    }
+    String raw = '';
+    if (session.source == MaidAgentSource.local) {
+      if (!kIsWeb) {
+        final file = File(path);
+        if (await file.exists()) {
+          final length = await file.length();
+          const maxBytes = 512 * 1024;
+          if (length <= maxBytes) {
+            raw = await file.readAsString();
+          } else {
+            final raf = await file.open();
+            try {
+              await raf.setPosition(length - maxBytes);
+              final bytes = await raf.read(maxBytes);
+              raw = utf8.decode(bytes, allowMalformed: true);
+            } finally {
+              await raf.close();
+            }
+          }
+        }
+      }
+    } else if (session.serverId != null) {
+      final ssh = manager.clientFor(session.serverId!);
+      if (ssh != null) {
+        final result = await _runSsh(
+          ssh,
+          'tail -c 524288 ${_shellQuote(path)} 2>/dev/null',
+        );
+        if (result.exitCode == 0) raw = result.stdout;
+      }
+    }
+    final decoder = MaidAgentProtocolDecoder(session.kind);
+    final events = decoder.decodeTranscript(raw);
+    structuredRuntime.markTranscriptLoaded(session.id, events);
+    return structuredRuntime.timelineFor(session.id);
+  }
 
   void retainServers(List<Server> servers) {
     final wanted = <int, Server>{
@@ -105,6 +165,7 @@ class MaidAgentService {
   }
 
   void dispose() {
+    structuredRuntime.dispose();
     for (final entry in _clients.values) {
       entry.$2.close();
     }
@@ -138,6 +199,13 @@ class MaidAgentService {
         sessions.addAll(await _scanLocal());
       } catch (error) {
         errors['This device'] = '$error';
+      }
+      try {
+        for (final discovered in await _discoverLocalStructuredHistory()) {
+          structuredRuntime.registerDiscoveredSession(discovered);
+        }
+      } catch (_) {
+        // History discovery is best-effort.
       }
     }
 
@@ -177,6 +245,13 @@ class MaidAgentService {
       }
     }
 
+    final seenIds = <String>{for (final s in sessions) s.id};
+    for (final structured in structuredRuntime.sessions()) {
+      if (seenIds.add(structured.id)) {
+        sessions.add(structured);
+      }
+    }
+
     sessions.sort((a, b) {
       final left = a.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
       final right = b.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
@@ -184,6 +259,167 @@ class MaidAgentService {
       return byTime != 0 ? byTime : a.title.compareTo(b.title);
     });
     return MaidAgentScanResult(sessions: sessions, hostErrors: errors);
+  }
+
+  /// Discovers recent resumable Claude Code (`~/.claude/projects/*/*.jsonl`)
+  /// and Codex (`~/.codex/sessions/*/*/*/rollout-*.jsonl`) sessions on this
+  /// device, similar to Paseo's session history discovery.
+  Future<List<MaidAgentSession>> _discoverLocalStructuredHistory() async {
+    final home =
+        Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
+    if (home == null || home.isEmpty) return const [];
+    final candidates = <(DateTime, MaidAgentKind, File)>[];
+
+    // 1. Claude Code transcripts
+    final claudeProjects = Directory('$home/.claude/projects');
+    if (await claudeProjects.exists()) {
+      await for (final projectDir in claudeProjects.list(followLinks: false)) {
+        if (projectDir is! Directory) continue;
+        await for (final entity in projectDir.list(followLinks: false)) {
+          if (entity is! File || !entity.path.endsWith('.jsonl')) continue;
+          final name = entity.path.split('/').last;
+          if (name.startsWith('agent-')) continue; // skip subagent sidechains
+          final stat = await entity.stat();
+          candidates.add((stat.modified, MaidAgentKind.claude, entity));
+        }
+      }
+    }
+
+    // 2. Codex rollouts
+    final codexSessions = Directory('$home/.codex/sessions');
+    if (await codexSessions.exists()) {
+      await for (final entity in codexSessions.list(
+        recursive: true,
+        followLinks: false,
+      )) {
+        if (entity is! File || !entity.path.endsWith('.jsonl')) continue;
+        final name = entity.path.split('/').last;
+        if (!name.startsWith('rollout-')) continue;
+        final stat = await entity.stat();
+        candidates.add((stat.modified, MaidAgentKind.codex, entity));
+      }
+    }
+
+    candidates.sort((a, b) => b.$1.compareTo(a.$1));
+    final results = <MaidAgentSession>[];
+    for (final (modified, kind, file) in candidates.take(12)) {
+      final meta = await _readTranscriptHeader(kind, file);
+      if (meta == null) continue;
+      final sessionId = meta.$1;
+      final cwd = meta.$2;
+      final title = meta.$3;
+      final remoteId = 'history:${kind.name}:$sessionId';
+      results.add(
+        MaidAgentSession(
+          id: 'local:$remoteId',
+          remoteId: remoteId,
+          kind: kind,
+          title: title,
+          source: MaidAgentSource.local,
+          hostKey: 'local',
+          hostName: 'This device',
+          cwd: cwd,
+          status: MaidAgentStatus.idle,
+          managed: false,
+          supportsImages: maidAgentSupportsImages(kind),
+          updatedAt: modified,
+          backend: MaidAgentBackend.structured,
+          providerSessionId: sessionId,
+          transcriptPath: file.path,
+        ),
+      );
+    }
+    return results;
+  }
+
+  /// Reads the first few KB of a JSONL transcript to extract
+  /// `(providerSessionId, cwd, title)`.
+  Future<(String, String?, String)?> _readTranscriptHeader(
+    MaidAgentKind kind,
+    File file,
+  ) async {
+    try {
+      final head = await _readHead(file, 16 * 1024);
+      final text = utf8.decode(head, allowMalformed: true);
+      final fileBase = file.path.split('/').last.replaceAll('.jsonl', '');
+      String? sessionId;
+      String? cwd;
+      String? firstUserPrompt;
+      for (final line in const LineSplitter().convert(text)) {
+        final trimmed = line.trim();
+        if (!trimmed.startsWith('{')) continue;
+        final Object? decoded;
+        try {
+          decoded = jsonDecode(trimmed);
+        } catch (_) {
+          continue;
+        }
+        if (decoded is! Map) continue;
+        if (kind == MaidAgentKind.claude) {
+          sessionId ??= decoded['sessionId']?.toString();
+          cwd ??= decoded['cwd']?.toString();
+          if (firstUserPrompt == null && decoded['type'] == 'user') {
+            final msg = decoded['message'];
+            if (msg is Map) {
+              final content = msg['content'];
+              if (content is String && content.trim().isNotEmpty) {
+                firstUserPrompt = content.trim();
+              } else if (content is List) {
+                for (final b in content) {
+                  if (b is Map &&
+                      b['type'] == 'text' &&
+                      b['text'] != null &&
+                      b['text'].toString().trim().isNotEmpty) {
+                    firstUserPrompt = b['text'].toString().trim();
+                    break;
+                  }
+                }
+              }
+            }
+          }
+        } else if (kind == MaidAgentKind.codex) {
+          if (decoded['type'] == 'session_meta' && decoded['payload'] is Map) {
+            final p = decoded['payload'] as Map;
+            sessionId ??= p['id']?.toString();
+            cwd ??= p['cwd']?.toString();
+          }
+          if (firstUserPrompt == null &&
+              decoded['type'] == 'response_item' &&
+              decoded['payload'] is Map) {
+            final p = decoded['payload'] as Map;
+            if (p['type'] == 'message' && p['role'] == 'user') {
+              final content = p['content'];
+              if (content is List) {
+                for (final b in content) {
+                  if (b is Map &&
+                      b['text'] != null &&
+                      b['text'].toString().trim().isNotEmpty) {
+                    firstUserPrompt = b['text'].toString().trim();
+                    break;
+                  }
+                }
+              }
+            }
+          }
+        }
+        if (sessionId != null && cwd != null && firstUserPrompt != null) break;
+      }
+      final resolvedId = sessionId?.isNotEmpty == true ? sessionId! : fileBase;
+      final dirName = cwd != null && cwd.isNotEmpty
+          ? cwd.split('/').where((p) => p.isNotEmpty).lastOrNull ?? ''
+          : '';
+      final rawTitle = firstUserPrompt != null
+          ? firstUserPrompt.replaceAll(RegExp(r'\s+'), ' ')
+          : (dirName.isNotEmpty
+                ? '${maidAgentDisplayName(kind)} · $dirName'
+                : maidAgentDisplayName(kind));
+      final title = rawTitle.length > 52
+          ? '${rawTitle.substring(0, 51)}…'
+          : rawTitle;
+      return (resolvedId, cwd, title);
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<List<MaidAgentSession>> _scanLocal() async {
@@ -285,6 +521,37 @@ class MaidAgentService {
     String text, {
     bool submit = true,
   }) async {
+    if (session.isStructured) {
+      final definition = maidAgentDefinition(session.kind);
+      if (session.source == MaidAgentSource.local) {
+        final binary = await _resolveBinaryLocal(definition);
+        unawaited(
+          structuredRuntime.runTurn(
+            session: session,
+            prompt: text,
+            binary: binary,
+          ),
+        );
+        return;
+      }
+      final serverId = session.serverId;
+      final ssh = serverId == null ? null : manager.clientFor(serverId);
+      if (ssh == null) {
+        throw const MaidAgentUnavailableException(
+          'Connect over SSH to message this structured agent session.',
+        );
+      }
+      final binary = await _resolveBinarySsh(ssh, definition);
+      unawaited(
+        structuredRuntime.runTurn(
+          session: session,
+          prompt: text,
+          binary: binary,
+          sshClient: ssh,
+        ),
+      );
+      return;
+    }
     if (session.source == MaidAgentSource.daemon) {
       final server = await _serverFor(session);
       final client = await _daemonClientFor(server);
@@ -317,6 +584,12 @@ class MaidAgentService {
 
   Future<void> sendKeys(MaidAgentSession session, List<String> keys) async {
     if (keys.isEmpty) return;
+    if (session.isStructured) {
+      if (keys.contains('C-c') || keys.contains('Escape')) {
+        await structuredRuntime.interrupt(session.id);
+      }
+      return;
+    }
     for (final key in keys) {
       if (!_allowedKeys.contains(key)) {
         throw ArgumentError('Key "$key" is not allowed.');
@@ -338,12 +611,15 @@ class MaidAgentService {
     await _runTmux(session, ['send-keys', '-t', pane, ...keys]);
   }
 
-  Future<String> start({
+  Future<MaidAgentSession?> start({
     required int? serverId,
     required MaidAgentKind kind,
     required String cwd,
     String? title,
     String? worktreeBranch,
+    MaidAgentBackend backend = MaidAgentBackend.structured,
+    String? model,
+    MaidAgentPermissionMode permissionMode = MaidAgentPermissionMode.standard,
   }) async {
     var effectiveCwd = cwd.trim();
     final branch = worktreeBranch?.trim();
@@ -355,6 +631,69 @@ class MaidAgentService {
       );
     }
     final definition = maidAgentDefinition(kind);
+    final useStructured =
+        backend == MaidAgentBackend.structured &&
+        maidAgentSupportsStructured(kind);
+
+    if (useStructured) {
+      if (!effectiveCwd.startsWith('/')) {
+        throw ArgumentError('Working directory must be an absolute path.');
+      }
+      if (serverId == null) {
+        if (kIsWeb) {
+          throw const MaidAgentUnavailableException(
+            'Local agent processes are unavailable in a browser build.',
+          );
+        }
+        final check = await _runLocal('sh', [
+          '-c',
+          'test -d ${_shellQuote(effectiveCwd)}',
+        ]);
+        if (check.$2 != 0) {
+          throw StateError('Working directory "$effectiveCwd" does not exist.');
+        }
+        await _resolveBinaryLocal(definition);
+        return structuredRuntime.createSession(
+          kind: kind,
+          cwd: effectiveCwd,
+          source: MaidAgentSource.local,
+          hostKey: 'local',
+          hostName: 'This device',
+          title: title,
+          model: model,
+          permissionMode: permissionMode,
+        );
+      }
+      final server = await repository.serverById(serverId);
+      if (server == null) {
+        throw const MaidAgentUnavailableException(
+          'The server no longer exists.',
+        );
+      }
+      final ssh = manager.clientFor(server.id);
+      if (ssh == null) {
+        throw const MaidAgentUnavailableException(
+          'Connect over SSH to run a structured coding agent on this host.',
+        );
+      }
+      final check = await _runSsh(ssh, 'test -d ${_shellQuote(effectiveCwd)}');
+      if (check.exitCode != 0) {
+        throw StateError('Working directory "$effectiveCwd" does not exist.');
+      }
+      await _resolveBinarySsh(ssh, definition);
+      return structuredRuntime.createSession(
+        kind: kind,
+        cwd: effectiveCwd,
+        source: MaidAgentSource.ssh,
+        hostKey: 'server-${server.id}',
+        hostName: server.name,
+        serverId: server.id,
+        title: title,
+        model: model,
+        permissionMode: permissionMode,
+      );
+    }
+
     if (serverId != null) {
       final server = await repository.serverById(serverId);
       if (server == null) {
@@ -373,7 +712,7 @@ class MaidAgentService {
               hostName: server.name,
               title: title,
             );
-            return effectiveCwd;
+            return null;
           }
         } catch (_) {
           // Fall through to SSH.
@@ -386,7 +725,7 @@ class MaidAgentService {
         );
       }
       await _startTmuxOverSsh(ssh, definition, effectiveCwd);
-      return effectiveCwd;
+      return null;
     }
     if (kIsWeb) {
       throw const MaidAgentUnavailableException(
@@ -394,7 +733,38 @@ class MaidAgentService {
       );
     }
     await _startTmuxLocal(definition, effectiveCwd);
-    return effectiveCwd;
+    return null;
+  }
+
+  Future<String> _resolveBinaryLocal(MaidAgentDefinition definition) async {
+    for (final candidate in definition.binaries) {
+      final result = await _runLocal('sh', [
+        '-c',
+        'command -v ${_shellQuote(candidate)}',
+      ]);
+      final path = result.$1.trim();
+      if (result.$2 == 0 && path.isNotEmpty) return path;
+    }
+    throw StateError(
+      'None of ${definition.binaries.join(', ')} is installed on this device.',
+    );
+  }
+
+  Future<String> _resolveBinarySsh(
+    SSHClient client,
+    MaidAgentDefinition definition,
+  ) async {
+    for (final candidate in definition.binaries) {
+      final result = await _runSsh(
+        client,
+        'command -v ${_shellQuote(candidate)}',
+      );
+      final path = result.stdout.trim();
+      if (result.exitCode == 0 && path.isNotEmpty) return path;
+    }
+    throw StateError(
+      'None of ${definition.binaries.join(', ')} is installed on this host.',
+    );
   }
 
   /// Creates an isolated Git worktree for a coding agent (Paseo-style
@@ -651,6 +1021,10 @@ class MaidAgentService {
   }
 
   Future<void> delete(MaidAgentSession session) async {
+    if (session.isStructured) {
+      await structuredRuntime.removeSession(session.id);
+      return;
+    }
     if (session.source == MaidAgentSource.daemon) {
       final server = await _serverFor(session);
       final client = await _daemonClientFor(server);

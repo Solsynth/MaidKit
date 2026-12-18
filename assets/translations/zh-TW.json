@@ -2536,5 +2536,20 @@
   "agentHostInitialPromptHint": "描述智慧體啟動後要執行的任務…",
   "agentHostQueueTooltip": "加入後續佇列 (Alt+Enter)",
   "agentHostQueueSendNow": "立即傳送",
-  "agentHostQueueEdit": "放回輸入框編輯"
+  "agentHostQueueEdit": "放回輸入框編輯",
+  "agentHostRuntimeMode": "執行模式",
+  "agentHostRuntimeStructured": "結構化 (JSON)",
+  "agentHostRuntimeTmux": "終端 (tmux)",
+  "agentHostPermissionMode": "權限模式",
+  "agentHostPermStandard": "預設",
+  "agentHostPermAcceptEdits": "自動接受編輯",
+  "agentHostPermPlan": "規劃 / 唯讀",
+  "agentHostPermFull": "完全存取",
+  "agentHostModelField": "模型（選填）",
+  "agentHostRoleUser": "你",
+  "agentHostRoleAssistant": "智慧體",
+  "agentHostThinking": "思考過程",
+  "agentHostWorking": "智慧體正在執行…",
+  "agentHostStructuredReady": "準備就緒",
+  "agentHostStructuredReadyHint": "在下方傳送訊息以啟動結構化對話，即時檢視工具呼叫、推理過程與用量統計。"
 }
