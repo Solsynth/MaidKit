@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:maid_kit/shared/presentation/markdown_content.dart';
 import 'package:maid_kit/theme.dart';
 
 import 'maidagent_files_panel.dart';
@@ -57,28 +58,72 @@ class _MaidAgentTimelineState extends State<MaidAgentTimeline> {
   @override
   Widget build(BuildContext context) {
     final itemCount = widget.events.length + (widget.isRunning ? 1 : 0);
-    return ListView.separated(
-      controller: _scroll,
-      padding: const EdgeInsets.only(bottom: MaidKitSpace.md),
-      itemCount: itemCount,
-      separatorBuilder: (_, _) => const SizedBox(height: MaidKitSpace.xs),
-      itemBuilder: (context, index) {
-        if (index == widget.events.length) {
-          return const _RunningTurnIndicator();
-        }
-        final event = widget.events[index];
-        return switch (event.kind) {
-          MaidAgentEventKind.thinking => _ThinkingDisclosure(event: event),
-          MaidAgentEventKind.tool => _ToolCallCard(event: event),
-          MaidAgentEventKind.todo => _TodoCard(event: event),
-          MaidAgentEventKind.metrics => _TurnMetricsFooter(event: event),
-          MaidAgentEventKind.error => _NoticeRow(event: event, isError: true),
-          MaidAgentEventKind.status => _NoticeRow(event: event, isError: false),
-          MaidAgentEventKind.message ||
-          MaidAgentEventKind.image ||
-          MaidAgentEventKind.terminal => _MessageCard(event: event),
-        };
-      },
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 820),
+        child: ListView.separated(
+          controller: _scroll,
+          padding: const EdgeInsets.symmetric(
+            horizontal: MaidKitSpace.md,
+            vertical: MaidKitSpace.sm,
+          ),
+          itemCount: itemCount,
+          separatorBuilder: (_, _) => const SizedBox(height: MaidKitSpace.sm),
+          itemBuilder: (context, index) {
+            if (index == widget.events.length) {
+              return const Align(
+                alignment: Alignment.centerLeft,
+                child: _RunningTurnIndicator(),
+              );
+            }
+            final event = widget.events[index];
+            return switch (event.kind) {
+              MaidAgentEventKind.thinking => Align(
+                alignment: Alignment.centerLeft,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 760),
+                  child: _ThinkingDisclosure(event: event),
+                ),
+              ),
+              MaidAgentEventKind.tool => Align(
+                alignment: Alignment.centerLeft,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 760),
+                  child: _ToolCallCard(event: event),
+                ),
+              ),
+              MaidAgentEventKind.todo => Align(
+                alignment: Alignment.centerLeft,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 760),
+                  child: _TodoCard(event: event),
+                ),
+              ),
+              MaidAgentEventKind.metrics => Align(
+                alignment: Alignment.centerLeft,
+                child: _TurnMetricsFooter(event: event),
+              ),
+              MaidAgentEventKind.error => Align(
+                alignment: Alignment.centerLeft,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 760),
+                  child: _NoticeRow(event: event, isError: true),
+                ),
+              ),
+              MaidAgentEventKind.status => Align(
+                alignment: Alignment.centerLeft,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 760),
+                  child: _NoticeRow(event: event, isError: false),
+                ),
+              ),
+              MaidAgentEventKind.message ||
+              MaidAgentEventKind.image ||
+              MaidAgentEventKind.terminal => _MessageCard(event: event),
+            };
+          },
+        ),
+      ),
     );
   }
 }
@@ -93,75 +138,77 @@ class _MessageCard extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isUser = event.role == 'user';
-    return Container(
-      padding: const EdgeInsets.all(MaidKitSpace.sm),
-      decoration: BoxDecoration(
-        color: isUser
-            ? scheme.primaryContainer.withValues(alpha: 0.4)
-            : scheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                isUser ? Symbols.person : Symbols.auto_awesome,
-                size: 14,
-                color: isUser ? scheme.primary : scheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: MaidKitSpace.xs),
-              Text(
-                isUser
-                    ? 'agentHostRoleUser'.tr()
-                    : (event.title ?? 'agentHostRoleAssistant'.tr()),
-                style: theme.textTheme.labelSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: isUser ? scheme.primary : scheme.onSurfaceVariant,
+    final color = isUser
+        ? scheme.secondaryContainer
+        : scheme.surfaceContainerLow;
+
+    return Align(
+      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 760),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(MaidKitRadius.md),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (event.text.isNotEmpty)
+              isUser
+                  ? SelectableText(
+                      event.text,
+                      style: theme.textTheme.bodyMedium?.copyWith(height: 1.45),
+                    )
+                  : Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: MaidKitMarkdownContent(
+                            content: event.text,
+                            textStyle: theme.textTheme.bodyMedium,
+                          ),
+                        ),
+                        const SizedBox(width: MaidKitSpace.xs),
+                        IconButton(
+                          tooltip: 'agentHostCopyOutput'.tr(),
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 24,
+                            height: 24,
+                          ),
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: event.text));
+                          },
+                          icon: Icon(
+                            Symbols.content_copy,
+                            size: 13,
+                            color: scheme.onSurfaceVariant.withValues(
+                              alpha: 0.7,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+            if (event.images.isNotEmpty)
+              Padding(
+                padding: EdgeInsets.only(
+                  top: event.text.isNotEmpty ? MaidKitSpace.xs : 0,
+                ),
+                child: Wrap(
+                  spacing: MaidKitSpace.xs,
+                  runSpacing: MaidKitSpace.xs,
+                  children: [
+                    for (final image in event.images)
+                      MaidAgentImageCard(image: image, maxHeight: 200),
+                  ],
                 ),
               ),
-              const Spacer(),
-              if (event.text.isNotEmpty)
-                IconButton(
-                  tooltip: 'agentHostCopyOutput'.tr(),
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 22,
-                    height: 22,
-                  ),
-                  onPressed: () {
-                    Clipboard.setData(ClipboardData(text: event.text));
-                  },
-                  icon: Icon(
-                    Symbols.content_copy,
-                    size: 13,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-            ],
-          ),
-          if (event.text.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            SelectableText(
-              event.text,
-              style: theme.textTheme.bodyMedium?.copyWith(height: 1.45),
-            ),
           ],
-          if (event.images.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: MaidKitSpace.xs),
-              child: Wrap(
-                spacing: MaidKitSpace.xs,
-                runSpacing: MaidKitSpace.xs,
-                children: [
-                  for (final image in event.images)
-                    MaidAgentImageCard(image: image, maxHeight: 200),
-                ],
-              ),
-            ),
-        ],
+        ),
       ),
     );
   }

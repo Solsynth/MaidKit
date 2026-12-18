@@ -16,6 +16,7 @@ import 'package:maid_kit/servers/server_repository.dart';
 import 'package:maid_kit/servers/ssh_connection_manager.dart';
 
 import 'maidagent_agents.dart';
+import 'maidagent_capabilities.dart';
 import 'maidagent_daemon.dart';
 import 'maidagent_models.dart';
 import 'maidagent_protocol.dart';
@@ -56,6 +57,45 @@ const _allowedKeys = {
   'End',
 };
 
+const _envStartMarker = '__MAIDAGENT_ENV_START__';
+const _envEndMarker = '__MAIDAGENT_ENV_END__';
+
+/// Shell command that dumps the user's real configured login/interactive shell
+/// environment between markers so banners or MOTD output are ignored.
+const _readHostEnvShellCommand =
+    '_sh="\${SHELL:-/bin/sh}"; '
+    '_dump=\'printf "$_envStartMarker\\n"; env; printf "$_envEndMarker\\n"\'; '
+    '_out=\$("\$_sh" -ilc "\$_dump" </dev/null 2>/dev/null || true); '
+    'case "\$_out" in *"$_envStartMarker"*) printf "%s\\n" "\$_out" ;; '
+    '*) "\$_sh" -lc "\$_dump" </dev/null 2>/dev/null || '
+    '{ printf "$_envStartMarker\\n"; env; printf "$_envEndMarker\\n"; } ;; esac';
+
+/// Parses `KEY=VALUE` lines between [_envStartMarker] and [_envEndMarker].
+Map<String, String> parseHostEnvOutput(String stdout) {
+  final startIdx = stdout.lastIndexOf(_envStartMarker);
+  if (startIdx < 0) return const {};
+  final bodyStart = startIdx + _envStartMarker.length;
+  final endIdx = stdout.indexOf(_envEndMarker, bodyStart);
+  final body = endIdx < 0
+      ? stdout.substring(bodyStart)
+      : stdout.substring(bodyStart, endIdx);
+  final env = <String, String>{};
+  for (final line in const LineSplitter().convert(body)) {
+    final eq = line.indexOf('=');
+    if (eq <= 0) continue;
+    final key = line.substring(0, eq).trim();
+    if (key.isEmpty || key.contains(' ')) continue;
+    env[key] = line.substring(eq + 1);
+  }
+  return env;
+}
+
+String _exportPathPrefix(Map<String, String> hostEnv) {
+  final path = hostEnv['PATH'];
+  if (path == null || path.isEmpty) return '';
+  return 'export PATH=${_shellQuote(path)}; ';
+}
+
 String _shellQuote(String value) => "'${value.replaceAll("'", "'\"'\"'")}'";
 
 String _randomToken() {
@@ -81,13 +121,346 @@ class MaidAgentService {
 
   final Map<int, Server> _retained = {};
   final Map<int, (MaidCafeStreamSession, MaidAgentDaemonClient)> _clients = {};
+  final Map<String, MaidAgentCapabilities> _capabilitiesCache = {};
+  final Map<String, Future<MaidAgentCapabilities>> _inFlightProbes = {};
+  final Map<String, Map<String, String>> _hostEnvCache = {};
   final MaidAgentStructuredRuntime structuredRuntime =
       MaidAgentStructuredRuntime();
+
+  /// Reads and caches the host's real configured shell environment (PATH,
+  /// toolchain shims, API keys, etc.) from the user's login/interactive shell.
+  Future<Map<String, String>> _resolveHostEnv({
+    required String hostKey,
+    SSHClient? ssh,
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh) {
+      final cached = _hostEnvCache[hostKey];
+      if (cached != null) return cached;
+    }
+    try {
+      String stdout;
+      if (ssh == null) {
+        if (kIsWeb) return const {};
+        final res = await _runLocalWithStdin('sh', [
+          '-c',
+          _readHostEnvShellCommand,
+        ], timeout: const Duration(seconds: 6));
+        stdout = res.$1;
+      } else {
+        final res = await _runSsh(
+          ssh,
+          _readHostEnvShellCommand,
+          timeout: const Duration(seconds: 6),
+        );
+        stdout = res.stdout;
+      }
+      final parsed = parseHostEnvOutput(stdout);
+      if (parsed.isNotEmpty) {
+        _hostEnvCache[hostKey] = parsed;
+        return parsed;
+      }
+    } catch (_) {
+      // Fall back to current process env locally or empty remotely.
+    }
+    final fallback = ssh == null && !kIsWeb
+        ? Map<String, String>.from(Platform.environment)
+        : const <String, String>{};
+    if (fallback.isNotEmpty) _hostEnvCache[hostKey] = fallback;
+    return fallback;
+  }
 
   Stream<String> get structuredChanges => structuredRuntime.changes;
 
   List<MaidAgentEvent> structuredTimeline(MaidAgentSession session) =>
       structuredRuntime.timelineFor(session.id);
+
+  /// Queries native agent metadata (e.g. `opencode session list --format json`)
+  /// after a turn completes to adopt the agent's auto-generated topic title.
+  Future<void> _syncNativeSessionTitle({
+    required String sessionId,
+    required MaidAgentKind kind,
+    required String binary,
+    required Map<String, String> hostEnv,
+    SSHClient? ssh,
+  }) async {
+    if (kind != MaidAgentKind.opencode) return;
+    final current = structuredRuntime.sessionById(sessionId);
+    final providerId = current?.providerSessionId;
+    if (current == null || providerId == null || providerId.isEmpty) return;
+    try {
+      final cmd =
+          '${_shellQuote(binary)} session list --format json 2>/dev/null';
+      String stdout;
+      if (ssh == null) {
+        if (kIsWeb) return;
+        final res = await _runLocalWithStdin(
+          'sh',
+          ['-c', cmd],
+          environment: hostEnv,
+          timeout: const Duration(seconds: 6),
+        );
+        stdout = res.$1;
+      } else {
+        final res = await _runSsh(
+          ssh,
+          '${_exportPathPrefix(hostEnv)}$cmd',
+          timeout: const Duration(seconds: 6),
+        );
+        stdout = res.stdout;
+      }
+      final decoded = jsonDecode(stdout.trim());
+      if (decoded is! List) return;
+      for (final item in decoded) {
+        if (item is! Map) continue;
+        final id = item['id']?.toString();
+        if (id != providerId) continue;
+        final title = item['title']?.toString().trim();
+        if (title != null &&
+            title.isNotEmpty &&
+            !title.startsWith('New session -') &&
+            title != current.title) {
+          structuredRuntime.updateSessionConfig(sessionId, title: title);
+        }
+        return;
+      }
+    } catch (_) {
+      // Best-effort topic sync.
+    }
+  }
+
+  /// Updates model, reasoning effort, or permission mode on a live structured
+  /// session so subsequent turns use the new values.
+  MaidAgentSession? updateStructuredSessionConfig(
+    String sessionId, {
+    String? model,
+    bool clearModel = false,
+    String? reasoningEffort,
+    bool clearReasoningEffort = false,
+    MaidAgentPermissionMode? permissionMode,
+  }) => structuredRuntime.updateSessionConfig(
+    sessionId,
+    model: model,
+    clearModel: clearModel,
+    reasoningEffort: reasoningEffort,
+    clearReasoningEffort: clearReasoningEffort,
+    permissionMode: permissionMode,
+  );
+
+  /// Returns cached live capabilities for [(hostKey, kind)] if already probed.
+  MaidAgentCapabilities? cachedCapabilities(
+    String hostKey,
+    MaidAgentKind kind,
+  ) => _capabilitiesCache['$hostKey:${kind.name}'];
+
+  /// Wakes/launches the target coding-agent CLI on the selected host (local or
+  /// SSH) to read its actual available models, default model, and supported
+  /// reasoning efforts. Deduplicates concurrent probes and caches results.
+  Future<MaidAgentCapabilities> wakeAndProbeCapabilities({
+    required int? serverId,
+    required MaidAgentKind kind,
+    String? cwd,
+    bool forceRefresh = false,
+  }) async {
+    final hostKey = serverId == null ? 'local' : 'server-$serverId';
+    final cacheKey = '$hostKey:${kind.name}';
+    if (!forceRefresh) {
+      final cached = _capabilitiesCache[cacheKey];
+      if (cached != null &&
+          DateTime.now().difference(cached.loadedAt) <
+              const Duration(minutes: 5)) {
+        return cached;
+      }
+      final existing = _inFlightProbes[cacheKey];
+      if (existing != null) return existing;
+    }
+
+    final future = _probeCapabilitiesImpl(
+      serverId: serverId,
+      hostKey: hostKey,
+      kind: kind,
+      cwd: cwd,
+    );
+    _inFlightProbes[cacheKey] = future;
+    try {
+      final result = await future;
+      _capabilitiesCache[cacheKey] = result;
+      return result;
+    } finally {
+      if (identical(_inFlightProbes[cacheKey], future)) {
+        _inFlightProbes.remove(cacheKey);
+      }
+    }
+  }
+
+  Future<MaidAgentCapabilities> _probeCapabilitiesImpl({
+    required int? serverId,
+    required String hostKey,
+    required MaidAgentKind kind,
+    String? cwd,
+  }) async {
+    final definition = maidAgentDefinition(kind);
+    if (serverId == null && kIsWeb) {
+      return MaidAgentCapabilities(
+        kind: kind,
+        hostKey: hostKey,
+        available: false,
+        error: 'Local agent processes are unavailable in a browser build.',
+        loadedAt: DateTime.now(),
+      );
+    }
+
+    SSHClient? ssh;
+    if (serverId != null) {
+      ssh = manager.clientFor(serverId);
+      if (ssh == null) {
+        return MaidAgentCapabilities(
+          kind: kind,
+          hostKey: hostKey,
+          available: false,
+          error: 'Connect over SSH to wake ${definition.name} on this host.',
+          loadedAt: DateTime.now(),
+        );
+      }
+    }
+
+    final hostEnv = await _resolveHostEnv(hostKey: hostKey, ssh: ssh);
+    String binary;
+    try {
+      binary = ssh == null
+          ? await _resolveBinaryLocal(definition, hostEnv: hostEnv)
+          : await _resolveBinarySsh(
+              ssh,
+              definition,
+              hostKey: hostKey,
+              hostEnv: hostEnv,
+            );
+    } catch (error) {
+      return MaidAgentCapabilities(
+        kind: kind,
+        hostKey: hostKey,
+        available: false,
+        error: '$error',
+        loadedAt: DateTime.now(),
+      );
+    }
+
+    Future<String> runCommand(
+      String shellCmd, {
+      String? stdin,
+      Duration timeout = const Duration(seconds: 12),
+    }) async {
+      if (ssh == null) {
+        final res = await _runLocalWithStdin(
+          'sh',
+          ['-c', shellCmd],
+          stdin: stdin,
+          workingDirectory: (cwd != null && cwd.startsWith('/')) ? cwd : null,
+          environment: hostEnv,
+          timeout: timeout,
+        );
+        return res.$1;
+      }
+      final pathPrefix = _exportPathPrefix(hostEnv);
+      final cwdPrefix = (cwd != null && cwd.startsWith('/'))
+          ? 'cd ${_shellQuote(cwd)} 2>/dev/null || true; '
+          : '';
+      final res = await _runSsh(
+        ssh,
+        '$pathPrefix$cwdPrefix$shellCmd',
+        stdin: stdin,
+        timeout: timeout,
+      );
+      return res.stdout;
+    }
+
+    try {
+      switch (kind) {
+        case MaidAgentKind.pi:
+        case MaidAgentKind.omp:
+          final rpcInput =
+              '{"type":"get_available_models"}\n{"type":"get_state"}\n';
+          final out = await runCommand(
+            '${_shellQuote(binary)} --mode rpc 2>/dev/null',
+            stdin: rpcInput,
+            timeout: const Duration(seconds: 12),
+          );
+          return parsePiRpcCapabilities(
+            kind: kind,
+            hostKey: hostKey,
+            binaryPath: binary,
+            stdout: out,
+          );
+
+        case MaidAgentKind.opencode:
+          final modelsOut = await runCommand(
+            '${_shellQuote(binary)} models 2>/dev/null',
+            timeout: const Duration(seconds: 12),
+          );
+          final configOut = await runCommand(
+            'cat "\$HOME/.config/opencode/opencode.json" 2>/dev/null || true',
+            timeout: const Duration(seconds: 4),
+          );
+          return parseOpenCodeCapabilities(
+            hostKey: hostKey,
+            binaryPath: binary,
+            modelsOutput: modelsOut,
+            configJson: configOut,
+          );
+
+        case MaidAgentKind.codex:
+          final cacheOut = await runCommand(
+            'cat "\$HOME/.codex/models_cache.json" 2>/dev/null || true',
+            timeout: const Duration(seconds: 5),
+          );
+          final configOut = await runCommand(
+            'cat "\$HOME/.codex/config.toml" 2>/dev/null || true',
+            timeout: const Duration(seconds: 5),
+          );
+          return parseCodexCapabilities(
+            hostKey: hostKey,
+            binaryPath: binary,
+            modelsCacheJson: cacheOut,
+            configToml: configOut,
+          );
+
+        case MaidAgentKind.claude:
+          final settingsOut = await runCommand(
+            'cat "\$HOME/.claude/settings.json" 2>/dev/null || true',
+            timeout: const Duration(seconds: 5),
+          );
+          final helpOut = await runCommand(
+            '${_shellQuote(binary)} --help 2>&1 || true',
+            timeout: const Duration(seconds: 8),
+          );
+          return parseClaudeCapabilities(
+            hostKey: hostKey,
+            binaryPath: binary,
+            settingsJson: settingsOut,
+            helpOutput: helpOut,
+          );
+
+        case MaidAgentKind.antigravity:
+        case MaidAgentKind.unknown:
+          return MaidAgentCapabilities(
+            kind: kind,
+            hostKey: hostKey,
+            available: true,
+            binaryPath: binary,
+            loadedAt: DateTime.now(),
+          );
+      }
+    } catch (error) {
+      return MaidAgentCapabilities(
+        kind: kind,
+        hostKey: hostKey,
+        available: true,
+        binaryPath: binary,
+        error: '$error',
+        loadedAt: DateTime.now(),
+      );
+    }
+  }
 
   /// Loads on-disk JSONL transcript history for a discovered structured session
   /// (Claude Code `~/.claude/projects/` or Codex `~/.codex/sessions/`).
@@ -217,9 +590,11 @@ class MaidAgentService {
       if (client != null) {
         try {
           if (await client.probe()) {
-            sessions.addAll(
-              await client.sessions(serverId: server.id, hostName: server.name),
+            final daemonSessions = await client.sessions(
+              serverId: server.id,
+              hostName: server.name,
             );
+            sessions.addAll(daemonSessions.where((s) => s.managed));
             handled = true;
           } else {
             daemonDisabled = true;
@@ -524,13 +899,24 @@ class MaidAgentService {
     if (session.isStructured) {
       final definition = maidAgentDefinition(session.kind);
       if (session.source == MaidAgentSource.local) {
-        final binary = await _resolveBinaryLocal(definition);
+        final hostEnv = await _resolveHostEnv(hostKey: 'local');
+        final binary = await _resolveBinaryLocal(definition, hostEnv: hostEnv);
         unawaited(
-          structuredRuntime.runTurn(
-            session: session,
-            prompt: text,
-            binary: binary,
-          ),
+          structuredRuntime
+              .runTurn(
+                session: session,
+                prompt: text,
+                binary: binary,
+                environment: hostEnv,
+              )
+              .then(
+                (_) => _syncNativeSessionTitle(
+                  sessionId: session.id,
+                  kind: session.kind,
+                  binary: binary,
+                  hostEnv: hostEnv,
+                ),
+              ),
         );
         return;
       }
@@ -541,14 +927,31 @@ class MaidAgentService {
           'Connect over SSH to message this structured agent session.',
         );
       }
-      final binary = await _resolveBinarySsh(ssh, definition);
+      final hostEnv = await _resolveHostEnv(hostKey: session.hostKey, ssh: ssh);
+      final binary = await _resolveBinarySsh(
+        ssh,
+        definition,
+        hostKey: session.hostKey,
+        hostEnv: hostEnv,
+      );
       unawaited(
-        structuredRuntime.runTurn(
-          session: session,
-          prompt: text,
-          binary: binary,
-          sshClient: ssh,
-        ),
+        structuredRuntime
+            .runTurn(
+              session: session,
+              prompt: text,
+              binary: binary,
+              sshClient: ssh,
+              environment: hostEnv,
+            )
+            .then(
+              (_) => _syncNativeSessionTitle(
+                sessionId: session.id,
+                kind: session.kind,
+                binary: binary,
+                hostEnv: hostEnv,
+                ssh: ssh,
+              ),
+            ),
       );
       return;
     }
@@ -619,9 +1022,22 @@ class MaidAgentService {
     String? worktreeBranch,
     MaidAgentBackend backend = MaidAgentBackend.structured,
     String? model,
+    String? reasoningEffort,
     MaidAgentPermissionMode permissionMode = MaidAgentPermissionMode.standard,
+    bool createDirectoryIfMissing = false,
   }) async {
     var effectiveCwd = cwd.trim();
+    final effectiveModel =
+        (model == null || model.trim().isEmpty || model.trim() == 'default')
+        ? null
+        : model.trim();
+    final effectiveEffort =
+        (reasoningEffort == null || reasoningEffort.trim().isEmpty)
+        ? null
+        : reasoningEffort.trim();
+    if (createDirectoryIfMissing && effectiveCwd.startsWith('/')) {
+      await _ensureDirectory(serverId: serverId, path: effectiveCwd);
+    }
     final branch = worktreeBranch?.trim();
     if (branch != null && branch.isNotEmpty) {
       effectiveCwd = await createWorktree(
@@ -660,7 +1076,8 @@ class MaidAgentService {
           hostKey: 'local',
           hostName: 'This device',
           title: title,
-          model: model,
+          model: effectiveModel,
+          reasoningEffort: effectiveEffort,
           permissionMode: permissionMode,
         );
       }
@@ -680,7 +1097,7 @@ class MaidAgentService {
       if (check.exitCode != 0) {
         throw StateError('Working directory "$effectiveCwd" does not exist.');
       }
-      await _resolveBinarySsh(ssh, definition);
+      await _resolveBinarySsh(ssh, definition, hostKey: 'server-${server.id}');
       return structuredRuntime.createSession(
         kind: kind,
         cwd: effectiveCwd,
@@ -689,7 +1106,8 @@ class MaidAgentService {
         hostName: server.name,
         serverId: server.id,
         title: title,
-        model: model,
+        model: effectiveModel,
+        reasoningEffort: effectiveEffort,
         permissionMode: permissionMode,
       );
     }
@@ -736,12 +1154,41 @@ class MaidAgentService {
     return null;
   }
 
-  Future<String> _resolveBinaryLocal(MaidAgentDefinition definition) async {
+  Future<void> _ensureDirectory({
+    required int? serverId,
+    required String path,
+  }) async {
+    if (serverId == null) {
+      if (kIsWeb) return;
+      await Directory(path).create(recursive: true);
+      return;
+    }
+    final ssh = manager.clientFor(serverId);
+    if (ssh == null) {
+      throw const MaidAgentUnavailableException(
+        'Connect over SSH to create the scratchpad directory on this host.',
+      );
+    }
+    final result = await _runSsh(ssh, 'mkdir -p ${_shellQuote(path)}');
+    if (result.exitCode != 0) {
+      throw StateError(
+        result.stderr.trim().isEmpty
+            ? 'Could not create directory "$path".'
+            : result.stderr.trim(),
+      );
+    }
+  }
+
+  Future<String> _resolveBinaryLocal(
+    MaidAgentDefinition definition, {
+    Map<String, String>? hostEnv,
+  }) async {
+    final env = hostEnv ?? await _resolveHostEnv(hostKey: 'local');
     for (final candidate in definition.binaries) {
       final result = await _runLocal('sh', [
         '-c',
         'command -v ${_shellQuote(candidate)}',
-      ]);
+      ], environment: env);
       final path = result.$1.trim();
       if (result.$2 == 0 && path.isNotEmpty) return path;
     }
@@ -752,12 +1199,18 @@ class MaidAgentService {
 
   Future<String> _resolveBinarySsh(
     SSHClient client,
-    MaidAgentDefinition definition,
-  ) async {
+    MaidAgentDefinition definition, {
+    String? hostKey,
+    Map<String, String>? hostEnv,
+  }) async {
+    final env =
+        hostEnv ??
+        await _resolveHostEnv(hostKey: hostKey ?? 'ssh-default', ssh: client);
+    final pathPrefix = _exportPathPrefix(env);
     for (final candidate in definition.binaries) {
       final result = await _runSsh(
         client,
-        'command -v ${_shellQuote(candidate)}',
+        '${pathPrefix}command -v ${_shellQuote(candidate)}',
       );
       final path = result.stdout.trim();
       if (result.exitCode == 0 && path.isNotEmpty) return path;
@@ -1418,12 +1871,14 @@ class MaidAgentService {
 
 Future<(String, int, String)> _runLocal(
   String executable,
-  List<String> args,
-) async {
+  List<String> args, {
+  Map<String, String>? environment,
+}) async {
   try {
     final result = await Process.run(
       executable,
       args,
+      environment: environment,
       stdoutEncoding: utf8,
       stderrEncoding: utf8,
     );
@@ -1431,6 +1886,51 @@ Future<(String, int, String)> _runLocal(
       result.stdout?.toString() ?? '',
       result.exitCode,
       result.stderr?.toString() ?? '',
+    );
+  } on ProcessException catch (error) {
+    return ('', 127, error.message);
+  }
+}
+
+Future<(String, int, String)> _runLocalWithStdin(
+  String executable,
+  List<String> args, {
+  String? stdin,
+  String? workingDirectory,
+  Map<String, String>? environment,
+  Duration timeout = const Duration(seconds: 12),
+}) async {
+  Process? process;
+  try {
+    process = await Process.start(
+      executable,
+      args,
+      workingDirectory: workingDirectory,
+      environment: environment,
+    );
+    if (stdin != null) {
+      process.stdin.write(stdin);
+    }
+    await process.stdin.close();
+    final stdoutFuture = process.stdout.transform(utf8.decoder).join();
+    final stderrFuture = process.stderr.transform(utf8.decoder).join();
+    final exitCode = await process.exitCode.timeout(
+      timeout,
+      onTimeout: () {
+        process?.kill(ProcessSignal.sigterm);
+        return -1;
+      },
+    );
+    return (
+      await stdoutFuture.timeout(
+        const Duration(seconds: 2),
+        onTimeout: () => '',
+      ),
+      exitCode,
+      await stderrFuture.timeout(
+        const Duration(seconds: 2),
+        onTimeout: () => '',
+      ),
     );
   } on ProcessException catch (error) {
     return ('', 127, error.message);
@@ -1448,6 +1948,7 @@ Future<_SshResult> _runSsh(
   SSHClient client,
   String command, {
   String? stdin,
+  Duration? timeout,
 }) async {
   final session = await client.execute(command);
   if (stdin != null) {
@@ -1456,6 +1957,27 @@ Future<_SshResult> _runSsh(
   await session.stdin.close();
   final stdoutFuture = utf8.decoder.bind(session.stdout).join();
   final stderrFuture = utf8.decoder.bind(session.stderr).join();
+  if (timeout != null) {
+    await session.done.timeout(
+      timeout,
+      onTimeout: () {
+        try {
+          session.close();
+        } catch (_) {}
+      },
+    );
+    return _SshResult(
+      await stdoutFuture.timeout(
+        const Duration(seconds: 2),
+        onTimeout: () => '',
+      ),
+      await stderrFuture.timeout(
+        const Duration(seconds: 2),
+        onTimeout: () => '',
+      ),
+      session.exitCode ?? 0,
+    );
+  }
   await session.done;
   return _SshResult(
     await stdoutFuture,

@@ -18,22 +18,28 @@ import 'package:maid_kit/theme.dart';
 import 'maidagent_agents.dart';
 import 'maidagent_composer.dart';
 import 'maidagent_diff_panel.dart';
+import 'maidagent_draft_view.dart';
 import 'maidagent_files_panel.dart';
+import 'maidagent_folder_picker.dart';
 import 'maidagent_models.dart';
-import 'maidagent_new_session_dialog.dart';
 import 'maidagent_providers.dart';
 import 'maidagent_service.dart';
 import 'maidagent_terminal.dart';
 import 'maidagent_timeline.dart';
+import 'maidagent_workspaces.dart';
 
 enum _SessionFilter { all, active, attention, exited }
 
 enum _WorkspacePane { session, changes, files }
 
-/// Coding-agents control plane (Paseo-inspired): discovers and orchestrates
-/// coding-agent CLIs across this device, SSH hosts and MaidCafe daemons with a
-/// status-first sidebar, isolated Git worktree launching, live terminal + event
-/// timeline, Git Changes diff viewer, and working-directory file browser.
+/// Coding-agents control plane (Paseo-inspired):
+/// - Host dropdown scopes the sidebar to one machine at a time (This device or
+///   a configured server).
+/// - Users track project folders as workspaces per host, or start a quick
+///   `/tmp/maidagent-<random>` scratchpad conversation.
+/// - Clicking "New" adds an unrecorded draft conversation to the sidebar with
+///   agent and model unselected; sending the first message officially records
+///   and launches the session.
 class MaidAgentView extends ConsumerStatefulWidget {
   const MaidAgentView({super.key});
 
@@ -44,6 +50,14 @@ class MaidAgentView extends ConsumerStatefulWidget {
 class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
   final _input = TextEditingController();
   final _inputFocus = FocusNode(debugLabel: 'MaidAgent input');
+  final _workspaceStore = MaidAgentWorkspaceStore();
+
+  /// Active host shown in the sidebar (`local` or `server-<id>`).
+  String _selectedHostKey = 'local';
+  List<MaidAgentWorkspace> _workspaces = const [];
+  final List<MaidAgentDraft> _drafts = [];
+  String? _selectedDraftId;
+  bool _launchingDraft = false;
 
   List<MaidAgentSession> _sessions = const [];
   Map<String, String> _hostErrors = const {};
@@ -52,7 +66,7 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
   String _query = '';
   var _filter = _SessionFilter.all;
   final Set<String> _pinnedIds = {};
-  final Set<String> _collapsedHosts = {};
+  final Set<String> _collapsedSections = {};
   String? _selectedId;
   String _serverSignature = '';
   Timer? _scanTimer;
@@ -80,8 +94,11 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
   final Map<String, List<String>> _sentHistoryBySession = {};
   final Map<String, List<MaidAgentQueuedPrompt>> _queueBySession = {};
   final Map<String, MaidAgentStatus> _lastStatusBySession = {};
+  final Map<String, MaidAgentCapabilities> _capabilitiesByKey = {};
+  final Set<String> _probingCapabilities = {};
   StreamSubscription<String>? _structuredSub;
   int _queueSeq = 0;
+  int _draftSeq = 0;
 
   MaidAgentService get _service => ref.read(maidAgentServiceProvider);
 
@@ -89,6 +106,7 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
   void initState() {
     super.initState();
     _structuredSub = _service.structuredChanges.listen(_onStructuredChange);
+    unawaited(_loadWorkspaces());
     _scanTimer = Timer.periodic(const Duration(seconds: 8), (_) {
       if (!_scanning && mounted) unawaited(_scan(silent: true));
     });
@@ -106,6 +124,12 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
     _input.dispose();
     _inputFocus.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadWorkspaces() async {
+    final loaded = await _workspaceStore.load();
+    if (!mounted) return;
+    setState(() => _workspaces = loaded);
   }
 
   void _onStructuredChange(String sessionId) {
@@ -210,6 +234,272 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
   MaidAgentSession? get _selected =>
       _sessions.where((session) => session.id == _selectedId).firstOrNull;
 
+  MaidAgentDraft? get _selectedDraft =>
+      _drafts.where((d) => d.id == _selectedDraftId).firstOrNull;
+
+  Server? _serverForHostKey(String hostKey, List<Server> servers) {
+    if (!hostKey.startsWith('server-')) return null;
+    final id = int.tryParse(hostKey.substring('server-'.length));
+    if (id == null) return null;
+    return servers.where((s) => s.id == id).firstOrNull;
+  }
+
+  String _hostDisplayName(String hostKey, List<Server> servers) {
+    if (hostKey == 'local') return 'agentHostThisDevice'.tr();
+    return _serverForHostKey(hostKey, servers)?.name ?? hostKey;
+  }
+
+  void _selectHost(String hostKey) {
+    if (_selectedHostKey == hostKey) return;
+    _stopDetail();
+    setState(() {
+      _selectedHostKey = hostKey;
+      _selectedId = null;
+      _selectedDraftId = null;
+      _gitStatus = null;
+      _events = const [];
+      _terminalRaw = '';
+      _terminalParsed = null;
+    });
+  }
+
+  /// Creates an unrecorded draft conversation and immediately places it in the
+  /// sidebar with agent and model unselected.
+  void _createDraft({MaidAgentWorkspace? workspace}) {
+    final servers = ref.read(serversProvider).asData?.value ?? const <Server>[];
+    final server = _serverForHostKey(_selectedHostKey, servers);
+    final hostName = _hostDisplayName(_selectedHostKey, servers);
+    final isScratchpad = workspace == null;
+    final cwd = workspace?.path ?? generateScratchpadPath();
+    final draft = MaidAgentDraft(
+      id: 'draft-${++_draftSeq}',
+      hostKey: _selectedHostKey,
+      hostName: hostName,
+      serverId: server?.id,
+      workspaceId: workspace?.id,
+      cwd: cwd,
+      isScratchpad: isScratchpad,
+      createdAt: DateTime.now(),
+    );
+    _stopDetail();
+    setState(() {
+      _drafts.insert(0, draft);
+      _selectedDraftId = draft.id;
+      _selectedId = null;
+      _gitStatus = null;
+    });
+  }
+
+  String _capKey(String hostKey, MaidAgentKind kind) => '$hostKey:${kind.name}';
+
+  MaidAgentCapabilities? _capabilitiesFor(String hostKey, MaidAgentKind kind) {
+    final key = _capKey(hostKey, kind);
+    return _capabilitiesByKey[key] ??
+        _service.cachedCapabilities(hostKey, kind);
+  }
+
+  /// Wakes/launches the agent CLI on [hostKey] to probe its actual models and
+  /// reasoning efforts whenever a conversation or draft is focused.
+  Future<void> _wakeCapabilities({
+    required String hostKey,
+    required int? serverId,
+    required MaidAgentKind kind,
+    String? cwd,
+    bool forceRefresh = false,
+  }) async {
+    if (kind == MaidAgentKind.unknown) return;
+    final key = _capKey(hostKey, kind);
+    if (!forceRefresh && _probingCapabilities.contains(key)) return;
+    final cached = _service.cachedCapabilities(hostKey, kind);
+    if (!forceRefresh &&
+        cached != null &&
+        DateTime.now().difference(cached.loadedAt) <
+            const Duration(minutes: 5)) {
+      if (_capabilitiesByKey[key] != cached && mounted) {
+        setState(() => _capabilitiesByKey[key] = cached);
+      }
+      _applyDefaultCapabilitiesToDraft(hostKey, kind, cached);
+      return;
+    }
+    if (mounted) {
+      setState(() => _probingCapabilities.add(key));
+    }
+    try {
+      final caps = await _service.wakeAndProbeCapabilities(
+        serverId: serverId,
+        kind: kind,
+        cwd: cwd,
+        forceRefresh: forceRefresh,
+      );
+      if (!mounted) return;
+      setState(() {
+        _capabilitiesByKey[key] = caps;
+        _probingCapabilities.remove(key);
+      });
+      _applyDefaultCapabilitiesToDraft(hostKey, kind, caps);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _probingCapabilities.remove(key));
+      }
+    }
+  }
+
+  void _applyDefaultCapabilitiesToDraft(
+    String hostKey,
+    MaidAgentKind kind,
+    MaidAgentCapabilities caps,
+  ) {
+    final draft = _selectedDraft;
+    if (draft == null || draft.hostKey != hostKey || draft.kind != kind) {
+      return;
+    }
+    if (draft.model != null && draft.model!.trim().isNotEmpty) return;
+    final defaultModel =
+        caps.defaultModel ??
+        (caps.models.isNotEmpty
+            ? caps.models.first.id
+            : (caps.available ? 'default' : null));
+    if (defaultModel == null) return;
+    final defaultEffort =
+        draft.reasoningEffort ?? caps.defaultEffortForModel(defaultModel);
+    _updateDraft(
+      draft.copyWith(model: defaultModel, reasoningEffort: defaultEffort),
+    );
+  }
+
+  void _selectDraft(MaidAgentDraft draft) {
+    _stopDetail();
+    setState(() {
+      _selectedDraftId = draft.id;
+      _selectedId = null;
+      _gitStatus = null;
+    });
+    if (draft.kind != null) {
+      unawaited(
+        _wakeCapabilities(
+          hostKey: draft.hostKey,
+          serverId: draft.serverId,
+          kind: draft.kind!,
+          cwd: draft.cwd,
+        ),
+      );
+    }
+  }
+
+  void _updateDraft(MaidAgentDraft updated) {
+    final index = _drafts.indexWhere((d) => d.id == updated.id);
+    if (index < 0) return;
+    final previousKind = _drafts[index].kind;
+    setState(() => _drafts[index] = updated);
+    if (updated.kind != null && updated.kind != previousKind) {
+      unawaited(
+        _wakeCapabilities(
+          hostKey: updated.hostKey,
+          serverId: updated.serverId,
+          kind: updated.kind!,
+          cwd: updated.cwd,
+        ),
+      );
+    }
+  }
+
+  void _discardDraft(String draftId) {
+    setState(() {
+      _drafts.removeWhere((d) => d.id == draftId);
+      if (_selectedDraftId == draftId) _selectedDraftId = null;
+    });
+  }
+
+  Future<void> _submitDraft(MaidAgentDraft draft, String firstPrompt) async {
+    if (_launchingDraft || !draft.isReadyToSend) return;
+    final kind = draft.kind!;
+    final titleRaw = firstPrompt.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final title = titleRaw.length > 48
+        ? '${titleRaw.substring(0, 47)}…'
+        : titleRaw;
+
+    setState(() => _launchingDraft = true);
+    try {
+      final created = await _service.start(
+        serverId: draft.serverId,
+        kind: kind,
+        cwd: draft.cwd,
+        title: title,
+        worktreeBranch: draft.worktreeBranch,
+        backend: draft.backend,
+        permissionMode: draft.permissionMode,
+        model: draft.model,
+        reasoningEffort: draft.reasoningEffort,
+        createDirectoryIfMissing: draft.isScratchpad,
+      );
+      if (!mounted) return;
+      setState(() {
+        _drafts.removeWhere((d) => d.id == draft.id);
+        if (_selectedDraftId == draft.id) _selectedDraftId = null;
+        _launchingDraft = false;
+      });
+      if (created != null) {
+        setState(() {
+          if (!_sessions.any((s) => s.id == created.id)) {
+            _sessions = [created, ..._sessions];
+          }
+        });
+        _select(created);
+        unawaited(_send(firstPrompt));
+        return;
+      }
+      // tmux backend: scan and attach to the new managed tmux session.
+      await _scan();
+      if (!mounted) return;
+      final match = _sessions
+          .where(
+            (session) =>
+                session.kind == kind &&
+                session.managed &&
+                session.hostKey == draft.hostKey &&
+                (session.cwd == draft.cwd || session.cwd == null),
+          )
+          .firstOrNull;
+      if (match != null) {
+        _select(match);
+        unawaited(
+          Future<void>.delayed(const Duration(milliseconds: 900), () {
+            if (mounted && _selectedId == match.id) {
+              unawaited(_send(firstPrompt));
+            }
+          }),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _launchingDraft = false);
+        _showError(error);
+      }
+    }
+  }
+
+  Future<void> _showAddWorkspaceDialog() async {
+    final servers = ref.read(serversProvider).asData?.value ?? const <Server>[];
+    final server = _serverForHostKey(_selectedHostKey, servers);
+    final pickedPath = await showMaidAgentFolderPickerDialog(
+      context,
+      server: server,
+    );
+    if (pickedPath == null || pickedPath.isEmpty || !mounted) return;
+    final next = await _workspaceStore.add(
+      hostKey: _selectedHostKey,
+      path: pickedPath,
+    );
+    if (!mounted) return;
+    setState(() => _workspaces = next);
+  }
+
+  Future<void> _removeWorkspace(MaidAgentWorkspace workspace) async {
+    final next = await _workspaceStore.remove(workspace.id);
+    if (!mounted) return;
+    setState(() => _workspaces = next);
+  }
+
   void _select(MaidAgentSession? session) {
     final previousId = _selectedId;
     if (previousId != null) {
@@ -226,6 +516,7 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
         ? ''
         : (_draftsBySession[session.id] ?? '');
     setState(() {
+      _selectedDraftId = null;
       _selectedId = session?.id;
       _activePane = _WorkspacePane.session;
       _detailError = null;
@@ -246,6 +537,14 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
     if (session == null) return;
     final generation = ++_detailGeneration;
     unawaited(_loadGitStatus(session, generation));
+    unawaited(
+      _wakeCapabilities(
+        hostKey: session.hostKey,
+        serverId: session.serverId,
+        kind: session.kind,
+        cwd: session.cwd,
+      ),
+    );
     if (session.isStructured) {
       final initial = _service.structuredTimeline(session);
       if (initial.isNotEmpty) {
@@ -512,7 +811,6 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
     } else {
       _draftsBySession[session.id] = text;
     }
-    // Keep top-level `/command` free for the slash command picker.
     if (text.startsWith('/') && !text.contains(' ') && !text.contains('\n')) {
       final hasSecondSlash = text.indexOf('/', 1) >= 0;
       if (!hasSecondSlash) {
@@ -589,80 +887,6 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
     );
     _dismissSuggestions();
     _inputFocus.requestFocus();
-  }
-
-  Future<void> _showNewSessionDialog({int? initialServerId}) async {
-    final servers = ref.read(serversProvider).asData?.value ?? const <Server>[];
-    final recentCwds = <String>{
-      if (_selected?.cwd?.isNotEmpty == true) _selected!.cwd!,
-      for (final s in _sessions)
-        if (s.cwd?.isNotEmpty == true) s.cwd!,
-    }.toList();
-
-    final request = await showMaidAgentNewSessionDialog(
-      context,
-      servers: servers,
-      initialServerId: initialServerId ?? _selected?.serverId,
-      initialCwd: _selected?.cwd,
-      recentCwds: recentCwds,
-    );
-    if (request == null || !mounted) return;
-
-    try {
-      final created = await _service.start(
-        serverId: request.serverId,
-        kind: request.kind,
-        cwd: request.cwd,
-        title: request.title,
-        worktreeBranch: request.worktreeBranch,
-        backend: request.backend,
-        permissionMode: request.permissionMode,
-        model: request.model,
-      );
-      if (!mounted) return;
-      if (created != null) {
-        setState(() {
-          if (!_sessions.any((s) => s.id == created.id)) {
-            _sessions = [created, ..._sessions];
-          }
-        });
-        _select(created);
-        if (request.initialPrompt != null &&
-            request.initialPrompt!.isNotEmpty) {
-          unawaited(_send(request.initialPrompt));
-        }
-        return;
-      }
-      await _scan();
-      if (!mounted) return;
-      final match = _sessions
-          .where(
-            (session) =>
-                session.kind == request.kind &&
-                session.managed &&
-                (request.serverId == null
-                    ? session.source == MaidAgentSource.local
-                    : session.serverId == request.serverId) &&
-                (session.cwd == request.cwd || session.cwd == null),
-          )
-          .firstOrNull;
-      if (match != null) {
-        _select(match);
-        if (request.initialPrompt != null &&
-            request.initialPrompt!.isNotEmpty) {
-          // Give the TUI CLI a moment to initialize its input prompt.
-          unawaited(
-            Future<void>.delayed(const Duration(milliseconds: 900), () {
-              if (mounted && _selectedId == match.id) {
-                unawaited(_send(request.initialPrompt));
-              }
-            }),
-          );
-        }
-      }
-    } catch (error) {
-      _showError(error);
-    }
   }
 
   Future<void> _deleteSession(MaidAgentSession session) async {
@@ -774,66 +998,158 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
     _SessionFilter.exited => session.status == MaidAgentStatus.exited,
   };
 
+  bool _sessionBelongsToWorkspace(
+    MaidAgentSession session,
+    MaidAgentWorkspace workspace,
+  ) {
+    final cwd = session.cwd;
+    if (cwd == null || cwd.isEmpty) return false;
+    final cleanCwd = cwd.endsWith('/') && cwd.length > 1
+        ? cwd.substring(0, cwd.length - 1)
+        : cwd;
+    return cleanCwd == workspace.path ||
+        cleanCwd.startsWith('${workspace.path}/') ||
+        cleanCwd.startsWith('${workspace.path}-wt-');
+  }
+
   @override
   Widget build(BuildContext context) {
-    // Keep the app-wide agent status watcher alive while the Coding Agents tab
-    // is mounted; MaidKit keeps all tabs mounted across switches.
     ref.watch(maidAgentStatusWatcherProvider);
     final servers =
         ref.watch(serversProvider).asData?.value ?? const <Server>[];
-    final sessions =
+    final sshSessions =
         ref.watch(sessionsProvider).asData?.value ?? const <SshSessionInfo>[];
     ref.watch(maidAgentServiceProvider);
-    _syncSignature(servers, sessions);
+    _syncSignature(servers, sshSessions);
+
+    final validHostKeys = <String>{
+      'local',
+      for (final s in servers)
+        if (s.connectionType != ServerConnectionType.serial.name)
+          'server-${s.id}',
+    };
+    if (!validHostKeys.contains(_selectedHostKey)) {
+      _selectedHostKey = 'local';
+    }
+
+    final hostWorkspaces = [
+      for (final ws in _workspaces)
+        if (ws.hostKey == _selectedHostKey) ws,
+    ];
+    final selectedDraft = _selectedDraft;
     final selected = _selected;
-    return Padding(
-      padding: const EdgeInsets.all(MaidKitSpace.sm),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final narrow = constraints.maxWidth < 720;
-          final sidebar = _buildSidebar(context, narrow: narrow);
-          final detail = selected == null
-              ? _buildEmptyDetail(context)
-              : _buildDetail(context, selected, servers, narrow: narrow);
-          if (narrow) {
-            return selected == null
-                ? sidebar
-                : Column(children: [Expanded(child: detail)]);
-          }
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(width: 300, child: sidebar),
-              const SizedBox(width: MaidKitSpace.sm),
-              Expanded(child: detail),
-            ],
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final narrow = constraints.maxWidth < 720;
+        final sidebar = _buildSidebar(
+          context,
+          servers: servers,
+          sshSessions: sshSessions,
+          hostWorkspaces: hostWorkspaces,
+          narrow: narrow,
+        );
+        final Widget detail;
+        if (selectedDraft != null) {
+          final draftKind = selectedDraft.kind;
+          final draftCaps = draftKind == null
+              ? null
+              : _capabilitiesFor(selectedDraft.hostKey, draftKind);
+          final draftProbing =
+              draftKind != null &&
+              _probingCapabilities.contains(
+                _capKey(selectedDraft.hostKey, draftKind),
+              );
+          detail = MaidAgentDraftView(
+            draft: selectedDraft,
+            hostWorkspaces: hostWorkspaces,
+            narrow: narrow,
+            launching: _launchingDraft,
+            capabilities: draftCaps,
+            probingCapabilities: draftProbing,
+            onRefreshCapabilities: () {
+              if (draftKind != null) {
+                unawaited(
+                  _wakeCapabilities(
+                    hostKey: selectedDraft.hostKey,
+                    serverId: selectedDraft.serverId,
+                    kind: draftKind,
+                    cwd: selectedDraft.cwd,
+                    forceRefresh: true,
+                  ),
+                );
+              }
+            },
+            onBack: () => setState(() => _selectedDraftId = null),
+            onDiscard: () => _discardDraft(selectedDraft.id),
+            onChanged: _updateDraft,
+            onAddWorkspace: () => unawaited(_showAddWorkspaceDialog()),
+            onSubmit: (prompt) =>
+                unawaited(_submitDraft(selectedDraft, prompt)),
           );
-        },
-      ),
+        } else if (selected != null) {
+          detail = _buildDetail(context, selected, servers, narrow: narrow);
+        } else {
+          detail = _buildEmptyDetail(context);
+        }
+        if (narrow) {
+          return (selected == null && selectedDraft == null)
+              ? sidebar
+              : Column(children: [Expanded(child: detail)]);
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(width: 280, child: sidebar),
+            Expanded(child: detail),
+          ],
+        );
+      },
     );
   }
 
-  Widget _buildSidebar(BuildContext context, {required bool narrow}) {
+  Widget _buildSidebar(
+    BuildContext context, {
+    required List<Server> servers,
+    required List<SshSessionInfo> sshSessions,
+    required List<MaidAgentWorkspace> hostWorkspaces,
+    required bool narrow,
+  }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final query = _query.trim().toLowerCase();
-    final attentionCount = _sessions
+
+    final connectedServerIds = {
+      for (final s in sshSessions)
+        if (s.status == SessionStatus.connected) s.serverId,
+    };
+
+    // Scope everything in the sidebar to the currently selected host!
+    final hostSessions = [
+      for (final s in _sessions)
+        if (s.hostKey == _selectedHostKey) s,
+    ];
+    final hostDrafts = [
+      for (final d in _drafts)
+        if (d.hostKey == _selectedHostKey) d,
+    ];
+
+    final attentionCount = hostSessions
         .where(
           (s) =>
               s.status == MaidAgentStatus.waiting ||
               s.status == MaidAgentStatus.idle,
         )
         .length;
-    final activeCount = _sessions
+    final activeCount = hostSessions
         .where((s) => s.status == MaidAgentStatus.running)
         .length;
 
     final filtered = [
-      for (final session in _sessions)
+      for (final session in hostSessions)
         if (_matchesFilter(session) &&
             (query.isEmpty ||
                 session.title.toLowerCase().contains(query) ||
-                session.hostName.toLowerCase().contains(query) ||
                 (session.cwd?.toLowerCase().contains(query) ?? false) ||
                 maidAgentDisplayName(session.kind)
                     .toLowerCase()
@@ -850,249 +1166,493 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
         if (!_pinnedIds.contains(session.id)) session,
     ];
 
-    final grouped = <String, (int?, List<MaidAgentSession>)>{};
+    // Assign sessions and drafts to tracked workspaces, leaving unmatched ones
+    // in the Scratchpad / Other bucket.
+    final sessionsByWorkspace = <String, List<MaidAgentSession>>{
+      for (final ws in hostWorkspaces) ws.id: [],
+    };
+    final otherSessions = <MaidAgentSession>[];
     for (final session in unpinned) {
-      final bucket = grouped.putIfAbsent(
-        session.hostName,
-        () => (session.serverId, <MaidAgentSession>[]),
-      );
-      bucket.$2.add(session);
+      MaidAgentWorkspace? matched;
+      for (final ws in hostWorkspaces) {
+        if (_sessionBelongsToWorkspace(session, ws)) {
+          matched = ws;
+          break;
+        }
+      }
+      if (matched != null) {
+        sessionsByWorkspace[matched.id]!.add(session);
+      } else {
+        otherSessions.add(session);
+      }
     }
 
-    return Container(
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(MaidKitRadius.md),
-      ),
-      padding: const EdgeInsets.all(MaidKitSpace.sm),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(Symbols.hub, size: 18, color: scheme.primary),
-              const SizedBox(width: MaidKitSpace.xs),
-              Expanded(
-                child: Text(
-                  'agentHostTitle'.tr(),
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
+    final draftsByWorkspace = <String, List<MaidAgentDraft>>{
+      for (final ws in hostWorkspaces) ws.id: [],
+    };
+    final scratchpadDrafts = <MaidAgentDraft>[];
+    for (final draft in hostDrafts) {
+      if (draft.workspaceId != null &&
+          draftsByWorkspace.containsKey(draft.workspaceId)) {
+        draftsByWorkspace[draft.workspaceId]!.add(draft);
+      } else {
+        scratchpadDrafts.add(draft);
+      }
+    }
+
+    final selectedHostError =
+        _hostErrors[_hostDisplayName(_selectedHostKey, servers)];
+    final hasAnySidebarItems =
+        hostWorkspaces.isNotEmpty ||
+        hostDrafts.isNotEmpty ||
+        filtered.isNotEmpty;
+
+    return ColoredBox(
+      color: scheme.surfaceContainerLow,
+      child: Padding(
+        padding: const EdgeInsets.all(MaidKitSpace.sm),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _selectedHostKey,
+                    isExpanded: true,
+                    isDense: true,
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: MaidKitSpace.sm,
+                        vertical: 8,
+                      ),
+                    ),
+                    items: [
+                      DropdownMenuItem(
+                        value: 'local',
+                        child: Row(
+                          children: [
+                            Icon(
+                              Symbols.computer,
+                              size: 15,
+                              color: scheme.primary,
+                            ),
+                            const SizedBox(width: MaidKitSpace.xs),
+                            Expanded(
+                              child: Text(
+                                'agentHostThisDevice'.tr(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelLarge,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      for (final server in servers)
+                        if (server.connectionType !=
+                            ServerConnectionType.serial.name)
+                          DropdownMenuItem(
+                            value: 'server-${server.id}',
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 7,
+                                  height: 7,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color:
+                                        connectedServerIds.contains(
+                                              server.id,
+                                            ) ||
+                                            server.hasMaidCafeTerminalRoute
+                                        ? const Color(0xFF81C784)
+                                        : scheme.outlineVariant,
+                                  ),
+                                ),
+                                const SizedBox(width: MaidKitSpace.xs),
+                                Expanded(
+                                  child: Text(
+                                    server.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.labelLarge,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) _selectHost(value);
+                    },
                   ),
                 ),
-              ),
-              IconButton(
-                tooltip: 'agentHostRefresh'.tr(),
-                visualDensity: VisualDensity.compact,
-                onPressed: _scanning ? null : () => unawaited(_scan()),
-                icon: _scanning
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Symbols.refresh, size: 18),
-              ),
-              IconButton.filledTonal(
-                tooltip: 'agentHostNew'.tr(),
-                visualDensity: VisualDensity.compact,
-                onPressed: () => unawaited(_showNewSessionDialog()),
-                icon: const Icon(Symbols.add, size: 18),
-              ),
-            ],
-          ),
-          const SizedBox(height: MaidKitSpace.sm),
-          TextField(
-            decoration: InputDecoration(
-              hintText: 'agentHostSearch'.tr(),
-              prefixIcon: const Icon(Symbols.search, size: 18),
-              isDense: true,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: MaidKitSpace.md,
-                vertical: MaidKitSpace.sm,
-              ),
-            ),
-            onChanged: (value) => setState(() => _query = value),
-          ),
-          const SizedBox(height: MaidKitSpace.sm),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _FilterChip(
-                  label: 'agentHostFilterAll'.tr(),
-                  count: _sessions.length,
-                  selected: _filter == _SessionFilter.all,
-                  onTap: () => setState(() => _filter = _SessionFilter.all),
+                const SizedBox(width: MaidKitSpace.xxs),
+                IconButton(
+                  tooltip: 'agentHostAddFolder'.tr(),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => unawaited(_showAddWorkspaceDialog()),
+                  icon: const Icon(Symbols.create_new_folder, size: 18),
                 ),
-                _FilterChip(
-                  label: 'agentHostFilterActive'.tr(),
-                  count: activeCount,
-                  selected: _filter == _SessionFilter.active,
-                  onTap: () => setState(() => _filter = _SessionFilter.active),
+                IconButton(
+                  tooltip: 'agentHostRefresh'.tr(),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _scanning ? null : () => unawaited(_scan()),
+                  icon: _scanning
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Symbols.refresh, size: 18),
                 ),
-                _FilterChip(
-                  label: 'agentHostFilterAttention'.tr(),
-                  count: attentionCount,
-                  highlight: attentionCount > 0,
-                  selected: _filter == _SessionFilter.attention,
-                  onTap: () =>
-                      setState(() => _filter = _SessionFilter.attention),
-                ),
-                _FilterChip(
-                  label: 'agentHostFilterExited'.tr(),
-                  selected: _filter == _SessionFilter.exited,
-                  onTap: () => setState(() => _filter = _SessionFilter.exited),
+                IconButton.filledTonal(
+                  tooltip: 'agentHostNewScratchpad'.tr(),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _createDraft(),
+                  icon: const Icon(Symbols.add, size: 18),
                 ),
               ],
             ),
-          ),
-          if (_scanError != null)
-            Padding(
-              padding: const EdgeInsets.only(top: MaidKitSpace.xs),
-              child: Text(
-                _scanError!,
-                style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
-              ),
-            ),
-          if (_hostErrors.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: MaidKitSpace.xs),
-              child: Text(
-                _hostErrors.entries
-                    .map((entry) => '${entry.key}: ${entry.value}')
-                    .join('\n'),
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
+            const SizedBox(height: MaidKitSpace.sm),
+            TextField(
+              decoration: InputDecoration(
+                hintText: 'agentHostSearch'.tr(),
+                prefixIcon: const Icon(Symbols.search, size: 18),
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: MaidKitSpace.md,
+                  vertical: MaidKitSpace.sm,
                 ),
               ),
+              onChanged: (value) => setState(() => _query = value),
             ),
-          const SizedBox(height: MaidKitSpace.sm),
-          Expanded(
-            child: filtered.isEmpty
-                ? MaidKitEmptyState(
-                    compact: true,
-                    icon: Symbols.hub,
-                    title: _sessions.isEmpty
-                        ? 'agentHostEmpty'.tr()
-                        : 'agentHostFilterEmpty'.tr(),
-                    description: _sessions.isEmpty
-                        ? 'agentHostEmptyHint'.tr()
-                        : null,
-                    action: _sessions.isEmpty
-                        ? FilledButton.tonalIcon(
-                            onPressed: () => unawaited(_showNewSessionDialog()),
+            const SizedBox(height: MaidKitSpace.sm),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _FilterChip(
+                    label: 'agentHostFilterAll'.tr(),
+                    count: hostSessions.length,
+                    selected: _filter == _SessionFilter.all,
+                    onTap: () => setState(() => _filter = _SessionFilter.all),
+                  ),
+                  _FilterChip(
+                    label: 'agentHostFilterActive'.tr(),
+                    count: activeCount,
+                    selected: _filter == _SessionFilter.active,
+                    onTap: () =>
+                        setState(() => _filter = _SessionFilter.active),
+                  ),
+                  _FilterChip(
+                    label: 'agentHostFilterAttention'.tr(),
+                    count: attentionCount,
+                    highlight: attentionCount > 0,
+                    selected: _filter == _SessionFilter.attention,
+                    onTap: () =>
+                        setState(() => _filter = _SessionFilter.attention),
+                  ),
+                  _FilterChip(
+                    label: 'agentHostFilterExited'.tr(),
+                    selected: _filter == _SessionFilter.exited,
+                    onTap: () =>
+                        setState(() => _filter = _SessionFilter.exited),
+                  ),
+                ],
+              ),
+            ),
+            if (_scanError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: MaidKitSpace.xs),
+                child: Text(
+                  _scanError!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.error,
+                  ),
+                ),
+              ),
+            if (selectedHostError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: MaidKitSpace.xs),
+                child: Text(
+                  selectedHostError,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            const SizedBox(height: MaidKitSpace.sm),
+            Expanded(
+              child: !hasAnySidebarItems
+                  ? MaidKitEmptyState(
+                      compact: true,
+                      icon: Symbols.hub,
+                      title: 'agentHostEmpty'.tr(),
+                      description: 'agentHostEmptyWorkspaceHint'.tr(),
+                      action: Wrap(
+                        spacing: MaidKitSpace.xs,
+                        runSpacing: MaidKitSpace.xs,
+                        alignment: WrapAlignment.center,
+                        children: [
+                          FilledButton.tonalIcon(
+                            onPressed: () => _createDraft(),
                             icon: const Icon(Symbols.add, size: 16),
                             label: Text('agentHostNew'.tr()),
-                          )
-                        : TextButton(
-                            onPressed: () => setState(() {
-                              _filter = _SessionFilter.all;
-                              _query = '';
-                            }),
-                            child: Text('agentHostFilterAll'.tr()),
                           ),
-                  )
-                : ListView(
-                    padding: EdgeInsets.zero,
-                    children: [
-                      if (pinned.isNotEmpty) ...[
-                        _SidebarSectionHeader(
-                          label: 'agentHostPinned'.tr(),
-                          count: pinned.length,
-                        ),
-                        for (final session in pinned)
-                          _SessionTile(
-                            session: session,
-                            selected: session.id == _selectedId,
-                            pinned: true,
-                            onTap: () => _select(session),
-                            onTogglePin: () => _togglePin(session),
-                          ),
-                      ],
-                      for (final entry in grouped.entries) ...[
-                        _SidebarSectionHeader(
-                          label: entry.key,
-                          count: entry.value.$2.length,
-                          collapsed: _collapsedHosts.contains(entry.key),
-                          onToggleCollapse: () => setState(() {
-                            if (!_collapsedHosts.add(entry.key)) {
-                              _collapsedHosts.remove(entry.key);
-                            }
-                          }),
-                          onAdd: () => unawaited(
-                            _showNewSessionDialog(
-                              initialServerId: entry.value.$1,
+                          OutlinedButton.icon(
+                            onPressed: () =>
+                                unawaited(_showAddWorkspaceDialog()),
+                            icon: const Icon(
+                              Symbols.create_new_folder,
+                              size: 16,
                             ),
+                            label: Text('agentHostAddFolder'.tr()),
                           ),
-                        ),
-                        if (!_collapsedHosts.contains(entry.key))
-                          for (final session in entry.value.$2)
+                        ],
+                      ),
+                    )
+                  : ListView(
+                      padding: EdgeInsets.zero,
+                      children: [
+                        if (pinned.isNotEmpty) ...[
+                          _SidebarSectionHeader(
+                            label: 'agentHostPinned'.tr(),
+                            count: pinned.length,
+                          ),
+                          for (final session in pinned)
                             _SessionTile(
                               session: session,
                               selected: session.id == _selectedId,
-                              pinned: false,
+                              pinned: true,
                               onTap: () => _select(session),
                               onTogglePin: () => _togglePin(session),
                             ),
+                        ],
+                        for (final ws in hostWorkspaces) ...[
+                          _SidebarSectionHeader(
+                            icon: Symbols.folder,
+                            label: ws.name,
+                            tooltip: ws.path,
+                            count:
+                                draftsByWorkspace[ws.id]!.length +
+                                sessionsByWorkspace[ws.id]!.length,
+                            collapsed: _collapsedSections.contains(ws.id),
+                            onToggleCollapse: () => setState(() {
+                              if (!_collapsedSections.add(ws.id)) {
+                                _collapsedSections.remove(ws.id);
+                              }
+                            }),
+                            onAdd: () => _createDraft(workspace: ws),
+                            onRemove: () => unawaited(_removeWorkspace(ws)),
+                          ),
+                          if (!_collapsedSections.contains(ws.id)) ...[
+                            for (final draft in draftsByWorkspace[ws.id]!)
+                              _DraftTile(
+                                draft: draft,
+                                selected: draft.id == _selectedDraftId,
+                                onTap: () => _selectDraft(draft),
+                                onDiscard: () => _discardDraft(draft.id),
+                              ),
+                            for (final session in sessionsByWorkspace[ws.id]!)
+                              _SessionTile(
+                                session: session,
+                                selected: session.id == _selectedId,
+                                pinned: false,
+                                onTap: () => _select(session),
+                                onTogglePin: () => _togglePin(session),
+                              ),
+                          ],
+                        ],
+                        if (scratchpadDrafts.isNotEmpty ||
+                            otherSessions.isNotEmpty) ...[
+                          _SidebarSectionHeader(
+                            icon: Symbols.bolt,
+                            label: 'agentHostScratchpadSection'.tr(),
+                            count:
+                                scratchpadDrafts.length + otherSessions.length,
+                            collapsed: _collapsedSections.contains(
+                              '_scratchpad',
+                            ),
+                            onToggleCollapse: () => setState(() {
+                              if (!_collapsedSections.add('_scratchpad')) {
+                                _collapsedSections.remove('_scratchpad');
+                              }
+                            }),
+                            onAdd: () => _createDraft(),
+                          ),
+                          if (!_collapsedSections.contains('_scratchpad')) ...[
+                            for (final draft in scratchpadDrafts)
+                              _DraftTile(
+                                draft: draft,
+                                selected: draft.id == _selectedDraftId,
+                                onTap: () => _selectDraft(draft),
+                                onDiscard: () => _discardDraft(draft.id),
+                              ),
+                            for (final session in otherSessions)
+                              _SessionTile(
+                                session: session,
+                                selected: session.id == _selectedId,
+                                pinned: false,
+                                onTap: () => _select(session),
+                                onTogglePin: () => _togglePin(session),
+                              ),
+                          ],
+                        ],
                       ],
-                    ],
-                  ),
-          ),
-        ],
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
   Widget _buildEmptyDetail(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final running = _sessions
+    final hostSessions = [
+      for (final s in _sessions)
+        if (s.hostKey == _selectedHostKey) s,
+    ];
+    final running = hostSessions
         .where((s) => s.status == MaidAgentStatus.running)
         .length;
-    final attention = _sessions
+    final attention = hostSessions
         .where(
           (s) =>
               s.status == MaidAgentStatus.waiting ||
               s.status == MaidAgentStatus.idle,
         )
         .length;
-    return Container(
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(MaidKitRadius.md),
-      ),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              MaidKitEmptyState(
-                icon: Symbols.hub,
-                title: _sessions.isEmpty
-                    ? 'agentHostEmpty'.tr()
-                    : 'agentHostOverviewTitle'.tr(),
-                description: _sessions.isEmpty
-                    ? 'agentHostEmptyDetail'.tr()
-                    : 'agentHostOverviewSummary'.tr(
-                        namedArgs: {
-                          'total': '${_sessions.length}',
-                          'running': '$running',
-                          'attention': '$attention',
-                        },
-                      ),
-                action: FilledButton.tonalIcon(
-                  onPressed: () => unawaited(_showNewSessionDialog()),
-                  icon: const Icon(Symbols.add, size: 16),
-                  label: Text('agentHostNew'.tr()),
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: MaidKitEmptyState(
+          icon: Symbols.hub,
+          title: hostSessions.isEmpty
+              ? 'agentHostEmpty'.tr()
+              : 'agentHostOverviewTitle'.tr(),
+          description: hostSessions.isEmpty
+              ? 'agentHostEmptyWorkspaceHint'.tr()
+              : 'agentHostOverviewSummary'.tr(
+                  namedArgs: {
+                    'total': '${hostSessions.length}',
+                    'running': '$running',
+                    'attention': '$attention',
+                  },
                 ),
+          action: Wrap(
+            spacing: MaidKitSpace.sm,
+            runSpacing: MaidKitSpace.xs,
+            alignment: WrapAlignment.center,
+            children: [
+              FilledButton.tonalIcon(
+                onPressed: () => _createDraft(),
+                icon: const Icon(Symbols.add, size: 16),
+                label: Text('agentHostNew'.tr()),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => unawaited(_showAddWorkspaceDialog()),
+                icon: const Icon(Symbols.create_new_folder, size: 16),
+                label: Text('agentHostAddFolder'.tr()),
               ),
             ],
           ),
         ),
       ),
+    );
+  }
+
+  Future<void> _showSessionDetailsSheet(MaidAgentSession session) async {
+    final definition = maidAgentDefinition(session.kind);
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) {
+        final theme = Theme.of(sheetContext);
+        final scheme = theme.colorScheme;
+        Widget row(String label, String value, {VoidCallback? onCopy}) =>
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: MaidKitSpace.xs),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 110,
+                    child: Text(
+                      label,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: SelectableText(
+                      value,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontFamily: MaidKitFonts.mono,
+                      ),
+                    ),
+                  ),
+                  if (onCopy != null)
+                    IconButton(
+                      tooltip: 'agentHostCopyPath'.tr(),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onCopy,
+                      icon: const Icon(Symbols.content_copy, size: 15),
+                    ),
+                ],
+              ),
+            );
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(MaidKitSpace.lg),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  session.title,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: MaidKitSpace.md),
+                row('agentHostSelectAgent'.tr(), definition.name),
+                row('Host', session.hostName),
+                row(
+                  'Runtime',
+                  session.isStructured ? 'Structured (JSON)' : 'tmux',
+                ),
+                if (session.model?.isNotEmpty == true)
+                  row('agentHostSelectModel'.tr(), session.model!),
+                if (session.reasoningEffort?.isNotEmpty == true)
+                  row(
+                    'agentHostReasoningEffort'.tr(),
+                    session.reasoningEffort!,
+                  ),
+                if (_gitStatus?.isGitRepo == true && _gitStatus?.branch != null)
+                  row(
+                    'Git',
+                    _gitStatus!.isWorktree
+                        ? '${_gitStatus!.branch!} (worktree)'
+                        : _gitStatus!.branch!,
+                  ),
+                if (session.cwd?.isNotEmpty == true)
+                  row(
+                    'agentHostWorkspaceFolder'.tr(),
+                    session.cwd!,
+                    onCopy: () {
+                      Clipboard.setData(ClipboardData(text: session.cwd!));
+                      Navigator.of(sheetContext).pop();
+                    },
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -1118,12 +1678,13 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
         session.tmuxSession != null && session.tmuxSession!.isNotEmpty;
     final changesCount = _gitStatus?.files.length ?? 0;
 
-    return Container(
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(MaidKitRadius.md),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        MaidKitSpace.md,
+        MaidKitSpace.sm,
+        MaidKitSpace.md,
+        0,
       ),
-      padding: const EdgeInsets.all(MaidKitSpace.sm),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1134,85 +1695,47 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
                   tooltip: 'agentHostBack'.tr(),
                   visualDensity: VisualDensity.compact,
                   onPressed: () => _select(null),
-                  icon: const Icon(Symbols.arrow_back),
+                  icon: const Icon(Symbols.arrow_back, size: 18),
                 ),
-              Icon(_agentIcon(session.kind), size: 20, color: scheme.primary),
+              Icon(_agentIcon(session.kind), size: 18, color: scheme.primary),
               const SizedBox(width: MaidKitSpace.xs),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            session.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: MaidKitSpace.xs),
-                        _StatusPill(status: session.status),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Wrap(
-                      spacing: MaidKitSpace.xs,
-                      runSpacing: 2,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(
-                          '${definition.name} · ${session.hostName}',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                        _MetaTag(
-                          icon: session.isStructured
-                              ? Symbols.view_agenda
-                              : Symbols.terminal,
-                          label: session.isStructured ? 'JSON' : 'tmux',
-                        ),
-                        if (session.model?.isNotEmpty == true)
-                          _MetaTag(
-                            icon: Symbols.auto_awesome,
-                            label: session.model!,
-                          ),
-                        if (_gitStatus?.isGitRepo == true &&
-                            _gitStatus?.branch != null)
-                          _MetaTag(
-                            icon: Symbols.account_tree,
-                            label: _gitStatus!.isWorktree
-                                ? '${_gitStatus!.branch!} · wt'
-                                : _gitStatus!.branch!,
-                          ),
-                        if (session.cwd?.isNotEmpty == true)
-                          InkWell(
-                            borderRadius: BorderRadius.circular(
-                              MaidKitRadius.xs,
-                            ),
-                            onTap: () {
-                              Clipboard.setData(
-                                ClipboardData(text: session.cwd!),
-                              );
-                            },
-                            child: Tooltip(
-                              message: 'agentHostCopyPath'.tr(),
-                              child: _MetaTag(
-                                icon: Symbols.folder,
-                                label: _shortPath(session.cwd!),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
+                child: Text(
+                  session.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
-              if (interactive && session.status == MaidAgentStatus.running)
+              const SizedBox(width: MaidKitSpace.sm),
+              _PaneTabButton(
+                icon: Symbols.terminal,
+                label: 'agentHostTabSession'.tr(),
+                selected: _activePane == _WorkspacePane.session,
+                onTap: () =>
+                    setState(() => _activePane = _WorkspacePane.session),
+              ),
+              const SizedBox(width: MaidKitSpace.xs),
+              _PaneTabButton(
+                icon: Symbols.difference,
+                label: changesCount > 0
+                    ? '${'agentHostTabChanges'.tr()} ($changesCount)'
+                    : 'agentHostTabChanges'.tr(),
+                selected: _activePane == _WorkspacePane.changes,
+                onTap: () =>
+                    setState(() => _activePane = _WorkspacePane.changes),
+              ),
+              const SizedBox(width: MaidKitSpace.xs),
+              _PaneTabButton(
+                icon: Symbols.folder,
+                label: 'agentHostFiles'.tr(),
+                selected: _activePane == _WorkspacePane.files,
+                onTap: () => setState(() => _activePane = _WorkspacePane.files),
+              ),
+              if (interactive && session.status == MaidAgentStatus.running) ...[
+                const SizedBox(width: MaidKitSpace.xs),
                 IconButton(
                   tooltip: 'agentHostInterrupt'.tr(),
                   visualDensity: VisualDensity.compact,
@@ -1223,85 +1746,103 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
                     color: scheme.error,
                   ),
                 ),
-              if (server != null && hasTmux)
-                IconButton(
-                  tooltip: 'agentHostAttachTerminal'.tr(),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => ref
-                      .read(terminalTabsProvider.notifier)
-                      .openTmuxSession(
-                        server,
-                        sessionName: session.tmuxSession!,
-                      ),
-                  icon: const Icon(Symbols.open_in_new, size: 18),
+              ],
+              PopupMenuButton<String>(
+                tooltip: 'agentHostComposerMore'.tr(),
+                icon: Icon(
+                  Symbols.more_vert,
+                  size: 18,
+                  color: scheme.onSurfaceVariant,
                 ),
-              IconButton(
-                tooltip: 'agentHostRefresh'.tr(),
-                visualDensity: VisualDensity.compact,
-                onPressed: () => _select(session),
-                icon: const Icon(Symbols.refresh, size: 18),
-              ),
-              if (session.managed)
-                IconButton(
-                  tooltip: 'agentHostDelete'.tr(),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => _deleteSession(session),
-                  icon: const Icon(Symbols.delete_outline, size: 18),
-                ),
-            ],
-          ),
-          const SizedBox(height: MaidKitSpace.sm),
-          Row(
-            children: [
-              SegmentedButton<_WorkspacePane>(
-                showSelectedIcon: false,
-                style: ButtonStyle(
-                  visualDensity: VisualDensity.compact,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  textStyle: WidgetStatePropertyAll(
-                    theme.textTheme.labelMedium,
-                  ),
-                ),
-                segments: [
-                  ButtonSegment(
-                    value: _WorkspacePane.session,
-                    icon: const Icon(Symbols.terminal, size: 15),
-                    label: Text('agentHostTabSession'.tr()),
-                  ),
-                  ButtonSegment(
-                    value: _WorkspacePane.changes,
-                    icon: const Icon(Symbols.difference, size: 15),
-                    label: Text(
-                      changesCount > 0
-                          ? '${'agentHostTabChanges'.tr()} ($changesCount)'
-                          : 'agentHostTabChanges'.tr(),
+                onSelected: (action) {
+                  switch (action) {
+                    case 'info':
+                      unawaited(_showSessionDetailsSheet(session));
+                    case 'copy':
+                      Clipboard.setData(ClipboardData(text: terminalText));
+                    case 'attach':
+                      if (server != null && hasTmux) {
+                        ref
+                            .read(terminalTabsProvider.notifier)
+                            .openTmuxSession(
+                              server,
+                              sessionName: session.tmuxSession!,
+                            );
+                      }
+                    case 'refresh':
+                      _select(session);
+                    case 'delete':
+                      unawaited(_deleteSession(session));
+                  }
+                },
+                itemBuilder: (context) => [
+                  PopupMenuItem<String>(
+                    value: 'info',
+                    child: Row(
+                      children: [
+                        const Icon(Symbols.info, size: 16),
+                        const SizedBox(width: MaidKitSpace.sm),
+                        Text(definition.name),
+                      ],
                     ),
                   ),
-                  ButtonSegment(
-                    value: _WorkspacePane.files,
-                    icon: const Icon(Symbols.folder, size: 15),
-                    label: Text('agentHostFiles'.tr()),
+                  if (_activePane == _WorkspacePane.session && hasTerminal)
+                    PopupMenuItem<String>(
+                      value: 'copy',
+                      child: Row(
+                        children: [
+                          const Icon(Symbols.content_copy, size: 16),
+                          const SizedBox(width: MaidKitSpace.sm),
+                          Text('agentHostCopyOutput'.tr()),
+                        ],
+                      ),
+                    ),
+                  if (server != null && hasTmux)
+                    PopupMenuItem<String>(
+                      value: 'attach',
+                      child: Row(
+                        children: [
+                          const Icon(Symbols.open_in_new, size: 16),
+                          const SizedBox(width: MaidKitSpace.sm),
+                          Text('agentHostAttachTerminal'.tr()),
+                        ],
+                      ),
+                    ),
+                  PopupMenuItem<String>(
+                    value: 'refresh',
+                    child: Row(
+                      children: [
+                        const Icon(Symbols.refresh, size: 16),
+                        const SizedBox(width: MaidKitSpace.sm),
+                        Text('agentHostRefresh'.tr()),
+                      ],
+                    ),
                   ),
+                  if (session.managed) ...[
+                    const PopupMenuDivider(),
+                    PopupMenuItem<String>(
+                      value: 'delete',
+                      child: Row(
+                        children: [
+                          Icon(
+                            Symbols.delete_outline,
+                            size: 16,
+                            color: scheme.error,
+                          ),
+                          const SizedBox(width: MaidKitSpace.sm),
+                          Text(
+                            'agentHostDelete'.tr(),
+                            style: TextStyle(color: scheme.error),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
-                selected: {_activePane},
-                onSelectionChanged: (selection) {
-                  if (selection.isEmpty) return;
-                  setState(() => _activePane = selection.first);
-                },
               ),
-              const Spacer(),
-              if (_activePane == _WorkspacePane.session && hasTerminal)
-                IconButton(
-                  tooltip: 'agentHostCopyOutput'.tr(),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () {
-                    Clipboard.setData(ClipboardData(text: terminalText));
-                  },
-                  icon: const Icon(Symbols.content_copy, size: 16),
-                ),
             ],
           ),
-          const SizedBox(height: MaidKitSpace.sm),
+          const SizedBox(height: MaidKitSpace.xs),
           Expanded(
             child: switch (_activePane) {
               _WorkspacePane.session => _buildTimeline(
@@ -1365,6 +1906,44 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
             enabled: interactive,
             sending: _sending,
             sessionStatus: session.status,
+            agentKind: session.kind,
+            isStructured: session.isStructured,
+            model: session.model,
+            reasoningEffort: session.reasoningEffort,
+            permissionMode: session.permissionMode,
+            capabilities: _capabilitiesFor(session.hostKey, session.kind),
+            probingCapabilities: _probingCapabilities.contains(
+              _capKey(session.hostKey, session.kind),
+            ),
+            onRefreshCapabilities: () => unawaited(
+              _wakeCapabilities(
+                hostKey: session.hostKey,
+                serverId: session.serverId,
+                kind: session.kind,
+                cwd: session.cwd,
+                forceRefresh: true,
+              ),
+            ),
+            onModelChanged: (model) {
+              _service.updateStructuredSessionConfig(
+                session.id,
+                model: model,
+                clearModel: model == null,
+              );
+            },
+            onReasoningEffortChanged: (effort) {
+              _service.updateStructuredSessionConfig(
+                session.id,
+                reasoningEffort: effort,
+                clearReasoningEffort: effort == null,
+              );
+            },
+            onPermissionModeChanged: (mode) {
+              _service.updateStructuredSessionConfig(
+                session.id,
+                permissionMode: mode,
+              );
+            },
             suggestions: _suggestions,
             suggestionIndex: _suggestionIndex,
             sentHistory: _sentHistoryBySession[session.id] ?? const [],
@@ -1510,14 +2089,6 @@ Color _statusColor(MaidAgentStatus status, ColorScheme scheme) =>
       MaidAgentStatus.unknown => scheme.outlineVariant,
     };
 
-String _statusLabel(MaidAgentStatus status) => switch (status) {
-  MaidAgentStatus.running => 'agentHostStatusRunning'.tr(),
-  MaidAgentStatus.waiting => 'agentHostStatusWaiting'.tr(),
-  MaidAgentStatus.idle => 'agentHostStatusIdle'.tr(),
-  MaidAgentStatus.exited => 'agentHostStatusExited'.tr(),
-  MaidAgentStatus.unknown => 'agentHostStatusUnknown'.tr(),
-};
-
 String _shortPath(String path) {
   final trimmed = path.endsWith('/') && path.length > 1
       ? path.substring(0, path.length - 1)
@@ -1600,21 +2171,63 @@ class _SidebarSectionHeader extends StatelessWidget {
   const _SidebarSectionHeader({
     required this.label,
     required this.count,
+    this.icon,
+    this.tooltip,
     this.collapsed = false,
     this.onToggleCollapse,
     this.onAdd,
+    this.onRemove,
   });
 
+  final IconData? icon;
   final String label;
+  final String? tooltip;
   final int count;
   final bool collapsed;
   final VoidCallback? onToggleCollapse;
   final VoidCallback? onAdd;
+  final VoidCallback? onRemove;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final titleRow = Row(
+      children: [
+        if (onToggleCollapse != null)
+          Icon(
+            collapsed ? Symbols.chevron_right : Symbols.expand_more,
+            size: 14,
+            color: scheme.onSurfaceVariant,
+          ),
+        if (icon != null) ...[
+          Icon(icon, size: 13, color: scheme.onSurfaceVariant),
+          const SizedBox(width: 4),
+        ],
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.4,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        if (count > 0) ...[
+          const SizedBox(width: 4),
+          Text(
+            '$count',
+            style: theme.textTheme.labelSmall?.copyWith(
+              fontFamily: MaidKitFonts.mono,
+              color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+            ),
+          ),
+        ],
+      ],
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         MaidKitSpace.xs,
@@ -1630,36 +2243,9 @@ class _SidebarSectionHeader extends StatelessWidget {
               onTap: onToggleCollapse,
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Row(
-                  children: [
-                    if (onToggleCollapse != null)
-                      Icon(
-                        collapsed ? Symbols.chevron_right : Symbols.expand_more,
-                        size: 14,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    Flexible(
-                      child: Text(
-                        label.toUpperCase(),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 1.0,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      '$count',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontFamily: MaidKitFonts.mono,
-                        color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
-                      ),
-                    ),
-                  ],
-                ),
+                child: tooltip != null
+                    ? Tooltip(message: tooltip!, child: titleRow)
+                    : titleRow,
               ),
             ),
           ),
@@ -1672,78 +2258,164 @@ class _SidebarSectionHeader extends StatelessWidget {
               onPressed: onAdd,
               icon: Icon(Symbols.add, size: 15, color: scheme.onSurfaceVariant),
             ),
-        ],
-      ),
-    );
-  }
-}
-
-class _StatusPill extends StatelessWidget {
-  const _StatusPill({required this.status});
-
-  final MaidAgentStatus status;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final color = _statusColor(status, theme.colorScheme);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(MaidKitRadius.xs),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 4),
-          Text(
-            _statusLabel(status),
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: color,
-              fontWeight: FontWeight.w600,
+          if (onRemove != null)
+            IconButton(
+              tooltip: 'agentHostRemoveFolder'.tr(),
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 22, height: 22),
+              onPressed: onRemove,
+              icon: Icon(
+                Symbols.close,
+                size: 13,
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+              ),
             ),
-          ),
         ],
       ),
     );
   }
 }
 
-class _MetaTag extends StatelessWidget {
-  const _MetaTag({required this.icon, required this.label});
+class _DraftTile extends StatelessWidget {
+  const _DraftTile({
+    required this.draft,
+    required this.selected,
+    required this.onTap,
+    required this.onDiscard,
+  });
 
-  final IconData icon;
-  final String label;
+  final MaidAgentDraft draft;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback onDiscard;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh.withValues(alpha: 0.7),
-        borderRadius: BorderRadius.circular(MaidKitRadius.xs),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 12, color: scheme.onSurfaceVariant),
-          const SizedBox(width: 3),
-          Text(
-            label,
-            style: theme.textTheme.labelSmall?.copyWith(
-              fontFamily: MaidKitFonts.mono,
-              color: scheme.onSurfaceVariant,
+    final subtitle = draft.kind == null
+        ? 'agentHostDraftUnselected'.tr()
+        : [
+            maidAgentDisplayName(draft.kind!),
+            if (draft.model != null) draft.model!,
+          ].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Material(
+        color: selected ? scheme.surfaceContainerHighest : Colors.transparent,
+        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: MaidKitSpace.sm,
+              vertical: MaidKitSpace.sm,
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  draft.kind == null
+                      ? Symbols.edit_square
+                      : _agentIcon(draft.kind!),
+                  size: 17,
+                  color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: MaidKitSpace.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'agentHostNewConversation'.tr(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontStyle: FontStyle.italic,
+                          fontWeight: selected ? FontWeight.w600 : null,
+                        ),
+                      ),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          fontFamily: MaidKitFonts.mono,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'agentHostDiscardDraft'.tr(),
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 24,
+                    height: 24,
+                  ),
+                  onPressed: onDiscard,
+                  icon: Icon(
+                    Symbols.close,
+                    size: 14,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
             ),
           ),
-        ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PaneTabButton extends StatelessWidget {
+  const _PaneTabButton({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return InkWell(
+      borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected ? scheme.surfaceContainerHigh : Colors.transparent,
+          borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 14,
+              color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
+                fontWeight: selected ? FontWeight.w600 : null,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1775,9 +2447,7 @@ class _SessionTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
       child: Material(
-        color: selected
-            ? scheme.primaryContainer.withValues(alpha: 0.55)
-            : Colors.transparent,
+        color: selected ? scheme.surfaceContainerHighest : Colors.transparent,
         borderRadius: BorderRadius.circular(MaidKitRadius.sm),
         child: InkWell(
           borderRadius: BorderRadius.circular(MaidKitRadius.sm),

@@ -44,9 +44,11 @@ MaidAgentCliInvocation buildStructuredTurnCommand({
   required String cwd,
   String? providerSessionId,
   String? model,
+  String? reasoningEffort,
   MaidAgentPermissionMode permissionMode = MaidAgentPermissionMode.standard,
 }) {
   final cleanModel = model?.trim();
+  final cleanEffort = reasoningEffort?.trim();
   final cleanSession = providerSessionId?.trim();
   switch (kind) {
     case MaidAgentKind.claude:
@@ -62,6 +64,9 @@ MaidAgentCliInvocation buildStructuredTurnCommand({
       }
       if (cleanModel != null && cleanModel.isNotEmpty) {
         args.addAll(['--model', cleanModel]);
+      }
+      if (cleanEffort != null && cleanEffort.isNotEmpty) {
+        args.addAll(['--effort', cleanEffort]);
       }
       final modeFlag = switch (permissionMode) {
         MaidAgentPermissionMode.standard => null,
@@ -81,11 +86,17 @@ MaidAgentCliInvocation buildStructuredTurnCommand({
         if (cleanModel != null && cleanModel.isNotEmpty) {
           args.addAll(['--model', cleanModel]);
         }
+        if (cleanEffort != null && cleanEffort.isNotEmpty) {
+          args.addAll(['-c', 'model_reasoning_effort=$cleanEffort']);
+        }
         args.addAll([cleanSession, prompt]);
       } else {
         args.addAll(['--json', '--cd', cwd]);
         if (cleanModel != null && cleanModel.isNotEmpty) {
           args.addAll(['--model', cleanModel]);
+        }
+        if (cleanEffort != null && cleanEffort.isNotEmpty) {
+          args.addAll(['-c', 'model_reasoning_effort=$cleanEffort']);
         }
         final sandbox = switch (permissionMode) {
           MaidAgentPermissionMode.standard => null,
@@ -106,7 +117,13 @@ MaidAgentCliInvocation buildStructuredTurnCommand({
         args.addAll(['--session', cleanSession]);
       }
       if (cleanModel != null && cleanModel.isNotEmpty) {
-        args.addAll(['--model', cleanModel]);
+        final modelWithVariant =
+            (cleanEffort != null &&
+                cleanEffort.isNotEmpty &&
+                !cleanModel.contains('#'))
+            ? '$cleanModel#$cleanEffort'
+            : cleanModel;
+        args.addAll(['--model', modelWithVariant]);
       }
       args.add(prompt);
       return MaidAgentCliInvocation(binary: binary, args: args);
@@ -116,6 +133,9 @@ MaidAgentCliInvocation buildStructuredTurnCommand({
       final args = <String>['--mode', 'json', '-p', prompt];
       if (cleanModel != null && cleanModel.isNotEmpty) {
         args.addAll(['--model', cleanModel]);
+      }
+      if (cleanEffort != null && cleanEffort.isNotEmpty) {
+        args.addAll(['--thinking', cleanEffort]);
       }
       return MaidAgentCliInvocation(binary: binary, args: args);
 
@@ -135,6 +155,7 @@ class MaidAgentProtocolDelta {
     this.providerSessionId,
     this.model,
     this.cwd,
+    this.title,
   });
 
   /// New timeline events to append.
@@ -152,12 +173,16 @@ class MaidAgentProtocolDelta {
   /// Discovered working directory.
   final String? cwd;
 
+  /// Auto-generated or updated conversation topic/title emitted by the agent.
+  final String? title;
+
   bool get isEmpty =>
       append.isEmpty &&
       updates.isEmpty &&
       providerSessionId == null &&
       model == null &&
-      cwd == null;
+      cwd == null &&
+      title == null;
 }
 
 /// Stateful JSONL decoder for Claude Code, Codex, OpenCode, Pi and Oh My Pi.
@@ -236,6 +261,13 @@ class MaidAgentProtocolDecoder {
     if (sid != null) providerSessionId = sid;
     final foundCwd = _str(map['cwd']);
     if (foundCwd != null) cwd = foundCwd;
+
+    if (type == 'summary') {
+      final summary = _str(map['summary']) ?? _str(map['title']);
+      if (summary != null) {
+        return MaidAgentProtocolDelta(providerSessionId: sid, title: summary);
+      }
+    }
 
     if (type == 'system') {
       final foundModel = _str(map['model']);
@@ -622,9 +654,14 @@ class MaidAgentProtocolDecoder {
       if (payload is Map) {
         final sid = _str(payload['id']);
         final foundCwd = _str(payload['cwd']);
+        final foundTitle = _str(payload['title']) ?? _str(payload['name']);
         if (sid != null) providerSessionId = sid;
         if (foundCwd != null) cwd = foundCwd;
-        return MaidAgentProtocolDelta(providerSessionId: sid, cwd: foundCwd);
+        return MaidAgentProtocolDelta(
+          providerSessionId: sid,
+          cwd: foundCwd,
+          title: foundTitle,
+        );
       }
     }
 
@@ -717,7 +754,19 @@ class MaidAgentProtocolDecoder {
     final type = map['type']?.toString();
     final sid = _str(map['sessionID']) ?? _str(map['session_id']);
     if (sid != null) providerSessionId = sid;
+    final foundTitle =
+        _str(map['title']) ??
+        (map['info'] is Map ? _str((map['info'] as Map)['title']) : null) ??
+        (map['properties'] is Map && (map['properties'] as Map)['info'] is Map
+            ? _str(((map['properties'] as Map)['info'] as Map)['title'])
+            : null);
     final ts = _parseTs(map['timestamp']);
+    if (foundTitle != null &&
+        (type == 'session.updated' ||
+            type == 'session' ||
+            type == 'session_info')) {
+      return MaidAgentProtocolDelta(providerSessionId: sid, title: foundTitle);
+    }
     final part = map['part'] is Map
         ? (map['part'] as Map).map((k, v) => MapEntry(k.toString(), v))
         : const <String, dynamic>{};
@@ -810,6 +859,13 @@ class MaidAgentProtocolDecoder {
   MaidAgentProtocolDelta _decodePi(Map<String, dynamic> map) {
     final type = map['type']?.toString();
     final ts = _parseTs(map['timestamp']);
+    if (type == 'session_info' ||
+        type == 'session_name' ||
+        type == 'title_updated') {
+      final name =
+          _str(map['name']) ?? _str(map['title']) ?? _str(map['sessionName']);
+      if (name != null) return MaidAgentProtocolDelta(title: name);
+    }
     if (type == 'message_end' || type == 'message_update') {
       final msg = map['message'];
       if (msg is Map) {

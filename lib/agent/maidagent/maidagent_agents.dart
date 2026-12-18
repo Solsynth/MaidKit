@@ -40,8 +40,8 @@ const maidAgentDefinitions = [
     kind: MaidAgentKind.antigravity,
     id: 'antigravity',
     name: 'Antigravity',
-    binaries: ['antigravity', 'antigravity-cli'],
-    argHints: ['antigravity'],
+    binaries: ['agy', 'antigravity', 'antigravity-cli'],
+    argHints: ['antigravity', 'agy'],
   ),
   MaidAgentDefinition(
     kind: MaidAgentKind.opencode,
@@ -353,9 +353,10 @@ String maidAgentTmuxId(String session, String paneId) {
   return 'tmux:$encoded';
 }
 
-/// Builds the session list for one host from a tmux pane listing and a
-/// process table. Used by the SSH and local scanners; the daemon has its own
-/// copy in Go, and both emit the same shape.
+/// Builds the managed session list for one host from a tmux pane listing and
+/// process table (used only to identify the agent binary inside managed
+/// `maidagent-*` tmux panes). Unmanaged tmux sessions and standalone processes
+/// are intentionally ignored since they belong to other user workflows.
 List<MaidAgentSession> buildMaidAgentSessionsFromHost({
   required String tmuxOutput,
   required String psOutput,
@@ -368,23 +369,10 @@ List<MaidAgentSession> buildMaidAgentSessionsFromHost({
   final processes = parseMaidAgentProcessRows(psOutput);
   final now = DateTime.now();
   final sessions = <MaidAgentSession>[];
-  final covered = <int>{};
 
   for (final pane in panes) {
-    covered.add(pane.pid);
-    for (final proc in _descendants(processes, pane.pid)) {
-      covered.add(proc.pid);
-    }
-    var kind = _detectPane(pane, processes);
-    // A dead pane loses its process tree, and tmux may reset its title, so
-    // detection can fail exactly when the agent exited. Keep only managed
-    // sessions visible in that case — we started them, so we know they were
-    // agents — instead of listing every dead shell in tmux.
-    if (kind == MaidAgentKind.unknown && pane.dead) {
-      if (!pane.session.startsWith('maidagent-')) continue;
-    } else if (kind == MaidAgentKind.unknown) {
-      continue;
-    }
+    if (!pane.session.startsWith('maidagent-')) continue;
+    final kind = _detectPane(pane, processes);
     final definition = maidAgentDefinition(kind);
     final remoteId = maidAgentTmuxId(pane.session, pane.paneId);
     final title = pane.title.trim().isEmpty
@@ -408,7 +396,7 @@ List<MaidAgentSession> buildMaidAgentSessionsFromHost({
         command: pane.currentCommand,
         pid: pane.pid,
         attached: pane.attached > 0,
-        managed: pane.session.startsWith('maidagent-'),
+        managed: true,
         supportsImages: definition.supportsImages,
         updatedAt: now,
         status: maidAgentPaneStatus(
@@ -420,33 +408,6 @@ List<MaidAgentSession> buildMaidAgentSessionsFromHost({
     );
   }
 
-  // Agents running outside tmux: listed read-only so they are still visible.
-  final byPid = {for (final row in processes) row.pid: row};
-  for (final proc in processes) {
-    if (covered.contains(proc.pid)) continue;
-    final kind = _detectProc(proc);
-    if (kind == MaidAgentKind.unknown) continue;
-    final parent = byPid[proc.ppid];
-    if (parent != null && _detectProc(parent) == kind) continue;
-    final definition = maidAgentDefinition(kind);
-    final remoteId = 'proc:${proc.pid}';
-    sessions.add(
-      MaidAgentSession(
-        id: '$hostKey:$remoteId',
-        remoteId: remoteId,
-        kind: kind,
-        title: '${definition.name} (pid ${proc.pid})',
-        source: source,
-        hostKey: hostKey,
-        hostName: hostName,
-        serverId: serverId,
-        command: proc.args.isEmpty ? proc.comm : '${proc.comm} ${proc.args}',
-        pid: proc.pid,
-        supportsImages: definition.supportsImages,
-        updatedAt: now,
-      ),
-    );
-  }
   return sessions;
 }
 

@@ -5,11 +5,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import 'package:maid_kit/agent/maidagent/maidagent_agents.dart';
+import 'package:maid_kit/agent/maidagent/maidagent_capabilities.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_composer.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_models.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_protocol.dart';
+import 'package:maid_kit/agent/maidagent/maidagent_service.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_status_notifier.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_terminal.dart';
+import 'package:maid_kit/agent/maidagent/maidagent_workspaces.dart';
 import 'package:maid_kit/servers/terminal_tabs_provider.dart';
 import 'package:maid_kit/servers/workspace_snapshot.dart';
 
@@ -63,32 +66,30 @@ void main() {
       expect(detectMaidAgent(command: 'bash'), MaidAgentKind.unknown);
     });
 
-    test('builds sessions from tmux panes and a process tree', () {
-      const paneRow =
-          'work\t0\t1\t%3\tbash\t/srv/app\t1234\t1\t2\tclaude — session';
+    test('builds only managed maidagent tmux sessions and ignores unmanaged panes and processes', () {
+      const paneRows =
+          'maidagent-c1d2\t0\t1\t%3\tbash\t/srv/app\t1234\t1\t2\tclaude — session\n'
+          'work\t0\t2\t%4\tclaude\t/srv/other\t1300\t1\t1\tClaude Code';
       const procRows =
           ' 1234 1 bash /bin/bash\n'
           ' 1250 1234 node /opt/omp/dist/cli.js\n'
           ' 2000 1 codex /usr/bin/codex --model x\n';
       final sessions = buildMaidAgentSessionsFromHost(
-        tmuxOutput: paneRow,
+        tmuxOutput: paneRows,
         psOutput: procRows,
         source: MaidAgentSource.ssh,
         hostKey: 'server-7',
         hostName: 'build host',
         serverId: 7,
       );
-      expect(sessions, hasLength(2));
-      final tmux = sessions.firstWhere((s) => s.tmuxSession != null);
+      expect(sessions, hasLength(1));
+      final tmux = sessions.single;
+      expect(tmux.managed, isTrue);
       expect(tmux.kind, MaidAgentKind.omp);
       expect(tmux.cwd, '/srv/app');
       expect(tmux.tmuxPane, '%3');
       expect(tmux.serverId, 7);
       expect(tmux.isInteractive, isTrue);
-      final proc = sessions.firstWhere((s) => s.tmuxSession == null);
-      expect(proc.kind, MaidAgentKind.codex);
-      expect(proc.remoteId, 'proc:2000');
-      expect(proc.isReadOnly, isTrue);
     });
   });
 
@@ -275,16 +276,18 @@ void main() {
     );
   });
 
-  test('builds sessions with inferred status and keeps dead managed panes', () {
+  test('builds managed sessions with inferred status and ignores unmanaged panes', () {
     final now = DateTime.now();
     final stale =
         now.subtract(const Duration(minutes: 1)).millisecondsSinceEpoch ~/ 1000;
     final sessions = buildMaidAgentSessionsFromHost(
       tmuxOutput: [
-        // A live omp pane, silent for a minute: idle.
-        'work\t0\t1\t%1\tomp\t/srv/app\t101\t1\t2\t0\t$stale\tOh My Pi',
+        // A live managed omp pane, silent for a minute: idle.
+        'maidagent-live\t0\t1\t%1\tomp\t/srv/app\t101\t1\t2\t0\t$stale\tOh My Pi',
         // A dead managed pane whose title detection lost the agent.
         'maidagent-a1b2\t0\t2\t%2\tbash\t/srv/app\t102\t1\t0\t1\t$stale\t',
+        // An unmanaged pane should be ignored.
+        'work\t0\t3\t%3\tomp\t/srv/app\t103\t1\t2\t0\t$stale\tOh My Pi',
       ].join('\n'),
       psOutput: '  101 1 omp omp /opt/oh-my-pi/dist/cli.js\n',
       source: MaidAgentSource.ssh,
@@ -299,7 +302,7 @@ void main() {
     expect(dead.kind, MaidAgentKind.unknown);
     expect(dead.status, MaidAgentStatus.exited);
     expect(dead.managed, isTrue);
-    // A dead unmanaged pane is not an agent and stays invisible.
+    // An unmanaged pane stays invisible.
     final onlyDead = buildMaidAgentSessionsFromHost(
       tmuxOutput: 'work\t0\t3\t%3\tbash\t/srv/app\t103\t1\t2\t1\t$stale\tbash',
       psOutput: '',
@@ -620,5 +623,211 @@ R  old/path.dart -> new/path.dart
     expect(codexResume.args, ['exec', 'resume', '--json', 'thr-1', 'continue']);
 
     expect(claudeProjectDirEncode('/Users/alice/app'), '-Users-alice-app');
+  });
+
+  test('draft conversation starts with agent and model unselected and uses /tmp scratchpad', () {
+    final scratch = generateScratchpadPath();
+    expect(scratch, startsWith('/tmp/maidagent-'));
+    expect(scratch.length, greaterThan('/tmp/maidagent-'.length));
+
+    final draft = MaidAgentDraft(
+      id: 'draft-1',
+      hostKey: 'local',
+      hostName: 'This device',
+      cwd: scratch,
+      isScratchpad: true,
+      createdAt: DateTime(2026),
+    );
+    expect(draft.kind, isNull);
+    expect(draft.model, isNull);
+    expect(draft.isReadyToSend, isFalse);
+
+    final withAgent = draft.copyWith(kind: MaidAgentKind.claude);
+    expect(withAgent.isReadyToSend, isFalse);
+
+    final ready = withAgent.copyWith(model: 'claude-sonnet-4-6');
+    expect(ready.isReadyToSend, isTrue);
+
+    expect(maidAgentModelPresets(MaidAgentKind.claude), contains('default'));
+  });
+
+  test('parses live capabilities for omp/pi, opencode, codex, and claude', () {
+    final ompCaps = parsePiRpcCapabilities(
+      kind: MaidAgentKind.omp,
+      hostKey: 'local',
+      binaryPath: '/opt/homebrew/bin/omp',
+      stdout: [
+        jsonEncode({
+          'type': 'response',
+          'command': 'get_available_models',
+          'data': {
+            'models': [
+              {
+                'id': 'group/primary-models',
+                'name': 'Primary Models',
+                'provider': 'vibesheep',
+                'reasoning': true,
+                'thinking': {
+                  'mode': 'effort',
+                  'efforts': ['minimal', 'low', 'medium', 'high', 'xhigh'],
+                },
+                'contextWindow': 1000000,
+              },
+            ],
+          },
+        }),
+        jsonEncode({
+          'type': 'response',
+          'command': 'get_state',
+          'data': {
+            'model': {'id': 'group/primary-models', 'provider': 'vibesheep'},
+            'thinkingLevel': 'high',
+          },
+        }),
+      ].join('\n'),
+    );
+    expect(ompCaps.available, isTrue);
+    expect(ompCaps.models, hasLength(1));
+    expect(ompCaps.models.first.id, 'vibesheep/group/primary-models');
+    expect(ompCaps.defaultModel, 'vibesheep/group/primary-models');
+    expect(ompCaps.defaultReasoningEffort, 'high');
+    expect(ompCaps.effortsForModel('vibesheep/group/primary-models'), [
+      'minimal',
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+    ]);
+
+    final opencodeCaps = parseOpenCodeCapabilities(
+      hostKey: 'local',
+      binaryPath: '/opt/homebrew/bin/opencode',
+      modelsOutput: 'opencode/big-pickle\nvibesheep/group/primary-models\n',
+      configJson: jsonEncode({
+        'model': 'vibesheep/group/primary-models',
+        'provider': {
+          'vibesheep': {
+            'models': {
+              'group/primary-models': {
+                'variants': {'low': {}, 'high': {}},
+              },
+            },
+          },
+        },
+      }),
+    );
+    expect(opencodeCaps.models.map((m) => m.id), [
+      'opencode/big-pickle',
+      'vibesheep/group/primary-models',
+    ]);
+    expect(opencodeCaps.defaultModel, 'vibesheep/group/primary-models');
+    expect(opencodeCaps.effortsForModel('vibesheep/group/primary-models'), [
+      'low',
+      'high',
+    ]);
+
+    final codexCaps = parseCodexCapabilities(
+      hostKey: 'local',
+      binaryPath: '/usr/local/bin/codex',
+      configToml: 'model = "gpt-5.3-codex"\nmodel_reasoning_effort = "high"\n',
+      modelsCacheJson: jsonEncode({
+        'models': [
+          {
+            'slug': 'gpt-5.3-codex',
+            'display_name': 'GPT-5.3 Codex',
+            'default_reasoning_level': 'medium',
+            'supported_reasoning_levels': [
+              {'effort': 'low'},
+              {'effort': 'medium'},
+              {'effort': 'high'},
+              {'effort': 'xhigh'},
+            ],
+          },
+        ],
+      }),
+    );
+    expect(codexCaps.defaultModel, 'gpt-5.3-codex');
+    expect(codexCaps.defaultReasoningEffort, 'high');
+    expect(codexCaps.effortsForModel('gpt-5.3-codex'), [
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+    ]);
+
+    final claudeCaps = parseClaudeCapabilities(
+      hostKey: 'local',
+      binaryPath: '/usr/local/bin/claude',
+      settingsJson: jsonEncode({
+        'model': 'claude-opus-4-6',
+        'effortLevel': 'max',
+      }),
+      helpOutput: '  --effort <level>  Effort level (low, medium, high, max)\n',
+    );
+    expect(claudeCaps.defaultModel, 'claude-opus-4-6');
+    expect(claudeCaps.defaultReasoningEffort, 'max');
+    expect(claudeCaps.reasoningEfforts, ['low', 'medium', 'high', 'max']);
+  });
+
+  test('passes reasoning effort flags to structured CLI invocations', () {
+    final claudeCmd = buildStructuredTurnCommand(
+      kind: MaidAgentKind.claude,
+      binary: 'claude',
+      prompt: 'hi',
+      cwd: '/tmp',
+      model: 'claude-opus-4-6',
+      reasoningEffort: 'high',
+    );
+    expect(claudeCmd.args, containsAllInOrder(['--effort', 'high']));
+
+    final codexCmd = buildStructuredTurnCommand(
+      kind: MaidAgentKind.codex,
+      binary: 'codex',
+      prompt: 'hi',
+      cwd: '/tmp',
+      model: 'gpt-5.3-codex',
+      reasoningEffort: 'xhigh',
+    );
+    expect(
+      codexCmd.args,
+      containsAllInOrder(['-c', 'model_reasoning_effort=xhigh']),
+    );
+
+    final opencodeCmd = buildStructuredTurnCommand(
+      kind: MaidAgentKind.opencode,
+      binary: 'opencode',
+      prompt: 'hi',
+      cwd: '/tmp',
+      model: 'vibesheep/group/primary-models',
+      reasoningEffort: 'high',
+    );
+    expect(
+      opencodeCmd.args,
+      containsAllInOrder(['--model', 'vibesheep/group/primary-models#high']),
+    );
+
+    final ompCmd = buildStructuredTurnCommand(
+      kind: MaidAgentKind.omp,
+      binary: 'omp',
+      prompt: 'hi',
+      cwd: '/tmp',
+      model: 'vibesheep/group/primary-models',
+      reasoningEffort: 'medium',
+    );
+    expect(ompCmd.args, containsAllInOrder(['--thinking', 'medium']));
+  });
+
+  test('parses host login shell environment between markers', () {
+    const raw =
+        'Welcome to SweetCompute!\n'
+        '__MAIDAGENT_ENV_START__\n'
+        'PATH=/home/user/.opencode/bin:/usr/local/bin:/usr/bin\n'
+        'OPENAI_API_KEY=sk-test=123\n'
+        '__MAIDAGENT_ENV_END__\n'
+        'logout\n';
+    final env = parseHostEnvOutput(raw);
+    expect(env['PATH'], '/home/user/.opencode/bin:/usr/local/bin:/usr/bin');
+    expect(env['OPENAI_API_KEY'], 'sk-test=123');
+    expect(env.length, 2);
   });
 }

@@ -76,6 +76,7 @@ class MaidAgentStructuredRuntime {
     int? serverId,
     String? title,
     String? model,
+    String? reasoningEffort,
     MaidAgentPermissionMode permissionMode = MaidAgentPermissionMode.standard,
   }) {
     final token = _randomToken();
@@ -104,12 +105,40 @@ class MaidAgentStructuredRuntime {
       updatedAt: DateTime.now(),
       backend: MaidAgentBackend.structured,
       model: model?.trim().isEmpty == true ? null : model?.trim(),
+      reasoningEffort: reasoningEffort?.trim().isEmpty == true
+          ? null
+          : reasoningEffort?.trim(),
       permissionMode: permissionMode,
     );
     final entry = _StructuredSessionEntry(session)..transcriptLoaded = true;
     _entries[id] = entry;
     _emit(id);
     return session;
+  }
+
+  /// Updates runtime settings (model, reasoning effort, permission mode, title)
+  /// for a structured session so subsequent turns use the new values.
+  MaidAgentSession? updateSessionConfig(
+    String sessionId, {
+    String? title,
+    String? model,
+    bool clearModel = false,
+    String? reasoningEffort,
+    bool clearReasoningEffort = false,
+    MaidAgentPermissionMode? permissionMode,
+  }) {
+    final entry = _entries[sessionId];
+    if (entry == null) return null;
+    entry.session = entry.session.copyWith(
+      title: title,
+      model: model,
+      clearModel: clearModel,
+      reasoningEffort: reasoningEffort,
+      clearReasoningEffort: clearReasoningEffort,
+      permissionMode: permissionMode,
+    );
+    _emit(sessionId);
+    return entry.session;
   }
 
   /// Registers a resumable session discovered from on-disk CLI history
@@ -135,6 +164,7 @@ class MaidAgentStructuredRuntime {
     required String prompt,
     required String binary,
     SSHClient? sshClient,
+    Map<String, String>? environment,
   }) async {
     final entry =
         _entries[session.id] ??
@@ -155,6 +185,7 @@ class MaidAgentStructuredRuntime {
       providerSessionId:
           entry.session.providerSessionId ?? entry.decoder.providerSessionId,
       model: entry.session.model,
+      reasoningEffort: entry.session.reasoningEffort,
       permissionMode: entry.session.permissionMode,
     );
 
@@ -188,6 +219,7 @@ class MaidAgentStructuredRuntime {
           invocation.binary,
           invocation.args,
           workingDirectory: cwd,
+          environment: environment,
         );
         entry.activeProcess = proc;
         final stdoutDone = proc.stdout
@@ -203,8 +235,12 @@ class MaidAgentStructuredRuntime {
         if (sshClient == null) {
           throw StateError('SSH connection is not active for this host.');
         }
+        final remotePath = environment?['PATH'];
+        final pathExport = (remotePath != null && remotePath.isNotEmpty)
+            ? 'export PATH=${_shellQuote(remotePath)}; '
+            : '';
         final cmd =
-            'cd ${_shellQuote(cwd)} && ${_shellQuote(invocation.binary)} '
+            '${pathExport}cd ${_shellQuote(cwd)} && ${_shellQuote(invocation.binary)} '
             '${invocation.args.map(_shellQuote).join(' ')}';
         final ssh = await sshClient.execute(cmd);
         entry.activeSsh = ssh;
@@ -263,6 +299,9 @@ class MaidAgentStructuredRuntime {
       entry.timeline.removeRange(0, entry.timeline.length - 400);
     }
     entry.session = entry.session.copyWith(
+      title: (delta.title != null && delta.title!.trim().isNotEmpty)
+          ? delta.title!.trim()
+          : entry.session.title,
       providerSessionId:
           delta.providerSessionId ?? entry.session.providerSessionId,
       model: delta.model ?? entry.session.model,

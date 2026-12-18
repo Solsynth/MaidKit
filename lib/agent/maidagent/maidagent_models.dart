@@ -59,6 +59,7 @@ class MaidAgentSession {
     this.backend,
     this.providerSessionId,
     this.model,
+    this.reasoningEffort,
     this.permissionMode = MaidAgentPermissionMode.standard,
     this.transcriptPath,
   });
@@ -87,6 +88,7 @@ class MaidAgentSession {
   final MaidAgentBackend? backend;
   final String? providerSessionId;
   final String? model;
+  final String? reasoningEffort;
   final MaidAgentPermissionMode permissionMode;
   final String? transcriptPath;
 
@@ -117,6 +119,9 @@ class MaidAgentSession {
     MaidAgentBackend? backend,
     String? providerSessionId,
     String? model,
+    bool clearModel = false,
+    String? reasoningEffort,
+    bool clearReasoningEffort = false,
     MaidAgentPermissionMode? permissionMode,
     String? transcriptPath,
   }) => MaidAgentSession(
@@ -141,7 +146,10 @@ class MaidAgentSession {
     cursor: cursor ?? this.cursor,
     backend: backend ?? this.backend,
     providerSessionId: providerSessionId ?? this.providerSessionId,
-    model: model ?? this.model,
+    model: clearModel ? null : (model ?? this.model),
+    reasoningEffort: clearReasoningEffort
+        ? null
+        : (reasoningEffort ?? this.reasoningEffort),
     permissionMode: permissionMode ?? this.permissionMode,
     transcriptPath: transcriptPath ?? this.transcriptPath,
   );
@@ -488,6 +496,97 @@ class MaidAgentFilePreview {
       bytes: base64 == null ? null : base64Decode(base64),
       truncated: json['truncated'] == true,
     );
+  }
+}
+
+/// One concrete model exposed by a live coding-agent CLI on a host.
+@immutable
+class MaidAgentModelOption {
+  const MaidAgentModelOption({
+    required this.id,
+    this.displayName,
+    this.provider,
+    this.supportsReasoning = false,
+    this.reasoningEfforts = const [],
+    this.defaultReasoningEffort,
+    this.contextWindow,
+  });
+
+  /// Canonical model identifier passed to `--model` (e.g. `openai/gpt-5.3-codex`).
+  final String id;
+  final String? displayName;
+  final String? provider;
+  final bool supportsReasoning;
+  final List<String> reasoningEfforts;
+  final String? defaultReasoningEffort;
+  final int? contextWindow;
+
+  String get label {
+    final name = displayName?.trim();
+    if (name != null && name.isNotEmpty) return name;
+    return id;
+  }
+}
+
+/// Live capabilities discovered by waking/probing an agent CLI on a host.
+@immutable
+class MaidAgentCapabilities {
+  const MaidAgentCapabilities({
+    required this.kind,
+    required this.hostKey,
+    required this.available,
+    this.binaryPath,
+    this.models = const [],
+    this.defaultModel,
+    this.defaultReasoningEffort,
+    this.reasoningEfforts = const [],
+    this.error,
+    required this.loadedAt,
+  });
+
+  final MaidAgentKind kind;
+  final String hostKey;
+  final bool available;
+  final String? binaryPath;
+  final List<MaidAgentModelOption> models;
+  final String? defaultModel;
+  final String? defaultReasoningEffort;
+  final List<String> reasoningEfforts;
+  final String? error;
+  final DateTime loadedAt;
+
+  /// Returns the reasoning effort levels supported by [modelId], falling back
+  /// to the agent-wide list when the specific model doesn't declare its own.
+  List<String> effortsForModel(String? modelId) {
+    if (modelId != null && modelId.isNotEmpty) {
+      for (final option in models) {
+        if (option.id == modelId || option.displayName == modelId) {
+          if (option.reasoningEfforts.isNotEmpty) {
+            return option.reasoningEfforts;
+          }
+          if (!option.supportsReasoning && reasoningEfforts.isEmpty) {
+            return const [];
+          }
+          break;
+        }
+      }
+    }
+    return reasoningEfforts;
+  }
+
+  /// Returns the default reasoning effort for [modelId], if any.
+  String? defaultEffortForModel(String? modelId) {
+    if (modelId != null && modelId.isNotEmpty) {
+      for (final option in models) {
+        if (option.id == modelId || option.displayName == modelId) {
+          if (option.defaultReasoningEffort != null) {
+            return option.defaultReasoningEffort;
+          }
+          break;
+        }
+      }
+    }
+    return defaultReasoningEffort;
   }
 }
 
