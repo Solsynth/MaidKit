@@ -986,6 +986,22 @@ class MaidAgentService {
     }
   }
 
+  /// Whether [session] runs on a persistent RPC process that can accept
+  /// mid-turn steering.
+  bool supportsSteering(MaidAgentSession session) =>
+      session.isStructured && maidAgentSupportsPersistentRpc(session.kind);
+
+  /// Injects a steering message into the active turn of a persistent RPC
+  /// session (omp/pi).
+  Future<void> steer(MaidAgentSession session, String text) async {
+    if (!supportsSteering(session)) {
+      throw const MaidAgentUnavailableException(
+        'This agent cannot be steered while it is running.',
+      );
+    }
+    await structuredRuntime.steer(session.id, text);
+  }
+
   Future<void> sendKeys(MaidAgentSession session, List<String> keys) async {
     if (keys.isEmpty) return;
     if (session.isStructured) {

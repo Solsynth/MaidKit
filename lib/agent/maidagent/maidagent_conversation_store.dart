@@ -13,15 +13,22 @@ class MaidAgentStoredConversation {
   const MaidAgentStoredConversation({
     required this.session,
     required this.events,
+    this.commands = const [],
   });
 
   final MaidAgentSession session;
   final List<MaidAgentEvent> events;
 
+  /// Last published slash-command catalog, so custom commands show immediately
+  /// on reopen before the RPC process publishes a fresh one.
+  final List<MaidAgentSlashCommand> commands;
+
   Map<String, dynamic> toJson() => {
     'version': 1,
     'session': session.toJson(),
     'events': [for (final event in events) event.toJson()],
+    if (commands.isNotEmpty)
+      'commands': [for (final command in commands) command.toJson()],
   };
 
   static MaidAgentStoredConversation? fromJson(Map<String, dynamic> json) {
@@ -46,7 +53,27 @@ class MaidAgentStoredConversation {
         }
       }
     }
-    return MaidAgentStoredConversation(session: session, events: events);
+    final commands = <MaidAgentSlashCommand>[];
+    final rawCommands = json['commands'];
+    if (rawCommands is List) {
+      for (final item in rawCommands) {
+        if (item is! Map) continue;
+        try {
+          commands.add(
+            MaidAgentSlashCommand.fromJson(
+              item.map((k, v) => MapEntry(k.toString(), v)),
+            ),
+          );
+        } catch (_) {
+          // Ignore one malformed command.
+        }
+      }
+    }
+    return MaidAgentStoredConversation(
+      session: session,
+      events: events,
+      commands: commands,
+    );
   }
 }
 

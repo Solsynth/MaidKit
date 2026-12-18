@@ -156,6 +156,8 @@ class MaidAgentProtocolDelta {
     this.model,
     this.cwd,
     this.title,
+    this.todos,
+    this.contextUsed,
   });
 
   /// New timeline events to append.
@@ -176,13 +178,21 @@ class MaidAgentProtocolDelta {
   /// Auto-generated or updated conversation topic/title emitted by the agent.
   final String? title;
 
+  /// Structured todo list update; null means unchanged, empty clears it.
+  final List<MaidAgentTodoItem>? todos;
+
+  /// Latest prompt/context token count reported by the agent.
+  final int? contextUsed;
+
   bool get isEmpty =>
       append.isEmpty &&
       updates.isEmpty &&
       providerSessionId == null &&
       model == null &&
       cwd == null &&
-      title == null;
+      title == null &&
+      todos == null &&
+      contextUsed == null;
 }
 
 /// Stateful JSONL decoder for Claude Code, Codex, OpenCode, Pi and Oh My Pi.
@@ -256,6 +266,8 @@ class MaidAgentProtocolDecoder {
 
   MaidAgentProtocolDelta _decodeClaude(Map<String, dynamic> map) {
     final type = map['type']?.toString();
+    List<MaidAgentTodoItem>? todos;
+    int? contextUsed;
     final ts = _parseTs(map['timestamp']);
     final sid = _str(map['session_id']) ?? _str(map['sessionId']);
     if (sid != null) providerSessionId = sid;
@@ -347,6 +359,7 @@ class MaidAgentProtocolDecoder {
             );
             _toolsByCallId[callId] = event;
             append.add(event);
+            todos = _todoFromToolInput(name, input) ?? todos;
           } else if (bType == 'tool_result') {
             final callId = _str(b['tool_use_id']);
             final isError = b['is_error'] == true;
@@ -385,6 +398,8 @@ class MaidAgentProtocolDecoder {
         providerSessionId: sid,
         model: foundModel,
         cwd: foundCwd,
+        todos: todos,
+        contextUsed: contextUsed,
       );
     }
 
@@ -412,6 +427,12 @@ class MaidAgentProtocolDecoder {
           ),
         );
       }
+      if (inputTokens != null) {
+        var used = inputTokens;
+        used += _int(usage['cache_read_input_tokens']) ?? 0;
+        used += _int(usage['cache_creation_input_tokens']) ?? 0;
+        contextUsed = used;
+      }
       if (durationMs != null ||
           inputTokens != null ||
           outputTokens != null ||
@@ -430,7 +451,11 @@ class MaidAgentProtocolDecoder {
           ),
         );
       }
-      return MaidAgentProtocolDelta(append: append, providerSessionId: sid);
+      return MaidAgentProtocolDelta(
+        append: append,
+        providerSessionId: sid,
+        contextUsed: contextUsed,
+      );
     }
 
     return MaidAgentProtocolDelta(providerSessionId: sid);
@@ -439,6 +464,8 @@ class MaidAgentProtocolDecoder {
   MaidAgentProtocolDelta _decodeCodex(Map<String, dynamic> map) {
     final type = map['type']?.toString();
     final ts = _parseTs(map['timestamp']);
+    List<MaidAgentTodoItem>? todos;
+    int? contextUsed;
 
     // 1. Live `codex exec --json` ThreadEvent stream
     if (type == 'thread.started') {
@@ -583,15 +610,25 @@ class MaidAgentProtocolDecoder {
       if (itemType == 'todo_list') {
         final items = item['items'];
         final lines = <String>[];
+        final parsedTodos = <MaidAgentTodoItem>[];
         if (items is List) {
           for (final entry in items) {
             if (entry is Map) {
               final done = entry['completed'] == true;
               final label = entry['text']?.toString() ?? '';
-              if (label.isNotEmpty) lines.add('${done ? "[x]" : "[ ]"} $label');
+              if (label.isNotEmpty) {
+                lines.add('${done ? "[x]" : "[ ]"} $label');
+                parsedTodos.add(
+                  MaidAgentTodoItem(
+                    content: label,
+                    status: done ? 'completed' : 'pending',
+                  ),
+                );
+              }
             }
           }
         }
+        todos = parsedTodos;
         final event = MaidAgentEvent(
           id: 'todo:$itemId',
           kind: MaidAgentEventKind.todo,
@@ -600,8 +637,8 @@ class MaidAgentProtocolDecoder {
           timestamp: ts,
         );
         return type == 'item.started'
-            ? MaidAgentProtocolDelta(append: [event])
-            : MaidAgentProtocolDelta(updates: [event]);
+            ? MaidAgentProtocolDelta(append: [event], todos: todos)
+            : MaidAgentProtocolDelta(updates: [event], todos: todos);
       }
     }
 
@@ -612,6 +649,7 @@ class MaidAgentProtocolDecoder {
       final inputTokens = _int(usage['input_tokens']);
       final cachedTokens = _int(usage['cached_input_tokens']);
       final outputTokens = _int(usage['output_tokens']);
+      if (inputTokens != null) contextUsed = inputTokens;
       if (inputTokens != null || outputTokens != null) {
         return MaidAgentProtocolDelta(
           append: [
@@ -625,7 +663,11 @@ class MaidAgentProtocolDecoder {
               timestamp: ts,
             ),
           ],
+          contextUsed: contextUsed,
         );
+      }
+      if (contextUsed != null) {
+        return MaidAgentProtocolDelta(contextUsed: contextUsed);
       }
     }
 
@@ -752,6 +794,8 @@ class MaidAgentProtocolDecoder {
 
   MaidAgentProtocolDelta _decodeOpenCode(Map<String, dynamic> map) {
     final type = map['type']?.toString();
+    List<MaidAgentTodoItem>? todos;
+    int? contextUsed;
     final sid = _str(map['sessionID']) ?? _str(map['session_id']);
     if (sid != null) providerSessionId = sid;
     final foundTitle =
@@ -830,17 +874,28 @@ class MaidAgentProtocolDecoder {
       );
       final existed = _toolsByCallId.containsKey(callId);
       _toolsByCallId[callId] = event;
+      todos = _todoFromToolInput(name, state['input']) ?? todos;
       return existed
-          ? MaidAgentProtocolDelta(updates: [event], providerSessionId: sid)
-          : MaidAgentProtocolDelta(append: [event], providerSessionId: sid);
+          ? MaidAgentProtocolDelta(
+              updates: [event],
+              providerSessionId: sid,
+              todos: todos,
+            )
+          : MaidAgentProtocolDelta(
+              append: [event],
+              providerSessionId: sid,
+              todos: todos,
+            );
     }
     if (type == 'step_finish') {
       final tokens = part['tokens'] is Map
           ? (part['tokens'] as Map).map((k, v) => MapEntry(k.toString(), v))
           : const <String, dynamic>{};
       final cost = _double(part['cost']);
+      contextUsed = _contextUsedFromTokens(tokens);
       return MaidAgentProtocolDelta(
         providerSessionId: sid,
+        contextUsed: contextUsed,
         append: [
           MaidAgentEvent(
             id: _nextId('metrics'),
@@ -859,6 +914,8 @@ class MaidAgentProtocolDecoder {
   MaidAgentProtocolDelta _decodePi(Map<String, dynamic> map) {
     final type = map['type']?.toString();
     final ts = _parseTs(map['timestamp']);
+    List<MaidAgentTodoItem>? todos;
+    int? contextUsed;
     if (type == 'session_info' ||
         type == 'session_name' ||
         type == 'title_updated') {
@@ -930,7 +987,17 @@ class MaidAgentProtocolDecoder {
             }
           }
         }
-        return MaidAgentProtocolDelta(append: append);
+        final usage = msg['usage'] ?? msg['tokens'];
+        if (usage is Map) {
+          contextUsed = _contextUsedFromTokens(
+            usage.map((k, v) => MapEntry(k.toString(), v)),
+          );
+        }
+        return MaidAgentProtocolDelta(
+          append: append,
+          todos: todos,
+          contextUsed: contextUsed,
+        );
       }
     }
     if (type == 'tool_execution_start' ||
@@ -966,9 +1033,12 @@ class MaidAgentProtocolDecoder {
                     : MaidAgentToolStatus.completed,
               );
       _toolsByCallId[callId] = event;
+      if (isEnd) {
+        todos = _todoFromToolResult(name, map['result']) ?? todos;
+      }
       return existing != null
-          ? MaidAgentProtocolDelta(updates: [event])
-          : MaidAgentProtocolDelta(append: [event]);
+          ? MaidAgentProtocolDelta(updates: [event], todos: todos)
+          : MaidAgentProtocolDelta(append: [event], todos: todos);
     }
     return _decodeGeneric(map);
   }
@@ -1007,6 +1077,99 @@ class MaidAgentProtocolDecoder {
       ],
     );
   }
+}
+
+MaidAgentTodoItem? _todoItemFromMap(Map<String, dynamic> map) {
+  final content = _str(
+    map['content'] ?? map['text'] ?? map['title'] ?? map['task'],
+  );
+  if (content == null) return null;
+  final rawStatus = (map['status']?.toString() ?? '').toLowerCase();
+  final status = map['completed'] == true
+      ? 'completed'
+      : switch (rawStatus) {
+          'completed' || 'complete' || 'done' || 'success' => 'completed',
+          'in_progress' ||
+          'in-progress' ||
+          'inprogress' ||
+          'active' ||
+          'running' => 'in_progress',
+          'abandoned' ||
+          'dropped' ||
+          'cancelled' ||
+          'canceled' ||
+          'failed' => 'abandoned',
+          _ => 'pending',
+        };
+  return MaidAgentTodoItem(
+    content: content,
+    status: status,
+    phase: _str(map['phase'] ?? map['group']),
+  );
+}
+
+List<MaidAgentTodoItem>? _parseTodoItems(Object? raw) {
+  if (raw is! List) return null;
+  final items = <MaidAgentTodoItem>[];
+  for (final entry in raw) {
+    if (entry is! Map) continue;
+    final map = entry.map((k, v) => MapEntry(k.toString(), v));
+    final tasks = map['tasks'];
+    if (tasks is List) {
+      final phase = _str(map['name'] ?? map['title'] ?? map['phase']);
+      for (final task in tasks) {
+        if (task is! Map) continue;
+        final item = _todoItemFromMap({
+          ...task.map((k, v) => MapEntry(k.toString(), v)),
+          'phase': ?phase,
+        });
+        if (item != null) items.add(item);
+      }
+      continue;
+    }
+    final item = _todoItemFromMap(map);
+    if (item != null) items.add(item);
+  }
+  return items;
+}
+
+List<MaidAgentTodoItem>? _todoFromToolInput(String name, Object? input) {
+  final lower = name.toLowerCase();
+  if (!lower.contains('todo') && !lower.contains('plan')) return null;
+  if (input is! Map) return null;
+  for (final key in const ['todos', 'items', 'tasks', 'phases']) {
+    final parsed = _parseTodoItems(input[key]);
+    if (parsed != null) return parsed;
+  }
+  return null;
+}
+
+List<MaidAgentTodoItem>? _todoFromToolResult(String name, Object? result) {
+  final lower = name.toLowerCase();
+  if (!lower.contains('todo') && !lower.contains('plan')) return null;
+  if (result is! Map) return null;
+  final details = result['details'];
+  if (details is! Map) return null;
+  for (final key in const ['phases', 'todos', 'items', 'tasks']) {
+    final parsed = _parseTodoItems(details[key]);
+    if (parsed != null) return parsed;
+  }
+  return null;
+}
+
+int? _contextUsedFromTokens(Map<String, dynamic> tokens) {
+  final input = _int(tokens['input'] ?? tokens['prompt_tokens']);
+  var cacheRead = _int(tokens['cacheRead'] ?? tokens['cache_read']);
+  var cacheWrite = _int(tokens['cacheWrite'] ?? tokens['cache_write']);
+  final cache = tokens['cache'];
+  if (cache is Map) {
+    cacheRead ??= _int(cache['read']);
+    cacheWrite ??= _int(cache['write']);
+  }
+  if (input == null && cacheRead == null && cacheWrite == null) {
+    return _int(tokens['used'] ?? tokens['total']);
+  }
+  return (input ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0);
 }
 
 /// Builds a concise Paseo-style one-line summary for a tool invocation.

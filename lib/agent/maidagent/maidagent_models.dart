@@ -29,6 +29,238 @@ enum MaidAgentEventKind {
   error,
 }
 
+/// A coding-agent slash command shown in the composer's `/` picker.
+///
+/// Built-in fallbacks carry a leading `/`; live RPC catalogs are normalized to
+/// the same shape, keeping aliases so typing either name matches.
+@immutable
+class MaidAgentSlashCommand {
+  const MaidAgentSlashCommand(
+    this.name,
+    this.description, {
+    this.aliases = const [],
+    this.source,
+  });
+
+  final String name;
+  final String description;
+  final List<String> aliases;
+  final String? source;
+
+  Map<String, Object?> toJson() => {
+    'name': name,
+    'description': description,
+    if (aliases.isNotEmpty) 'aliases': aliases,
+    if (source != null) 'source': source,
+  };
+
+  factory MaidAgentSlashCommand.fromJson(Map<String, dynamic> json) {
+    final rawName = json['name']?.toString() ?? '';
+    final name = rawName.startsWith('/') ? rawName : '/$rawName';
+    final rawAliases = json['aliases'];
+    final aliases = <String>[
+      for (final alias in rawAliases is List ? rawAliases : const [])
+        () {
+          final text = alias.toString();
+          return text.startsWith('/') ? text : '/$text';
+        }(),
+    ];
+    return MaidAgentSlashCommand(
+      name,
+      json['description']?.toString() ?? '',
+      aliases: aliases,
+      source: json['source']?.toString(),
+    );
+  }
+
+  /// Parses one entry of an omp/pi RPC `available_commands_update` catalog.
+  factory MaidAgentSlashCommand.fromRpcJson(Map<String, dynamic> json) {
+    final rawName = json['name']?.toString() ?? '';
+    if (rawName.isEmpty) return const MaidAgentSlashCommand('/unknown', '');
+    final input = json['input'];
+    final hint = input is Map ? input['hint']?.toString() : null;
+    final description = [
+      json['description']?.toString().trim() ?? '',
+      if (hint != null && hint.trim().isNotEmpty) hint.trim(),
+    ].where((part) => part.isNotEmpty).join(' · ');
+    return MaidAgentSlashCommand.fromJson({
+      ...json,
+      'name': rawName,
+      'description': description,
+    });
+  }
+}
+
+/// One structured todo entry exposed by an agent's HUD.
+@immutable
+class MaidAgentTodoItem {
+  const MaidAgentTodoItem({
+    required this.content,
+    this.status = 'pending',
+    this.phase,
+  });
+
+  final String content;
+  final String status;
+  final String? phase;
+
+  bool get isCompleted => status == 'completed' || status == 'done';
+  bool get isInProgress => status == 'in_progress' || status == 'active';
+  bool get isAbandoned =>
+      status == 'abandoned' || status == 'dropped' || status == 'cancelled';
+
+  Map<String, Object?> toJson() => {
+    'content': content,
+    'status': status,
+    if (phase != null && phase!.isNotEmpty) 'phase': phase,
+  };
+
+  factory MaidAgentTodoItem.fromJson(Map<String, dynamic> json) {
+    final rawStatus = json['status']?.toString().trim().toLowerCase() ?? '';
+    final status = switch (rawStatus) {
+      'completed' || 'complete' || 'done' || 'success' => 'completed',
+      'in_progress' ||
+      'in-progress' ||
+      'inprogress' ||
+      'active' ||
+      'running' => 'in_progress',
+      'abandoned' ||
+      'dropped' ||
+      'cancelled' ||
+      'canceled' ||
+      'failed' => 'abandoned',
+      _ => 'pending',
+    };
+    return MaidAgentTodoItem(
+      content:
+          (json['content'] ?? json['text'] ?? json['title'] ?? json['task'])
+              ?.toString() ??
+          '',
+      status: json['completed'] == true ? 'completed' : status,
+      phase: _optionalString(json['phase'] ?? json['group']),
+    );
+  }
+}
+
+/// At-a-glance session status: context budget, todo list, queue and token rate.
+@immutable
+class MaidAgentHud {
+  const MaidAgentHud({
+    this.contextUsed,
+    this.contextWindow,
+    this.contextRatio,
+    this.todos = const [],
+    this.queuedMessages,
+    this.tokensPerSecond,
+  });
+
+  final int? contextUsed;
+  final int? contextWindow;
+  final double? contextRatio;
+  final List<MaidAgentTodoItem> todos;
+  final int? queuedMessages;
+  final double? tokensPerSecond;
+
+  bool get hasAnything =>
+      contextUsed != null ||
+      contextWindow != null ||
+      todos.isNotEmpty ||
+      (queuedMessages ?? 0) > 0 ||
+      tokensPerSecond != null;
+
+  double? get share {
+    if (contextWindow != null && contextWindow! > 0 && contextUsed != null) {
+      return contextUsed! / contextWindow!;
+    }
+    return contextRatio;
+  }
+
+  int get completedTodos => todos.where((item) => item.isCompleted).length;
+
+  MaidAgentTodoItem? get activeTodo {
+    for (final item in todos) {
+      if (item.isInProgress) return item;
+    }
+    for (final item in todos) {
+      if (!item.isCompleted && !item.isAbandoned) return item;
+    }
+    return null;
+  }
+
+  MaidAgentHud copyWith({
+    int? contextUsed,
+    int? contextWindow,
+    double? contextRatio,
+    List<MaidAgentTodoItem>? todos,
+    int? queuedMessages,
+    double? tokensPerSecond,
+  }) => MaidAgentHud(
+    contextUsed: contextUsed ?? this.contextUsed,
+    contextWindow: contextWindow ?? this.contextWindow,
+    contextRatio: contextRatio ?? this.contextRatio,
+    todos: todos ?? this.todos,
+    queuedMessages: queuedMessages ?? this.queuedMessages,
+    tokensPerSecond: tokensPerSecond ?? this.tokensPerSecond,
+  );
+
+  Map<String, Object?> toJson() => {
+    if (contextUsed != null) 'context_used': contextUsed,
+    if (contextWindow != null) 'context_window': contextWindow,
+    if (contextRatio != null) 'context_ratio': contextRatio,
+    if (todos.isNotEmpty) 'todos': [for (final todo in todos) todo.toJson()],
+    if (queuedMessages != null) 'queued_messages': queuedMessages,
+    if (tokensPerSecond != null) 'tokens_per_second': tokensPerSecond,
+  };
+
+  factory MaidAgentHud.fromJson(Map<String, dynamic> json) {
+    final rawTodos = json['todos'] ?? json['todo_phases'] ?? json['todoPhases'];
+    final todos = <MaidAgentTodoItem>[];
+    if (rawTodos is List) {
+      for (final raw in rawTodos) {
+        if (raw is! Map) continue;
+        final map = Map<String, dynamic>.from(raw);
+        // omp get_state exposes phases: [{name, tasks:[{content,status}]}].
+        final tasks = map['tasks'];
+        if (tasks is List) {
+          final phase = _optionalString(map['name'] ?? map['title']);
+          for (final task in tasks) {
+            if (task is! Map) continue;
+            final item = MaidAgentTodoItem.fromJson({
+              ...Map<String, dynamic>.from(task),
+              'phase': ?phase,
+            });
+            if (item.content.trim().isNotEmpty) todos.add(item);
+          }
+          continue;
+        }
+        final item = MaidAgentTodoItem.fromJson(map);
+        if (item.content.trim().isNotEmpty) todos.add(item);
+      }
+    }
+    final rawRatio = json['context_ratio'] ?? json['contextRatio'];
+    final rawUsed = json['context_used'] ?? json['contextUsed'];
+    final rawWindow = json['context_window'] ?? json['contextWindow'];
+    final rawQueued = json['queued_messages'] ?? json['queuedMessages'];
+    final rawTps = json['tokens_per_second'] ?? json['tokensPerSecond'];
+    return MaidAgentHud(
+      contextUsed: rawUsed is num ? rawUsed.toInt() : int.tryParse('$rawUsed'),
+      contextWindow: rawWindow is num
+          ? rawWindow.toInt()
+          : int.tryParse('$rawWindow'),
+      contextRatio: rawRatio is num
+          ? rawRatio.toDouble()
+          : double.tryParse('$rawRatio'),
+      todos: todos,
+      queuedMessages: rawQueued is num
+          ? rawQueued.toInt()
+          : int.tryParse('$rawQueued'),
+      tokensPerSecond: rawTps is num
+          ? rawTps.toDouble()
+          : double.tryParse('$rawTps'),
+    );
+  }
+}
+
 /// One coding-agent session, wherever it was discovered.
 ///
 /// [remoteId] is the identifier the transport understands (the daemon's
@@ -62,6 +294,7 @@ class MaidAgentSession {
     this.reasoningEffort,
     this.permissionMode = MaidAgentPermissionMode.standard,
     this.transcriptPath,
+    this.hud,
   });
 
   final String id;
@@ -91,6 +324,7 @@ class MaidAgentSession {
   final String? reasoningEffort;
   final MaidAgentPermissionMode permissionMode;
   final String? transcriptPath;
+  final MaidAgentHud? hud;
 
   MaidAgentBackend get effectiveBackend {
     if (backend != null) return backend!;
@@ -124,6 +358,8 @@ class MaidAgentSession {
     bool clearReasoningEffort = false,
     MaidAgentPermissionMode? permissionMode,
     String? transcriptPath,
+    MaidAgentHud? hud,
+    bool clearHud = false,
   }) => MaidAgentSession(
     id: id,
     remoteId: remoteId,
@@ -152,6 +388,7 @@ class MaidAgentSession {
         : (reasoningEffort ?? this.reasoningEffort),
     permissionMode: permissionMode ?? this.permissionMode,
     transcriptPath: transcriptPath ?? this.transcriptPath,
+    hud: clearHud ? null : (hud ?? this.hud),
   );
 
   Map<String, Object?> toJson() => {
@@ -180,6 +417,7 @@ class MaidAgentSession {
     if (reasoningEffort != null) 'reasoningEffort': reasoningEffort,
     'permissionMode': permissionMode.name,
     if (transcriptPath != null) 'transcriptPath': transcriptPath,
+    if (hud != null && hud!.hasAnything) 'hud': hud!.toJson(),
   };
 
   /// Restores a session saved by the app's own conversation store.
@@ -224,6 +462,7 @@ class MaidAgentSession {
       reasoningEffort: _optionalString(json['reasoningEffort']),
       permissionMode: permissionMode,
       transcriptPath: _optionalString(json['transcriptPath']),
+      hud: _optionalHud(json['hud']),
     );
   }
 
@@ -263,8 +502,18 @@ class MaidAgentSession {
       supportsImages:
           json['supports_images'] == true || kind == MaidAgentKind.omp,
       updatedAt: _parseDate(json['updated_at']),
+      model: _optionalString(json['model']),
+      reasoningEffort: _optionalString(json['reasoning_effort']),
+      providerSessionId: _optionalString(json['provider_session_id']),
+      hud: _optionalHud(json['hud']),
     );
   }
+}
+
+MaidAgentHud? _optionalHud(Object? value) {
+  if (value is! Map) return null;
+  final hud = MaidAgentHud.fromJson(Map<String, dynamic>.from(value));
+  return hud.hasAnything ? hud : null;
 }
 
 String? _optionalString(Object? value) {
@@ -575,6 +824,9 @@ class MaidAgentEvent {
         }
       }
     }
+    final rawToolStatus = _optionalString(
+      json['tool_status'] ?? json['toolStatus'],
+    )?.toLowerCase();
     return MaidAgentEvent(
       id: json['id']?.toString() ?? '',
       kind: kind,
@@ -583,16 +835,48 @@ class MaidAgentEvent {
       title: _optionalString(json['title']),
       images: images,
       timestamp: _parseDate(json['timestamp']),
+      streaming: json['streaming'] == true,
+      toolCallId: _optionalString(json['tool_call_id'] ?? json['toolCallId']),
+      toolName: _optionalString(json['tool_name'] ?? json['toolName']),
+      toolInput: (json['tool_input'] ?? json['toolInput'])?.toString(),
+      toolOutput: (json['tool_output'] ?? json['toolOutput'])?.toString(),
+      toolStatus: switch (rawToolStatus) {
+        'running' => MaidAgentToolStatus.running,
+        'completed' => MaidAgentToolStatus.completed,
+        'failed' => MaidAgentToolStatus.failed,
+        _ => null,
+      },
+      durationMs: json['duration_ms'] is num
+          ? (json['duration_ms'] as num).toInt()
+          : null,
+      inputTokens: json['input_tokens'] is num
+          ? (json['input_tokens'] as num).toInt()
+          : null,
+      outputTokens: json['output_tokens'] is num
+          ? (json['output_tokens'] as num).toInt()
+          : null,
+      cachedTokens: json['cached_tokens'] is num
+          ? (json['cached_tokens'] as num).toInt()
+          : null,
+      costUsd: json['cost_usd'] is num
+          ? (json['cost_usd'] as num).toDouble()
+          : null,
+      model: _optionalString(json['model']),
     );
   }
 }
 
 @immutable
 class MaidAgentEventPage {
-  const MaidAgentEventPage({required this.events, required this.cursor});
+  const MaidAgentEventPage({
+    required this.events,
+    required this.cursor,
+    this.hud,
+  });
 
   final List<MaidAgentEvent> events;
   final int cursor;
+  final MaidAgentHud? hud;
 }
 
 @immutable

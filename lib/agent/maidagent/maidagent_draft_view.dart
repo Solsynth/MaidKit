@@ -241,37 +241,44 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
   Widget _buildSuggestionsMenu(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return Container(
-      constraints: const BoxConstraints(maxHeight: 200),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: MaidKitRadius.menuRadius,
+    return Material(
+      color: scheme.surfaceContainerHighest,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(MaidKitRadius.md),
       ),
-      child: ListView.builder(
-        shrinkWrap: true,
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        itemCount: _suggestions.length,
-        itemBuilder: (context, index) {
-          final entry = _suggestions[index];
-          final selected = index == _suggestionIndex;
-          return ListTile(
-            dense: true,
-            visualDensity: VisualDensity.compact,
-            selected: selected,
-            selectedTileColor: scheme.primaryContainer.withValues(alpha: 0.4),
-            leading: Icon(
-              entry.isDir ? Symbols.folder : Symbols.description,
-              size: 16,
-            ),
-            title: Text(
-              entry.path,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall,
-            ),
-            onTap: () => _acceptSuggestion(entry),
-          );
-        },
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 220),
+        child: ListView.builder(
+          shrinkWrap: true,
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          itemCount: _suggestions.length,
+          itemBuilder: (context, index) {
+            final entry = _suggestions[index];
+            final selected = index == _suggestionIndex;
+            return ListTile(
+              dense: true,
+              visualDensity: VisualDensity.compact,
+              selected: selected,
+              selectedTileColor: scheme.primaryContainer.withValues(
+                alpha: 0.35,
+              ),
+              leading: Icon(
+                entry.isDir ? Symbols.folder : Symbols.description,
+                size: 18,
+                fill: 1,
+                color: selected ? scheme.primary : scheme.onSurfaceVariant,
+              ),
+              title: Text(
+                entry.path,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium,
+              ),
+              onTap: () => _acceptSuggestion(entry),
+            );
+          },
+        ),
       ),
     );
   }
@@ -426,7 +433,8 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
                                 selectedKind == null
                                     ? Symbols.terminal
                                     : _providerIcon(selectedKind),
-                                size: 17,
+                                size: 18,
+                                fill: 1,
                                 color: selectedKind == null
                                     ? scheme.onSurfaceVariant
                                     : scheme.primary,
@@ -463,19 +471,37 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
                                 onPressed: widget.probingCapabilities
                                     ? null
                                     : widget.onRefreshCapabilities,
-                                icon: widget.probingCapabilities
-                                    ? const SizedBox(
-                                        width: 14,
-                                        height: 14,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 1.8,
-                                        ),
-                                      )
-                                    : Icon(
-                                        Symbols.refresh,
-                                        size: 16,
-                                        color: scheme.onSurfaceVariant,
+                                icon: AnimatedSwitcher(
+                                  duration:
+                                      MediaQuery.disableAnimationsOf(context)
+                                      ? Duration.zero
+                                      : const Duration(milliseconds: 160),
+                                  transitionBuilder: (child, animation) =>
+                                      ScaleTransition(
+                                        scale: animation,
+                                        child: child,
                                       ),
+                                  child: widget.probingCapabilities
+                                      ? const SizedBox(
+                                          key: ValueKey(
+                                            'draft-refresh-loading',
+                                          ),
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 1.8,
+                                          ),
+                                        )
+                                      : Icon(
+                                          Symbols.refresh,
+                                          key: const ValueKey(
+                                            'draft-refresh-icon',
+                                          ),
+                                          size: 18,
+                                          fill: 1,
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                ),
                               ),
                           ],
                         ),
@@ -628,20 +654,47 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
                                     const SizedBox(width: MaidKitSpace.xs),
                                     IconButton.filled(
                                       tooltip: 'agentHostSend'.tr(),
-                                      visualDensity: VisualDensity.compact,
+                                      iconSize: 20,
+                                      style: IconButton.styleFrom(
+                                        minimumSize: const Size(40, 40),
+                                        padding: const EdgeInsets.all(9),
+                                      ),
                                       onPressed: _canSend ? _submit : null,
-                                      icon: widget.launching
-                                          ? const SizedBox(
-                                              width: 15,
-                                              height: 15,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                              ),
+                                      icon: AnimatedSwitcher(
+                                        duration:
+                                            MediaQuery.disableAnimationsOf(
+                                              context,
                                             )
-                                          : const Icon(
-                                              Symbols.arrow_upward,
-                                              size: 17,
+                                            ? Duration.zero
+                                            : const Duration(milliseconds: 160),
+                                        transitionBuilder: (child, animation) =>
+                                            ScaleTransition(
+                                              scale: animation,
+                                              child: FadeTransition(
+                                                opacity: animation,
+                                                child: child,
+                                              ),
                                             ),
+                                        child: widget.launching
+                                            ? const SizedBox(
+                                                key: ValueKey(
+                                                  'draft-send-loading',
+                                                ),
+                                                width: 18,
+                                                height: 18,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                    ),
+                                              )
+                                            : const Icon(
+                                                Symbols.send,
+                                                key: ValueKey(
+                                                  'draft-send-icon',
+                                                ),
+                                                fill: 1,
+                                              ),
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -1351,43 +1404,67 @@ class _ToolbarPillButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final motion = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 160);
     final bg = active
         ? scheme.secondaryContainer
         : highlighted
-        ? scheme.primary.withValues(alpha: 0.12)
-        : scheme.surfaceContainerHigh.withValues(alpha: 0.7);
-    final fg = active || highlighted
-        ? (active ? scheme.onSecondaryContainer : scheme.primary)
+        ? scheme.primaryContainer.withValues(alpha: 0.6)
+        : scheme.surface;
+    final fg = active
+        ? scheme.onSecondaryContainer
+        : highlighted
+        ? scheme.onPrimaryContainer
         : scheme.onSurfaceVariant;
 
-    final content = Container(
-      height: 30,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+    final content = AnimatedContainer(
+      duration: motion,
+      curve: Curves.easeOut,
+      height: 32,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(MaidKitRadius.chip),
+        borderRadius: BorderRadius.circular(MaidKitRadius.pill),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (loading)
-            const SizedBox(
-              width: 12,
-              height: 12,
-              child: CircularProgressIndicator(strokeWidth: 1.6),
-            )
-          else
-            Icon(icon, size: 14, color: fg),
-          const SizedBox(width: 5),
+          AnimatedSwitcher(
+            duration: motion,
+            transitionBuilder: (child, animation) =>
+                ScaleTransition(scale: animation, child: child),
+            child: loading
+                ? SizedBox(
+                    key: const ValueKey('draft-pill-loading'),
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 1.8),
+                  )
+                : Icon(
+                    icon,
+                    key: const ValueKey('draft-pill-icon'),
+                    size: 16,
+                    fill: 1,
+                    color: fg,
+                  ),
+          ),
+          const SizedBox(width: 6),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 180),
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.labelMedium?.copyWith(
-                color: fg,
-                fontWeight: active || highlighted ? FontWeight.w600 : null,
+            child: AnimatedSwitcher(
+              duration: motion,
+              child: Text(
+                label,
+                key: ValueKey(label),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontSize: 12,
+                  color: fg,
+                  fontWeight: active || highlighted ? FontWeight.w600 : null,
+                ),
               ),
             ),
           ),
@@ -1395,7 +1472,8 @@ class _ToolbarPillButton extends StatelessWidget {
             const SizedBox(width: 2),
             Icon(
               Symbols.keyboard_arrow_down,
-              size: 14,
+              size: 16,
+              fill: 1,
               color: fg.withValues(alpha: 0.75),
             ),
           ],
@@ -1405,7 +1483,7 @@ class _ToolbarPillButton extends StatelessWidget {
 
     if (onTap == null) return content;
     return InkWell(
-      borderRadius: BorderRadius.circular(MaidKitRadius.chip),
+      borderRadius: BorderRadius.circular(MaidKitRadius.pill),
       onTap: onTap,
       child: content,
     );

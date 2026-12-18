@@ -14,7 +14,6 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/shared/presentation/ansi_log_view.dart';
-import 'package:maid_kit/shared/presentation/markdown_content.dart';
 import 'package:maid_kit/shared/presentation/app_scaffold.dart';
 import 'package:maid_kit/theme.dart';
 import 'package:maid_kit/shared/presentation/maidkit_alert.dart';
@@ -39,7 +38,9 @@ import 'agent_reasoning.dart';
 import 'agent_repository.dart';
 import 'agent_run_policy.dart';
 import 'agent_secret_middleware.dart';
+import 'agent_timeline.dart';
 import 'conversation_store.dart';
+import 'maidagent/maidagent_models.dart';
 import 'personality_service.dart';
 import 'token_counter.dart';
 import 'ssh_agent_service.dart';
@@ -2252,50 +2253,123 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
         onExample: _useExample,
       );
     }
+
+    final events = <MaidAgentEvent>[];
+    final messagesById = <String, _AgentMessage>{};
+    for (var index = 0; index < _messages.length; index++) {
+      final message = _messages[index];
+      final event = _timelineEvent(index, message);
+      events.add(event);
+      messagesById[event.id] = message;
+    }
+
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
         _setScrollToBottomVisibility(notification.metrics);
         return false;
       },
-      child: ListView.separated(
-        padding: const EdgeInsets.only(top: 16, bottom: 16),
+      child: MaidAgentTimeline(
+        key: ValueKey('agent-chat-timeline-$_conversationEpoch'),
+        events: events,
+        isRunning: showThinking,
+        runningLabel: 'agentWorking'.tr(),
         controller: _messagesScroll,
-        itemCount:
-            _messages.length +
-            (pendingProposal != null ? 1 : 0) +
-            (showThinking ? 1 : 0),
-        separatorBuilder: (_, _) => const SizedBox(height: 8),
-        itemBuilder: (_, index) {
-          if (pendingProposal != null && index == _messages.length) {
-            return _ProposalCard(
+        autoScroll: false,
+        trailing: [
+          if (pendingProposal != null)
+            _ProposalCard(
+              key: ValueKey(
+                'proposal:${pendingProposal.toolCall.id ?? pendingProposal.title}',
+              ),
               proposal: pendingProposal,
               serverName: serverName,
               working: _working,
               reconnectRequired: _reconnectRequired,
               onApprove: _approve,
               onDecline: _declineProposal,
-            );
+            ),
+        ],
+        eventOverrideBuilder: (context, event) {
+          if (!event.streaming || event.kind != MaidAgentEventKind.tool) {
+            return null;
           }
-          if (showThinking &&
-              index == _messages.length + (pendingProposal != null ? 1 : 0)) {
-            return const _AgentThinkingIndicator();
+          final message = messagesById[event.id];
+          final index = int.tryParse(event.id.replaceFirst('msg-', ''));
+          if (message == null || !message.live || index != _liveToolIndex) {
+            return null;
           }
-          return _MessageCard(
-            message: _messages[index],
-            liveTool: index == _liveToolIndex
-                ? _LiveToolControl(
-                    interactive: _commandAcceptsInput,
-                    prompting: _commandPrompting,
-                    hasSavedPassword: _commandPassword != null,
-                    onInput: _sendCommandInput,
-                    onSendSavedPassword: _sendSavedPassword,
-                    onStop: _stopActiveCommand,
-                  )
-                : null,
+          return _LiveToolCard(
+            text: message.text,
+            autoApproved: message.autoApproved,
+            preview: message.preview,
+            control: _LiveToolControl(
+              interactive: _commandAcceptsInput,
+              prompting: _commandPrompting,
+              hasSavedPassword: _commandPassword != null,
+              onInput: _sendCommandInput,
+              onSendSavedPassword: _sendSavedPassword,
+              onStop: _stopActiveCommand,
+            ),
           );
+        },
+        messageHeaderBuilder: (context, event) {
+          final message = messagesById[event.id];
+          if (message == null || message.attachments.isEmpty) return null;
+          return AgentAttachmentChips(attachments: message.attachments);
+        },
+        toolAccessoryBuilder: (context, event) {
+          final message = messagesById[event.id];
+          if (message == null || !message.autoApproved) return null;
+          return const _AutoApprovedBadge();
         },
       ),
     );
+  }
+
+  /// Projects one built-in assistant message onto the shared timeline event
+  /// model, so both agent surfaces render the same animated activity stream.
+  MaidAgentEvent _timelineEvent(int index, _AgentMessage message) {
+    final id = 'msg-$index';
+    switch (message.kind) {
+      case _MessageKind.user:
+        return MaidAgentEvent(
+          id: id,
+          kind: MaidAgentEventKind.message,
+          role: 'user',
+          text: message.text,
+        );
+      case _MessageKind.assistant:
+        return MaidAgentEvent(
+          id: id,
+          kind: MaidAgentEventKind.message,
+          role: 'assistant',
+          text: message.text,
+        );
+      case _MessageKind.tool:
+        final separator = message.text.indexOf('\n');
+        final title = separator < 0
+            ? message.text
+            : message.text
+                  .substring(0, separator)
+                  .replaceFirst(RegExp(r':\s*$'), '');
+        final content = separator < 0
+            ? ''
+            : message.text.substring(separator + 1);
+        final preview = message.preview.trim();
+        return MaidAgentEvent(
+          id: id,
+          kind: MaidAgentEventKind.tool,
+          role: 'tool',
+          title: title,
+          toolName: title,
+          toolInput: preview.isEmpty ? null : preview,
+          toolOutput: content,
+          toolStatus: message.live
+              ? MaidAgentToolStatus.running
+              : MaidAgentToolStatus.completed,
+          streaming: message.live,
+        );
+    }
   }
 
   static String _roleName(_MessageKind kind) => switch (kind) {
@@ -2953,81 +3027,6 @@ String _relativeTime(DateTime time) {
   return '${local.year}-$month-$day';
 }
 
-class _MessageCard extends StatelessWidget {
-  const _MessageCard({required this.message, this.liveTool});
-  final _AgentMessage message;
-
-  /// Controls for a tool card that is still running. Non-null only for the
-  /// message of the action currently executing.
-  final _LiveToolControl? liveTool;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    if (message.kind == _MessageKind.tool) {
-      final live = liveTool;
-      return Align(
-        alignment: Alignment.centerLeft,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 760),
-          child: message.live && live != null
-              ? _LiveToolCard(
-                  text: message.text,
-                  autoApproved: message.autoApproved,
-                  preview: message.preview,
-                  control: live,
-                )
-              : _ToolCallCard(
-                  text: message.text,
-                  autoApproved: message.autoApproved,
-                  preview: message.preview,
-                ),
-        ),
-      );
-    }
-    final color = switch (message.kind) {
-      _MessageKind.user => scheme.secondaryContainer,
-      _MessageKind.tool => scheme.surfaceContainerHighest,
-      _MessageKind.assistant => scheme.surfaceContainerLow,
-    };
-    return Align(
-      alignment: message.kind == _MessageKind.user
-          ? Alignment.centerRight
-          : Alignment.centerLeft,
-      child: Container(
-        constraints: const BoxConstraints(maxWidth: 760),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: color,
-          borderRadius: BorderRadius.circular(MaidKitRadius.md),
-        ),
-        child: message.kind == _MessageKind.assistant
-            // This follows Island's MarkdownTextContent implementation while
-            // keeping MaidKit independent of Island's app-level package.
-            ? _buildMarkdown(context)
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (message.attachments.isNotEmpty) ...[
-                    AgentAttachmentChips(attachments: message.attachments),
-                    if (message.text.isNotEmpty) const SizedBox(height: 6),
-                  ],
-                  if (message.text.isNotEmpty) SelectableText(message.text),
-                ],
-              ),
-      ),
-    );
-  }
-
-  Widget _buildMarkdown(BuildContext context) {
-    return MaidKitMarkdownContent(
-      content: message.text,
-      textStyle: Theme.of(context).textTheme.bodyMedium,
-    );
-  }
-}
-
 /// What the live tool card needs from the chat that owns the running command.
 class _LiveToolControl {
   const _LiveToolControl({
@@ -3266,90 +3265,9 @@ class _AutoApprovedBadge extends StatelessWidget {
   }
 }
 
-class _ToolCallCard extends StatelessWidget {
-  const _ToolCallCard({
-    required this.text,
-    this.autoApproved = false,
-    this.preview = '',
-  });
-  final String text;
-  final bool autoApproved;
-
-  /// What ran — the command, the path, the tool call — above the output it
-  /// produced.
-  final String preview;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final separator = text.indexOf('\n');
-    final title = separator < 0
-        ? text
-        : text.substring(0, separator).replaceFirst(RegExp(r':\s*$'), '');
-    final content = separator < 0 ? '' : text.substring(separator + 1);
-    return ExpansionTile(
-      tilePadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-      childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(MaidKitRadius.md),
-      ),
-      collapsedShape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(MaidKitRadius.md),
-      ),
-      backgroundColor: scheme.surfaceContainerHighest,
-      collapsedBackgroundColor: scheme.surfaceContainerHighest,
-      visualDensity: VisualDensity.compact,
-      title: Row(
-        children: [
-          Icon(Symbols.terminal, size: 16, color: scheme.primary),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                fontWeight: FontWeight.w600,
-                color: scheme.onSurface,
-              ),
-            ),
-          ),
-          if (autoApproved) ...[
-            const SizedBox(width: 8),
-            const _AutoApprovedBadge(),
-          ],
-        ],
-      ),
-      children: [
-        if (preview.trim().isNotEmpty) ...[
-          SelectableText(
-            preview,
-            style: TextStyle(
-              fontFamily: MaidKitFonts.mono,
-              fontSize: 12,
-              height: 1.4,
-              color: scheme.onSurface,
-            ),
-          ),
-          const SizedBox(height: 8),
-        ],
-        SelectableText(
-          content,
-          style: TextStyle(
-            fontFamily: MaidKitFonts.mono,
-            fontSize: 12,
-            height: 1.4,
-            color: scheme.onSurface,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 class _ProposalCard extends StatelessWidget {
   const _ProposalCard({
+    super.key,
     required this.proposal,
     required this.serverName,
     required this.working,
@@ -3446,39 +3364,6 @@ class _ProposalCard extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _AgentThinkingIndicator extends StatelessWidget {
-  const _AgentThinkingIndicator();
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox.square(
-              dimension: 16,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: scheme.primary,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              'agentWorking'.tr(),
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-          ],
-        ),
       ),
     );
   }

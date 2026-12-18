@@ -63,14 +63,8 @@ class MaidAgentPromptRecall {
   }
 }
 
-/// Built-in coding-agent slash command shown in the composer's `/` picker.
-class MaidAgentSlashCommand {
-  const MaidAgentSlashCommand(this.name, this.description);
-
-  final String name;
-  final String description;
-}
-
+/// Built-in fallback slash commands shown when the agent has not published a
+/// live command catalog yet.
 const maidAgentSlashCommands = [
   MaidAgentSlashCommand('/review', 'Review current changes and flag issues'),
   MaidAgentSlashCommand('/diff', 'Inspect or summarize the working diff'),
@@ -135,6 +129,8 @@ class MaidAgentComposer extends StatefulWidget {
     this.onModelChanged,
     this.onReasoningEffortChanged,
     this.onPermissionModeChanged,
+    this.commands,
+    this.onSteerPrompt,
   });
 
   final TextEditingController controller;
@@ -178,6 +174,14 @@ class MaidAgentComposer extends StatefulWidget {
   final ValueChanged<String?>? onReasoningEffortChanged;
   final ValueChanged<MaidAgentPermissionMode>? onPermissionModeChanged;
 
+  /// Live slash-command catalog from the running agent (omp/pi RPC). Null or
+  /// empty falls back to the built-in list.
+  final List<MaidAgentSlashCommand>? commands;
+
+  /// Sends a mid-turn steering message to a live RPC agent. When present, the
+  /// send button steers while a turn is running while Alt+Enter still queues.
+  final ValueChanged<String>? onSteerPrompt;
+
   @override
   State<MaidAgentComposer> createState() => _MaidAgentComposerState();
 }
@@ -185,38 +189,7 @@ class MaidAgentComposer extends StatefulWidget {
 class _MaidAgentComposerState extends State<MaidAgentComposer> {
   final _recall = MaidAgentPromptRecall();
   var _dragging = false;
-  var _expanded = false;
-  var _showKeys = false;
-  var _focused = false;
   var _commandIndex = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.focusNode.addListener(_onFocusChange);
-    _focused = widget.focusNode.hasFocus;
-  }
-
-  @override
-  void didUpdateWidget(covariant MaidAgentComposer oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.focusNode != widget.focusNode) {
-      oldWidget.focusNode.removeListener(_onFocusChange);
-      widget.focusNode.addListener(_onFocusChange);
-      _focused = widget.focusNode.hasFocus;
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.focusNode.removeListener(_onFocusChange);
-    super.dispose();
-  }
-
-  void _onFocusChange() {
-    if (!mounted) return;
-    setState(() => _focused = widget.focusNode.hasFocus);
-  }
 
   List<MaidAgentSlashCommand> get _matchingCommands {
     final text = widget.controller.text;
@@ -224,9 +197,14 @@ class _MaidAgentComposerState extends State<MaidAgentComposer> {
       return const [];
     }
     final q = text.toLowerCase();
+    final catalog = (widget.commands == null || widget.commands!.isEmpty)
+        ? maidAgentSlashCommands
+        : widget.commands!;
     return [
-      for (final cmd in maidAgentSlashCommands)
-        if (cmd.name.startsWith(q)) cmd,
+      for (final cmd in catalog)
+        if (cmd.name.startsWith(q) ||
+            cmd.aliases.any((alias) => alias.startsWith(q)))
+          cmd,
     ];
   }
 
@@ -240,11 +218,36 @@ class _MaidAgentComposerState extends State<MaidAgentComposer> {
     }
   }
 
-  Future<void> _pasteFile() async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final text = data?.text;
-    if (text == null || text.isEmpty) return;
-    widget.onPasteFile(text);
+  bool get _isRunning => widget.sessionStatus == MaidAgentStatus.running;
+
+  void _queueCurrent() {
+    final text = widget.controller.text.trim();
+    if (text.isEmpty || widget.onQueuePrompt == null) return;
+    widget.controller.clear();
+    _recall.reset();
+    widget.onChanged('');
+    widget.onQueuePrompt!(text);
+  }
+
+  /// Sends the draft, steers a live RPC turn, or queues while busy.
+  void _submit() {
+    final text = widget.controller.text.trim();
+    if (text.isEmpty) return;
+    if (_isRunning) {
+      if (widget.onSteerPrompt != null) {
+        widget.controller.clear();
+        _recall.reset();
+        widget.onChanged('');
+        widget.onSteerPrompt!(text);
+        return;
+      }
+      if (widget.onQueuePrompt != null) {
+        _queueCurrent();
+        return;
+      }
+    }
+    _recall.reset();
+    widget.onSend();
   }
 
   void _acceptSlashCommand(MaidAgentSlashCommand cmd) {
@@ -351,18 +354,13 @@ class _MaidAgentComposerState extends State<MaidAgentComposer> {
     // 4. Enter submits (or Alt+Enter queues when agent is running).
     if (key == LogicalKeyboardKey.enter && !shift) {
       if (alt &&
-          widget.sessionStatus == MaidAgentStatus.running &&
+          _isRunning &&
           widget.onQueuePrompt != null &&
           widget.controller.text.trim().isNotEmpty) {
-        final text = widget.controller.text.trim();
-        widget.controller.clear();
-        _recall.reset();
-        widget.onChanged('');
-        widget.onQueuePrompt!(text);
+        _queueCurrent();
         return KeyEventResult.handled;
       }
-      _recall.reset();
-      widget.onSend();
+      _submit();
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -413,18 +411,15 @@ class _MaidAgentComposerState extends State<MaidAgentComposer> {
     final commands = suggestions.isEmpty
         ? _matchingCommands
         : const <MaidAgentSlashCommand>[];
-    final isRunning = widget.sessionStatus == MaidAgentStatus.running;
-    final hasInput = widget.controller.text.trim().isNotEmpty;
+    final isRunning = _isRunning;
     final caps = widget.capabilities;
     final efforts = caps?.effortsForModel(widget.model) ?? const <String>[];
     final showStructuredControls =
         widget.enabled && widget.isStructured && widget.agentKind != null;
-    final showStatusStrip =
-        !_expanded &&
-        (showStructuredControls ||
-            widget.probingCapabilities ||
-            widget.sessionStatus != MaidAgentStatus.unknown ||
-            widget.hasDiffChanges);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final slotDuration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 200);
 
     return DropTarget(
       onDragEntered: (_) => setState(() => _dragging = true),
@@ -440,273 +435,262 @@ class _MaidAgentComposerState extends State<MaidAgentComposer> {
           }
         }
       },
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          MaidKitSpace.sm,
-          MaidKitSpace.xs,
-          MaidKitSpace.sm,
-          MaidKitSpace.sm,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        color: _dragging
+            ? scheme.primaryContainer.withValues(alpha: 0.25)
+            : Colors.transparent,
+        padding: const EdgeInsets.symmetric(
+          horizontal: MaidKitSpace.sm,
+          vertical: 6,
         ),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _AnimatedSlot(
+              duration: slotDuration,
+              visible: widget.queuedPrompts.isNotEmpty,
+              child: _buildQueueTrack(context),
+            ),
+            _AnimatedSlot(
+              duration: slotDuration,
+              visible: commands.isNotEmpty,
+              child: _buildSlashMenu(context, commands),
+            ),
+            _AnimatedSlot(
+              duration: slotDuration,
+              visible: suggestions.isNotEmpty,
+              child: _buildSuggestionsMenu(context, suggestions),
+            ),
+            _AnimatedSlot(
+              duration: slotDuration,
+              visible: widget.attachments.isNotEmpty,
+              child: _buildAttachmentStrip(context),
+            ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                if (widget.queuedPrompts.isNotEmpty) _buildQueueTrack(context),
-                if (commands.isNotEmpty) _buildSlashMenu(context, commands),
-                if (suggestions.isNotEmpty)
-                  _buildSuggestionsMenu(context, suggestions),
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 140),
-                  decoration: BoxDecoration(
-                    color: _dragging
-                        ? scheme.primaryContainer.withValues(alpha: 0.35)
-                        : scheme.surfaceContainerHigh.withValues(alpha: 0.7),
-                    borderRadius: MaidKitRadius.inputRadius,
-                    border: _dragging || _focused
-                        ? Border.all(
-                            color: scheme.primary.withValues(alpha: 0.6),
-                          )
-                        : null,
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    vertical: 6,
-                    horizontal: 8,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // 1. Compact status, model & reasoning effort strip inside composer
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 180),
-                        switchInCurve: Curves.easeOutCubic,
-                        switchOutCurve: Curves.easeInCubic,
-                        transitionBuilder: (child, animation) => SizeTransition(
-                          sizeFactor: animation,
-                          alignment: Alignment.topCenter,
-                          child: FadeTransition(
-                            opacity: animation,
-                            child: child,
+                IconButton(
+                  tooltip: 'agentHostUpload'.tr(),
+                  onPressed: widget.enabled ? _pickFiles : null,
+                  iconSize: 22,
+                  icon: const Icon(Symbols.attach_file, fill: 1),
+                ),
+                Expanded(
+                  child: Focus(
+                    onKeyEvent: _handleKey,
+                    child: TextField(
+                      controller: widget.controller,
+                      focusNode: widget.focusNode,
+                      enabled: widget.enabled,
+                      minLines: 1,
+                      maxLines: 5,
+                      keyboardType: TextInputType.multiline,
+                      textInputAction: TextInputAction.newline,
+                      style: theme.textTheme.bodyMedium,
+                      onChanged: (value) {
+                        setState(() => _commandIndex = 0);
+                        widget.onChanged(value);
+                      },
+                      onTapOutside: (_) =>
+                          FocusManager.instance.primaryFocus?.unfocus(),
+                      decoration: InputDecoration(
+                        hintText: 'agentHostInputHint'.tr(),
+                        hintMaxLines: 1,
+                        hintStyle: theme.textTheme.bodyMedium?.copyWith(
+                          color: scheme.onSurfaceVariant.withValues(
+                            alpha: 0.75,
                           ),
                         ),
-                        child: showStatusStrip
-                            ? _buildCompactStatusStrip(
-                                context,
-                                showStructuredControls: showStructuredControls,
-                                efforts: efforts,
-                              )
-                            : const SizedBox.shrink(
-                                key: ValueKey('composer-status-none'),
-                              ),
-                      ),
-
-                      // 2. Pending attachments inside composer
-                      if (widget.attachments.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(
-                            MaidKitSpace.xs,
-                            MaidKitSpace.xs,
-                            MaidKitSpace.xs,
-                            MaidKitSpace.xs,
-                          ),
-                          child: Wrap(
-                            spacing: MaidKitSpace.xs,
-                            runSpacing: MaidKitSpace.xs,
-                            children: [
-                              for (final (name, path) in widget.attachments)
-                                InputChip(
-                                  visualDensity: VisualDensity.compact,
-                                  avatar: const Icon(
-                                    Symbols.description,
-                                    size: 15,
-                                  ),
-                                  label: Text(
-                                    name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  onPressed: () =>
-                                      widget.onPreviewAttachment(path),
-                                  onDeleted: () =>
-                                      widget.onRemoveAttachment(path),
-                                ),
-                            ],
-                          ),
+                        // The dock owns the surface; every state of the field
+                        // has to drop the theme's fill and outline, not just
+                        // the resting border.
+                        filled: false,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        disabledBorder: InputBorder.none,
+                        errorBorder: InputBorder.none,
+                        focusedErrorBorder: InputBorder.none,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 12,
                         ),
-
-                      // 3. Main input row: + toggle | borderless TextField | queue/stop/send
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          IconButton(
-                            tooltip: _expanded
-                                ? 'agentHostClose'.tr()
-                                : 'agentHostComposerMore'.tr(),
-                            visualDensity: VisualDensity.compact,
-                            onPressed: widget.enabled
-                                ? () => setState(() => _expanded = !_expanded)
-                                : null,
-                            icon: AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 180),
-                              transitionBuilder: (child, animation) =>
-                                  FadeTransition(
-                                    opacity: animation,
-                                    child: child,
-                                  ),
-                              child: _expanded
-                                  ? const Icon(
-                                      Symbols.close,
-                                      key: ValueKey('composer-close'),
-                                      size: 19,
-                                    )
-                                  : const Icon(
-                                      Symbols.add,
-                                      key: ValueKey('composer-add'),
-                                      size: 19,
-                                    ),
-                            ),
-                          ),
-                          Expanded(
-                            child: Focus(
-                              onKeyEvent: _handleKey,
-                              child: TextField(
-                                controller: widget.controller,
-                                focusNode: widget.focusNode,
-                                enabled: widget.enabled,
-                                minLines: 1,
-                                maxLines: 5,
-                                keyboardType: TextInputType.multiline,
-                                textInputAction: TextInputAction.newline,
-                                style: theme.textTheme.bodyMedium,
-                                decoration: InputDecoration(
-                                  isDense: true,
-                                  hintText: 'agentHostInputHint'.tr(),
-                                  hintStyle: theme.textTheme.bodyMedium
-                                      ?.copyWith(
-                                        color: scheme.onSurfaceVariant
-                                            .withValues(alpha: 0.75),
-                                      ),
-                                  filled: false,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: MaidKitSpace.xs,
-                                    vertical: 10,
-                                  ),
-                                  border: InputBorder.none,
-                                  enabledBorder: InputBorder.none,
-                                  focusedBorder: InputBorder.none,
-                                ),
-                                onChanged: (value) {
-                                  setState(() => _commandIndex = 0);
-                                  widget.onChanged(value);
-                                },
-                              ),
-                            ),
-                          ),
-                          if (widget.enabled &&
-                              isRunning &&
-                              hasInput &&
-                              widget.onQueuePrompt != null)
-                            IconButton(
-                              tooltip: 'agentHostQueueTooltip'.tr(),
-                              visualDensity: VisualDensity.compact,
-                              color: scheme.primary,
-                              onPressed: () {
-                                final text = widget.controller.text.trim();
-                                if (text.isEmpty) return;
-                                widget.controller.clear();
-                                _recall.reset();
-                                widget.onChanged('');
-                                widget.onQueuePrompt!(text);
-                              },
-                              icon: const Icon(Symbols.playlist_add, size: 19),
-                            ),
-                          AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 160),
-                            transitionBuilder: (child, animation) =>
-                                ScaleTransition(scale: animation, child: child),
-                            child: widget.enabled && isRunning && !hasInput
-                                ? IconButton(
-                                    key: const ValueKey('composer-stop-btn'),
-                                    tooltip: 'agentHostInterrupt'.tr(),
-                                    visualDensity: VisualDensity.compact,
-                                    color: scheme.error,
-                                    onPressed: () => widget.onKey('C-c'),
-                                    icon: const Icon(
-                                      Symbols.stop_circle_rounded,
-                                      size: 20,
-                                    ),
-                                  )
-                                : IconButton(
-                                    key: const ValueKey('composer-send-btn'),
-                                    tooltip: 'agentHostSend'.tr(),
-                                    visualDensity: VisualDensity.compact,
-                                    color: scheme.primary,
-                                    onPressed:
-                                        widget.enabled &&
-                                            !widget.sending &&
-                                            hasInput
-                                        ? () {
-                                            _recall.reset();
-                                            widget.onSend();
-                                          }
-                                        : null,
-                                    icon: widget.sending
-                                        ? const SizedBox(
-                                            width: 16,
-                                            height: 16,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                            ),
-                                          )
-                                        : const Icon(
-                                            Symbols.send_rounded,
-                                            size: 19,
-                                          ),
-                                  ),
-                          ),
-                        ],
                       ),
-
-                      // 4. Expandable drawer inside composer (actions + live model/effort/permission)
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 200),
-                        switchInCurve: Curves.easeOutCubic,
-                        switchOutCurve: Curves.easeInCubic,
+                    ),
+                  ),
+                ),
+                AnimatedSize(
+                  duration: reduceMotion
+                      ? Duration.zero
+                      : const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.centerRight,
+                  child: isRunning
+                      ? IconButton(
+                          key: const ValueKey('composer-stop-btn'),
+                          tooltip: 'agentHostInterrupt'.tr(),
+                          onPressed: widget.enabled
+                              ? () => widget.onKey('C-c')
+                              : null,
+                          iconSize: 24,
+                          icon: const Icon(Symbols.stop, fill: 1),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: widget.controller,
+                  builder: (context, value, _) {
+                    final hasInput = value.text.trim().isNotEmpty;
+                    final canSend =
+                        widget.enabled && !widget.sending && hasInput;
+                    return IconButton.filled(
+                      key: const ValueKey('composer-send-btn'),
+                      tooltip: isRunning
+                          ? (widget.onSteerPrompt != null
+                                ? 'agentHostSteer'.tr()
+                                : 'agentHostQueueTooltip'.tr())
+                          : 'agentHostSend'.tr(),
+                      onPressed: canSend ? _submit : null,
+                      iconSize: 22,
+                      style: IconButton.styleFrom(
+                        minimumSize: const Size(44, 44),
+                        padding: const EdgeInsets.all(10),
+                      ),
+                      icon: AnimatedSwitcher(
+                        duration: reduceMotion
+                            ? Duration.zero
+                            : const Duration(milliseconds: 160),
                         transitionBuilder: (child, animation) =>
-                            SlideTransition(
-                              position: Tween<Offset>(
-                                begin: const Offset(0, 0.08),
-                                end: Offset.zero,
-                              ).animate(animation),
+                            ScaleTransition(
+                              scale: animation,
                               child: FadeTransition(
                                 opacity: animation,
-                                child: SizeTransition(
-                                  sizeFactor: animation,
-                                  alignment: Alignment.topCenter,
-                                  child: child,
-                                ),
+                                child: child,
                               ),
                             ),
-                        child: _expanded && widget.enabled
-                            ? _buildExpandedDrawer(
-                                context,
-                                showStructuredControls: showStructuredControls,
-                                efforts: efforts,
+                        child: widget.sending
+                            ? const SizedBox(
+                                key: ValueKey('composer-sending'),
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
                               )
-                            : const SizedBox.shrink(
-                                key: ValueKey('composer-collapsed'),
+                            : Icon(
+                                isRunning && widget.onSteerPrompt == null
+                                    ? Symbols.schedule
+                                    : Symbols.send,
+                                key: ValueKey(
+                                  isRunning && widget.onSteerPrompt == null
+                                      ? 'composer-schedule'
+                                      : 'composer-send',
+                                ),
+                                fill: 1,
                               ),
                       ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
               ],
             ),
-          ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                const SizedBox(width: 4),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        if (showStructuredControls) ...[
+                          _ComposerPillButton(
+                            icon: Symbols.neurology,
+                            label: _shortModelLabel(),
+                            tooltip: 'agentHostSelectModel'.tr(),
+                            loading:
+                                widget.probingCapabilities &&
+                                widget.model == null,
+                            onTap: _openModelPicker,
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        if (showStructuredControls && efforts.isNotEmpty) ...[
+                          _EffortPill(
+                            efforts: efforts,
+                            selected: widget.reasoningEffort,
+                            onChanged: (effort) =>
+                                widget.onReasoningEffortChanged?.call(effort),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        if (showStructuredControls) ...[
+                          _PermissionPill(
+                            mode: widget.permissionMode,
+                            onChanged: widget.onPermissionModeChanged,
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                if (widget.enabled &&
+                    widget.sessionStatus == MaidAgentStatus.waiting) ...[
+                  const SizedBox(width: 8),
+                  _KeyButton(
+                    label: 'agentHostQuickApprove'.tr(),
+                    accent: true,
+                    onTap: () => widget.onQuickSend?.call('y'),
+                  ),
+                  _KeyButton(
+                    label: 'agentHostQuickDeny'.tr(),
+                    onTap: () => widget.onQuickSend?.call('n'),
+                  ),
+                ],
+                if (widget.sessionStatus != MaidAgentStatus.unknown) ...[
+                  const SizedBox(width: 8),
+                  _ComposerStatusLabel(status: widget.sessionStatus),
+                ],
+                AnimatedSize(
+                  duration: slotDuration,
+                  curve: Curves.easeOutCubic,
+                  child: widget.hasDiffChanges && widget.onOpenChanges != null
+                      ? _ComposerDiffStatPill(
+                          additions: widget.diffAdditions,
+                          deletions: widget.diffDeletions,
+                          onTap: widget.onOpenChanges!,
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ],
+            ),
+          ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildAttachmentStrip(BuildContext context) {
+    return SizedBox(
+      height: 60,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.zero,
+        itemCount: widget.attachments.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (context, index) {
+          final (name, path) = widget.attachments[index];
+          return _MaidAgentAttachmentTile(
+            name: name,
+            path: path,
+            onPreview: () => widget.onPreviewAttachment(path),
+            onRemove: () => widget.onRemoveAttachment(path),
+          );
+        },
       ),
     );
   }
@@ -717,345 +701,39 @@ class _MaidAgentComposerState extends State<MaidAgentComposer> {
   ) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return Container(
-      margin: const EdgeInsets.only(bottom: MaidKitSpace.xs),
-      constraints: const BoxConstraints(maxHeight: 220),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: MaidKitRadius.menuRadius,
+    return Material(
+      color: scheme.surfaceContainerHighest,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(MaidKitRadius.md),
       ),
-      child: ListView.builder(
-        shrinkWrap: true,
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        itemCount: suggestions.length,
-        itemBuilder: (context, index) {
-          final entry = suggestions[index];
-          final selected = index == widget.suggestionIndex;
-          return ListTile(
-            dense: true,
-            visualDensity: VisualDensity.compact,
-            selected: selected,
-            selectedTileColor: scheme.primaryContainer.withValues(alpha: 0.4),
-            leading: Icon(
-              entry.isDir ? Symbols.folder : Symbols.description,
-              size: 16,
-            ),
-            title: Text(
-              entry.path,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall,
-            ),
-            onTap: () => widget.onAcceptSuggestion(entry),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildCompactStatusStrip(
-    BuildContext context, {
-    required bool showStructuredControls,
-    required List<String> efforts,
-  }) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final statusColor = _composerStatusColor(widget.sessionStatus, scheme);
-
-    return Padding(
-      key: ValueKey(
-        'status-${widget.sessionStatus.name}-${widget.model}-${widget.reasoningEffort}-${widget.probingCapabilities}-${widget.hasDiffChanges}',
-      ),
-      padding: const EdgeInsets.fromLTRB(
-        MaidKitSpace.sm,
-        MaidKitSpace.xs,
-        MaidKitSpace.sm,
-        2,
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  // Live status / waking indicator
-                  if (widget.probingCapabilities) ...[
-                    const SizedBox(
-                      width: 10,
-                      height: 10,
-                      child: CircularProgressIndicator(strokeWidth: 1.5),
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      'agentHostLoadingModels'.tr(),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontSize: 11,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(width: MaidKitSpace.sm),
-                  ] else if (widget.sessionStatus !=
-                      MaidAgentStatus.unknown) ...[
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: statusColor,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      _composerStatusLabel(widget.sessionStatus),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: statusColor,
-                      ),
-                    ),
-                    const SizedBox(width: MaidKitSpace.sm),
-                  ],
-
-                  // Model pill (click to switch model)
-                  if (showStructuredControls) ...[
-                    _InlineStatusPill(
-                      icon: Symbols.neurology,
-                      label: _shortModelLabel(),
-                      onTap: _openModelPicker,
-                    ),
-                    const SizedBox(width: MaidKitSpace.xs),
-                  ],
-
-                  // Reasoning effort pill (click to open drawer)
-                  if (showStructuredControls && efforts.isNotEmpty) ...[
-                    _InlineStatusPill(
-                      icon: Symbols.psychology_rounded,
-                      label:
-                          widget.reasoningEffort ??
-                          'agentHostEffortDefault'.tr(),
-                      tinted: widget.reasoningEffort != null,
-                      onTap: () => setState(() => _expanded = true),
-                    ),
-                    const SizedBox(width: MaidKitSpace.xs),
-                  ],
-
-                  // Non-standard permission badge
-                  if (showStructuredControls &&
-                      widget.permissionMode !=
-                          MaidAgentPermissionMode.standard) ...[
-                    _InlineStatusPill(
-                      icon: Symbols.shield,
-                      label: _permLabel(widget.permissionMode),
-                      onTap: () => setState(() => _expanded = true),
-                    ),
-                    const SizedBox(width: MaidKitSpace.xs),
-                  ],
-
-                  // Quick approve / deny when agent is waiting for input
-                  if (widget.enabled &&
-                      widget.sessionStatus == MaidAgentStatus.waiting) ...[
-                    _KeyButton(
-                      label: 'agentHostQuickApprove'.tr(),
-                      accent: true,
-                      onTap: () => widget.onQuickSend?.call('y'),
-                    ),
-                    _KeyButton(
-                      label: 'agentHostQuickDeny'.tr(),
-                      onTap: () => widget.onQuickSend?.call('n'),
-                    ),
-                  ],
-                ],
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 240),
+        child: ListView.builder(
+          shrinkWrap: true,
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          itemCount: suggestions.length,
+          itemBuilder: (context, index) {
+            final entry = suggestions[index];
+            final selected = index == widget.suggestionIndex;
+            return _MenuRow(
+              selected: selected,
+              leading: Icon(
+                entry.isDir ? Symbols.folder : Symbols.description,
+                size: 18,
+                fill: 1,
+                color: selected ? scheme.primary : scheme.onSurfaceVariant,
               ),
-            ),
-          ),
-          if (widget.hasDiffChanges && widget.onOpenChanges != null)
-            _ComposerDiffStatPill(
-              additions: widget.diffAdditions,
-              deletions: widget.diffDeletions,
-              onTap: widget.onOpenChanges!,
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildExpandedDrawer(
-    BuildContext context, {
-    required bool showStructuredControls,
-    required List<String> efforts,
-  }) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Padding(
-      key: const ValueKey('composer-expanded'),
-      padding: const EdgeInsets.fromLTRB(
-        MaidKitSpace.xs,
-        MaidKitSpace.xs,
-        MaidKitSpace.xs,
-        MaidKitSpace.xs,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const SizedBox(height: MaidKitSpace.xs),
-
-          // Action tiles row (Solian Thoughts style)
-          Row(
-            children: [
-              Expanded(
-                child: _ComposerActionTile(
-                  icon: Symbols.attach_file,
-                  label: 'agentHostUpload'.tr(),
-                  onTap: () {
-                    setState(() => _expanded = false);
-                    _pickFiles();
-                  },
-                ),
+              title: Text(
+                entry.path,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium,
               ),
-              const SizedBox(width: MaidKitSpace.xs),
-              Expanded(
-                child: _ComposerActionTile(
-                  icon: Symbols.content_paste_go,
-                  label: 'agentHostPasteFile'.tr(),
-                  onTap: () {
-                    setState(() => _expanded = false);
-                    _pasteFile();
-                  },
-                ),
-              ),
-              const SizedBox(width: MaidKitSpace.xs),
-              Expanded(
-                child: _ComposerActionTile(
-                  icon: Symbols.keyboard,
-                  label: 'agentHostKeyDeck'.tr(),
-                  active: _showKeys,
-                  onTap: () => setState(() => _showKeys = !_showKeys),
-                ),
-              ),
-            ],
-          ),
-
-          if (showStructuredControls) ...[
-            const SizedBox(height: MaidKitSpace.sm),
-            // Model selector + refresh row
-            Row(
-              children: [
-                Expanded(
-                  child: _ComposerActionTile(
-                    icon: Symbols.neurology,
-                    label:
-                        '${'agentHostSelectModel'.tr()}: ${_shortModelLabel()}',
-                    onTap: _openModelPicker,
-                  ),
-                ),
-                const SizedBox(width: MaidKitSpace.xs),
-                IconButton(
-                  tooltip: 'agentHostRefreshModels'.tr(),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: widget.probingCapabilities
-                      ? null
-                      : widget.onRefreshCapabilities,
-                  icon: widget.probingCapabilities
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 1.6),
-                        )
-                      : const Icon(Symbols.refresh, size: 17),
-                ),
-              ],
-            ),
-
-            // Live reasoning effort control (actual probed efforts)
-            if (efforts.isNotEmpty) ...[
-              const SizedBox(height: MaidKitSpace.sm),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    Icon(
-                      Symbols.psychology_rounded,
-                      size: 14,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      'agentHostReasoningEffort'.tr(),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(width: MaidKitSpace.sm),
-                    _DrawerOptionPill(
-                      label: 'agentHostEffortDefault'.tr(),
-                      selected: widget.reasoningEffort == null,
-                      onTap: () => widget.onReasoningEffortChanged?.call(null),
-                    ),
-                    for (final effort in efforts)
-                      _DrawerOptionPill(
-                        label: effort,
-                        selected: widget.reasoningEffort == effort,
-                        onTap: () =>
-                            widget.onReasoningEffortChanged?.call(effort),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-
-            // Permission mode control
-            const SizedBox(height: MaidKitSpace.xs),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  Icon(
-                    Symbols.shield,
-                    size: 14,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    'agentHostPermissionMode'.tr(),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(width: MaidKitSpace.sm),
-                  for (final mode in MaidAgentPermissionMode.values)
-                    _DrawerOptionPill(
-                      label: _permLabel(mode),
-                      selected: widget.permissionMode == mode,
-                      onTap: () => widget.onPermissionModeChanged?.call(mode),
-                    ),
-                ],
-              ),
-            ),
-          ],
-
-          if (_showKeys) ...[
-            const SizedBox(height: MaidKitSpace.sm),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  _KeyButton(label: 'Esc', onTap: () => widget.onKey('Escape')),
-                  _KeyButton(label: 'Tab', onTap: () => widget.onKey('Tab')),
-                  _KeyButton(label: '⇧Tab', onTap: () => widget.onKey('BTab')),
-                  _KeyButton(label: '↑', onTap: () => widget.onKey('Up')),
-                  _KeyButton(label: '↓', onTap: () => widget.onKey('Down')),
-                  _KeyButton(label: '←', onTap: () => widget.onKey('Left')),
-                  _KeyButton(label: '→', onTap: () => widget.onKey('Right')),
-                  _KeyButton(label: '^C', onTap: () => widget.onKey('C-c')),
-                  _KeyButton(label: '^D', onTap: () => widget.onKey('C-d')),
-                  _KeyButton(label: '⏎', onTap: () => widget.onKey('Enter')),
-                ],
-              ),
-            ),
-          ],
-        ],
+              onTap: () => widget.onAcceptSuggestion(entry),
+            );
+          },
+        ),
       ),
     );
   }
@@ -1066,44 +744,49 @@ class _MaidAgentComposerState extends State<MaidAgentComposer> {
   ) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return Container(
-      margin: const EdgeInsets.only(bottom: MaidKitSpace.xs),
-      constraints: const BoxConstraints(maxHeight: 200),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: MaidKitRadius.menuRadius,
+    return Material(
+      color: scheme.surfaceContainerHighest,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(MaidKitRadius.md),
       ),
-      child: ListView.builder(
-        shrinkWrap: true,
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        itemCount: commands.length,
-        itemBuilder: (context, index) {
-          final cmd = commands[index];
-          final selected = index == _commandIndex.clamp(0, commands.length - 1);
-          return ListTile(
-            dense: true,
-            visualDensity: VisualDensity.compact,
-            selected: selected,
-            selectedTileColor: scheme.primaryContainer.withValues(alpha: 0.4),
-            leading: Text(
-              cmd.name,
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontFamily: MaidKitFonts.mono,
-                fontWeight: FontWeight.w600,
-                color: scheme.primary,
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 220),
+        child: ListView.builder(
+          shrinkWrap: true,
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          itemCount: commands.length,
+          itemBuilder: (context, index) {
+            final cmd = commands[index];
+            final selected =
+                index == _commandIndex.clamp(0, commands.length - 1);
+            return _MenuRow(
+              selected: selected,
+              leading: SizedBox(
+                width: 118,
+                child: Text(
+                  cmd.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontFamily: MaidKitFonts.mono,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.primary,
+                  ),
+                ),
               ),
-            ),
-            title: Text(
-              cmd.description,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
+              title: Text(
+                cmd.description,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
               ),
-            ),
-            onTap: () => _acceptSlashCommand(cmd),
-          );
-        },
+              onTap: () => _acceptSlashCommand(cmd),
+            );
+          },
+        ),
       ),
     );
   }
@@ -1111,78 +794,287 @@ class _MaidAgentComposerState extends State<MaidAgentComposer> {
   Widget _buildQueueTrack(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return Container(
-      margin: const EdgeInsets.only(bottom: MaidKitSpace.xs),
-      constraints: const BoxConstraints(maxHeight: 140),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh.withValues(alpha: 0.6),
-        borderRadius: MaidKitRadius.menuRadius,
+    return Material(
+      color: scheme.surfaceContainerHighest,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(MaidKitRadius.md),
       ),
-      child: ListView.separated(
-        shrinkWrap: true,
-        padding: const EdgeInsets.symmetric(
-          horizontal: MaidKitSpace.sm,
-          vertical: MaidKitSpace.xs,
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 196),
+        child: ListView.builder(
+          shrinkWrap: true,
+          padding: const EdgeInsets.all(4),
+          itemCount: widget.queuedPrompts.length,
+          itemBuilder: (context, index) {
+            final item = widget.queuedPrompts[index];
+            final next = index == 0;
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 26,
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 8, right: 4),
+                      child: Text(
+                        '${index + 1}',
+                        textAlign: TextAlign.right,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontFamily: MaidKitFonts.mono,
+                          fontSize: 11,
+                          color: next
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Text(
+                        item.text,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                    ),
+                  ),
+                  if (widget.onSendQueuedNow != null)
+                    IconButton(
+                      tooltip: 'agentHostQueueSendNow'.tr(),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => widget.onSendQueuedNow!(item.id),
+                      icon: const Icon(Symbols.arrow_upward, fill: 1),
+                    ),
+                  if (widget.onEditQueued != null)
+                    IconButton(
+                      tooltip: 'agentHostQueueEdit'.tr(),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => widget.onEditQueued!(item.id),
+                      icon: const Icon(Symbols.edit, fill: 1),
+                    ),
+                  if (widget.onCancelQueued != null)
+                    IconButton(
+                      tooltip: 'agentHostRemove'.tr(),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => widget.onCancelQueued!(item.id),
+                      icon: const Icon(Symbols.close, fill: 1),
+                    ),
+                ],
+              ),
+            );
+          },
         ),
-        itemCount: widget.queuedPrompts.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 2),
-        itemBuilder: (context, index) {
-          final item = widget.queuedPrompts[index];
-          return Row(
+      ),
+    );
+  }
+}
+
+/// A stackable strip above the field (queue, menus, attachments, key deck) that
+/// grows and shrinks with an entrance instead of popping in a single frame.
+class _AnimatedSlot extends StatelessWidget {
+  const _AnimatedSlot({
+    required this.duration,
+    required this.visible,
+    required this.child,
+  });
+
+  final Duration duration;
+  final bool visible;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedSize(
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: visible
+          ? Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(begin: 0, end: 1),
+                duration: duration,
+                curve: Curves.easeOut,
+                builder: (context, progress, child) => Opacity(
+                  opacity: progress,
+                  child: Transform.translate(
+                    offset: Offset(0, 4 * (1 - progress)),
+                    child: child,
+                  ),
+                ),
+                child: child,
+              ),
+            )
+          : const SizedBox(width: double.infinity),
+    );
+  }
+}
+
+/// One row in a composer menu: the lit row wears a tint and a 2px rule, moved
+/// smoothly as the keyboard highlight walks the list.
+class _MenuRow extends StatelessWidget {
+  const _MenuRow({
+    required this.selected,
+    required this.leading,
+    required this.title,
+    required this.onTap,
+  });
+
+  final bool selected;
+  final Widget leading;
+  final Widget title;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final duration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 120);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: duration,
+          curve: Curves.easeOut,
+          padding: const EdgeInsets.fromLTRB(6, 8, 10, 8),
+          decoration: BoxDecoration(
+            color: selected
+                ? scheme.primaryContainer.withValues(alpha: 0.35)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+          ),
+          child: Row(
             children: [
-              Icon(
-                Symbols.schedule_send,
-                size: 14,
-                color: scheme.onSurfaceVariant,
+              AnimatedContainer(
+                duration: duration,
+                curve: Curves.easeOut,
+                width: 2,
+                height: selected ? 20 : 0,
+                decoration: BoxDecoration(
+                  color: selected ? scheme.primary : Colors.transparent,
+                  borderRadius: BorderRadius.circular(1),
+                ),
               ),
-              const SizedBox(width: MaidKitSpace.xs),
+              const SizedBox(width: 8),
+              leading,
+              const SizedBox(width: 10),
               Expanded(
-                child: Text(
-                  item.text,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall,
+                child: DefaultTextStyle.merge(
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                  child: title,
                 ),
               ),
-              if (widget.onSendQueuedNow != null)
-                IconButton(
-                  tooltip: 'agentHostQueueSendNow'.tr(),
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 24,
-                    height: 24,
-                  ),
-                  onPressed: () => widget.onSendQueuedNow!(item.id),
-                  icon: const Icon(Symbols.arrow_upward, size: 14),
-                ),
-              if (widget.onEditQueued != null)
-                IconButton(
-                  tooltip: 'agentHostQueueEdit'.tr(),
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 24,
-                    height: 24,
-                  ),
-                  onPressed: () => widget.onEditQueued!(item.id),
-                  icon: const Icon(Symbols.edit, size: 14),
-                ),
-              if (widget.onCancelQueued != null)
-                IconButton(
-                  tooltip: 'agentHostRemove'.tr(),
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 24,
-                    height: 24,
-                  ),
-                  onPressed: () => widget.onCancelQueued!(item.id),
-                  icon: const Icon(Symbols.close, size: 14),
-                ),
             ],
-          );
-        },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MaidAgentAttachmentTile extends StatelessWidget {
+  const _MaidAgentAttachmentTile({
+    required this.name,
+    required this.path,
+    required this.onPreview,
+    required this.onRemove,
+  });
+
+  final String name;
+  final String path;
+  final VoidCallback onPreview;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Tooltip(
+      message: path,
+      child: SizedBox(
+        width: 190,
+        height: 60,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: Material(
+                color: scheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(MaidKitRadius.md),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: onPreview,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 6, 22, 6),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Symbols.description,
+                          size: 20,
+                          fill: 1,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelMedium,
+                              ),
+                              Text(
+                                path,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontFamily: MaidKitFonts.mono,
+                                  fontSize: 11,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 0,
+              right: 0,
+              child: IconButton(
+                tooltip: 'agentHostRemove'.tr(),
+                iconSize: 12,
+                visualDensity: VisualDensity.compact,
+                style: IconButton.styleFrom(
+                  backgroundColor: scheme.surfaceContainerHighest,
+                  minimumSize: const Size(22, 22),
+                  padding: EdgeInsets.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: onRemove,
+                icon: const Icon(Symbols.close, fill: 1, size: 14),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1209,41 +1101,46 @@ class _ComposerDiffStatPill extends StatelessWidget {
       child: Tooltip(
         message: 'agentHostTabChanges'.tr(),
         child: InkWell(
-          borderRadius: BorderRadius.circular(MaidKitRadius.chip),
+          borderRadius: BorderRadius.circular(MaidKitRadius.pill),
           onTap: onTap,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+          child: DecoratedBox(
             decoration: BoxDecoration(
-              color: scheme.surfaceContainerHigh,
-              borderRadius: BorderRadius.circular(MaidKitRadius.chip),
+              color: scheme.surface,
+              borderRadius: BorderRadius.circular(MaidKitRadius.pill),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Symbols.difference,
-                  size: 13,
-                  color: scheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  '+$additions',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    fontFamily: MaidKitFonts.mono,
-                    color: addedColor,
-                    fontWeight: FontWeight.w600,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Symbols.difference,
+                    size: 15,
+                    fill: 1,
+                    color: scheme.onSurfaceVariant,
                   ),
-                ),
-                const SizedBox(width: 3),
-                Text(
-                  '-$deletions',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    fontFamily: MaidKitFonts.mono,
-                    color: scheme.error,
-                    fontWeight: FontWeight.w600,
+                  const SizedBox(width: 5),
+                  Text(
+                    '+$additions',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontSize: 12,
+                      fontFamily: MaidKitFonts.mono,
+                      color: addedColor,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 4),
+                  Text(
+                    '-$deletions',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontSize: 12,
+                      fontFamily: MaidKitFonts.mono,
+                      color: scheme.error,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -1258,6 +1155,7 @@ class _KeyButton extends StatelessWidget {
     required this.onTap,
     this.accent = false,
   });
+
   final String label;
   final VoidCallback onTap;
   final bool accent;
@@ -1269,22 +1167,25 @@ class _KeyButton extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(right: MaidKitSpace.xs),
       child: InkWell(
-        borderRadius: BorderRadius.circular(MaidKitRadius.chip),
+        borderRadius: BorderRadius.circular(MaidKitRadius.pill),
         onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        child: DecoratedBox(
           decoration: BoxDecoration(
-            color: accent
-                ? scheme.primaryContainer
-                : scheme.surfaceContainerHighest.withValues(alpha: 0.6),
-            borderRadius: BorderRadius.circular(MaidKitRadius.chip),
+            color: accent ? scheme.primaryContainer : scheme.surface,
+            borderRadius: BorderRadius.circular(MaidKitRadius.pill),
           ),
-          child: Text(
-            label,
-            style: theme.textTheme.labelSmall?.copyWith(
-              fontFamily: MaidKitFonts.mono,
-              color: accent ? scheme.onPrimaryContainer : null,
-              fontWeight: accent ? FontWeight.w600 : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            child: Text(
+              label,
+              style: theme.textTheme.labelSmall?.copyWith(
+                fontSize: 12,
+                fontFamily: MaidKitFonts.mono,
+                color: accent
+                    ? scheme.onPrimaryContainer
+                    : scheme.onSurfaceVariant,
+                fontWeight: accent ? FontWeight.w600 : FontWeight.w500,
+              ),
             ),
           ),
         ),
@@ -1293,54 +1194,191 @@ class _KeyButton extends StatelessWidget {
   }
 }
 
-class _InlineStatusPill extends StatelessWidget {
-  const _InlineStatusPill({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.tinted = false,
-  });
+class _ComposerStatusLabel extends StatelessWidget {
+  const _ComposerStatusLabel({required this.status});
 
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final bool tinted;
+  final MaidAgentStatus status;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final bg = tinted
-        ? scheme.primaryContainer.withValues(alpha: 0.65)
-        : scheme.surfaceContainerHighest.withValues(alpha: 0.65);
-    final fg = tinted ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
-    return InkWell(
-      borderRadius: BorderRadius.circular(MaidKitRadius.chip),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(MaidKitRadius.chip),
+    final color = _composerStatusColor(status, scheme);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AnimatedContainer(
+          duration: reduceMotion
+              ? Duration.zero
+              : const Duration(milliseconds: 160),
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
+        const SizedBox(width: 6),
+        AnimatedSwitcher(
+          duration: reduceMotion
+              ? Duration.zero
+              : const Duration(milliseconds: 160),
+          child: Text(
+            _composerStatusLabel(status),
+            key: ValueKey(status),
+            style: theme.textTheme.labelSmall?.copyWith(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: color,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The quiet pill surface the composer's footer controls share with the
+/// assistant composer's reasoning pill.
+class _ComposerPillSurface extends StatelessWidget {
+  const _ComposerPillSurface({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(MaidKitRadius.pill),
+      ),
+      child: Padding(padding: const EdgeInsets.all(3), child: child),
+    );
+  }
+}
+
+class _ComposerPillButton extends StatelessWidget {
+  const _ComposerPillButton({
+    required this.icon,
+    required this.label,
+    required this.tooltip,
+    required this.onTap,
+    this.loading = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final String tooltip;
+  final VoidCallback? onTap;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final motion = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 160);
+    return Tooltip(
+      message: tooltip,
+      child: _ComposerPillSurface(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(MaidKitRadius.pill),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 6, 12, 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedSwitcher(
+                  duration: motion,
+                  transitionBuilder: (child, animation) =>
+                      ScaleTransition(scale: animation, child: child),
+                  child: loading
+                      ? const SizedBox(
+                          key: ValueKey('composer-pill-loading'),
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 1.8),
+                        )
+                      : Icon(
+                          icon,
+                          key: const ValueKey('composer-pill-icon'),
+                          size: 16,
+                          fill: 1,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                ),
+                const SizedBox(width: 6),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 200),
+                  child: AnimatedSwitcher(
+                    duration: motion,
+                    child: Text(
+                      label,
+                      key: ValueKey(label),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EffortPill extends StatelessWidget {
+  const _EffortPill({
+    required this.efforts,
+    required this.selected,
+    required this.onChanged,
+  });
+
+  final List<String> efforts;
+  final String? selected;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final active = selected != null && efforts.contains(selected)
+        ? selected
+        : null;
+    return Tooltip(
+      message: active == null
+          ? '${'agentHostReasoningEffort'.tr()}: '
+                '${'agentHostEffortDefault'.tr()}'
+          : '${'agentHostReasoningEffort'.tr()}: $active\n'
+                '${'agentReasoningResetHint'.tr()}',
+      child: _ComposerPillSurface(
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 12, color: fg),
-            const SizedBox(width: 4),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 160),
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  fontSize: 11,
-                  fontWeight: tinted ? FontWeight.w600 : FontWeight.w500,
-                  color: fg,
-                ),
+            Padding(
+              padding: const EdgeInsets.only(left: 6, right: 5),
+              child: Icon(
+                Symbols.psychology,
+                size: 16,
+                fill: 1,
+                color: scheme.onSurfaceVariant,
               ),
             ),
+            for (final effort in efforts)
+              _EffortChip(
+                label: effort,
+                selected: effort == active,
+                onTap: () => onChanged(effort == active ? null : effort),
+              ),
+            const SizedBox(width: 5),
           ],
         ),
       ),
@@ -1348,64 +1386,8 @@ class _InlineStatusPill extends StatelessWidget {
   }
 }
 
-class _ComposerActionTile extends StatelessWidget {
-  const _ComposerActionTile({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.active = false,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback? onTap;
-  final bool active;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final bg = active
-        ? scheme.primaryContainer.withValues(alpha: 0.5)
-        : scheme.surfaceContainerHighest.withValues(alpha: 0.5);
-    final fg = active ? scheme.primary : scheme.onSurface;
-    return Material(
-      color: bg,
-      borderRadius: BorderRadius.circular(MaidKitRadius.md),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(MaidKitRadius.md),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: MaidKitSpace.sm,
-            vertical: MaidKitSpace.xs + 2,
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 15, color: fg),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: fg,
-                    fontWeight: active ? FontWeight.w600 : null,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DrawerOptionPill extends StatelessWidget {
-  const _DrawerOptionPill({
+class _EffortChip extends StatelessWidget {
+  const _EffortChip({
     required this.label,
     required this.selected,
     required this.onTap,
@@ -1419,27 +1401,110 @@ class _DrawerOptionPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(right: MaidKitSpace.xs),
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return Semantics(
+      selected: selected,
+      button: true,
       child: InkWell(
-        borderRadius: BorderRadius.circular(MaidKitRadius.chip),
         onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        borderRadius: BorderRadius.circular(MaidKitRadius.pill),
+        child: AnimatedContainer(
+          duration: reduceMotion
+              ? Duration.zero
+              : const Duration(milliseconds: 160),
+          curve: Curves.easeOut,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           decoration: BoxDecoration(
-            color: selected
-                ? scheme.primaryContainer.withValues(alpha: 0.7)
-                : scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-            borderRadius: BorderRadius.circular(MaidKitRadius.chip),
+            color: selected ? scheme.primaryContainer : Colors.transparent,
+            borderRadius: BorderRadius.circular(MaidKitRadius.pill),
           ),
           child: Text(
             label,
             style: theme.textTheme.labelSmall?.copyWith(
-              fontWeight: selected ? FontWeight.w600 : null,
+              fontSize: 12,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
               color: selected
                   ? scheme.onPrimaryContainer
                   : scheme.onSurfaceVariant,
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PermissionPill extends StatelessWidget {
+  const _PermissionPill({required this.mode, required this.onChanged});
+
+  final MaidAgentPermissionMode mode;
+  final ValueChanged<MaidAgentPermissionMode>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final motion = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 160);
+    return PopupMenuButton<MaidAgentPermissionMode>(
+      tooltip: 'agentHostPermissionMode'.tr(),
+      position: PopupMenuPosition.under,
+      onSelected: onChanged,
+      itemBuilder: (context) => [
+        for (final option in MaidAgentPermissionMode.values)
+          PopupMenuItem<MaidAgentPermissionMode>(
+            value: option,
+            child: Row(
+              children: [
+                Icon(
+                  Symbols.shield,
+                  size: 17,
+                  fill: mode == option ? 1 : 0,
+                  color: mode == option ? scheme.primary : null,
+                ),
+                const SizedBox(width: MaidKitSpace.sm),
+                Expanded(child: Text(_permLabel(option))),
+                if (mode == option)
+                  Icon(Symbols.check, size: 17, fill: 1, color: scheme.primary),
+              ],
+            ),
+          ),
+      ],
+      child: _ComposerPillSurface(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Symbols.shield,
+                size: 16,
+                fill: 1,
+                color: scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 6),
+              AnimatedSwitcher(
+                duration: motion,
+                child: Text(
+                  _permLabel(mode),
+                  key: ValueKey(mode),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 2),
+              Icon(
+                Symbols.expand_more,
+                size: 16,
+                fill: 1,
+                color: scheme.onSurfaceVariant,
+              ),
+            ],
           ),
         ),
       ),

@@ -17,7 +17,8 @@ enum WorkspaceTabKind {
   maidCafeCloud,
   settings,
   codingAgents,
-  maidAgentConversation;
+  maidAgentConversation,
+  maidAgentGitReview;
 
   bool get isServerScoped => switch (this) {
     dashboard ||
@@ -26,7 +27,8 @@ enum WorkspaceTabKind {
     maidCafeCloud ||
     settings ||
     codingAgents ||
-    maidAgentConversation => false,
+    maidAgentConversation ||
+    maidAgentGitReview => false,
     serverDetail ||
     maidCafePayload ||
     terminal ||
@@ -205,6 +207,13 @@ class WorkspaceSnapshot {
                       id: content.id,
                       kind: WorkspaceTabKind.maidAgentConversation,
                       conversationId: content.conversationId,
+                      conversationTitle: content.title,
+                    ),
+                  final MaidAgentGitReviewTab content =>
+                    WorkspaceContentSnapshot(
+                      id: content.id,
+                      kind: WorkspaceTabKind.maidAgentGitReview,
+                      conversationId: content.sessionId,
                       conversationTitle: content.title,
                     ),
                   final ServerDetailTab content => WorkspaceContentSnapshot(
@@ -599,6 +608,11 @@ SessionTab _contentFromSnapshot(WorkspaceContentSnapshot spec, Server? server) {
     WorkspaceTabKind.maidAgentConversation => MaidAgentConversationTab(
       id: spec.id,
       conversationId: spec.conversationId ?? '',
+      title: spec.conversationTitle ?? '',
+    ),
+    WorkspaceTabKind.maidAgentGitReview => MaidAgentGitReviewTab(
+      id: spec.id,
+      sessionId: spec.conversationId ?? '',
       title: spec.conversationTitle ?? '',
     ),
     WorkspaceTabKind.serverDetail => ServerDetailTab(

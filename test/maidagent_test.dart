@@ -795,6 +795,70 @@ R  old/path.dart -> new/path.dart
     },
   );
 
+  test(
+    'RPC slash-command catalog parses custom commands with hints and source',
+    () {
+      final command = MaidAgentSlashCommand.fromRpcJson({
+        'name': 'handoff',
+        'aliases': ['hand'],
+        'description': 'Export a handoff brief',
+        'input': {'hint': '[--local]'},
+        'source': 'custom',
+      });
+      expect(command.name, '/handoff');
+      expect(command.aliases, ['/hand']);
+      expect(command.description, contains('Export a handoff brief'));
+      expect(command.description, contains('[--local]'));
+      expect(command.source, 'custom');
+    },
+  );
+
+  test(
+    'stored RPC conversation commands roundtrip and load with runtime',
+    () async {
+      final temp = await Directory.systemTemp.createTemp(
+        'maidagent_commands_store_test',
+      );
+      addTearDown(() async {
+        if (await temp.exists()) await temp.delete(recursive: true);
+      });
+      final store = MaidAgentConversationStore(directory: temp);
+      final session = MaidAgentSession(
+        id: 'local:structured:omp:abc',
+        remoteId: 'structured:omp:abc',
+        kind: MaidAgentKind.omp,
+        title: 'omp chat',
+        source: MaidAgentSource.local,
+        hostKey: 'local',
+        hostName: 'This device',
+        cwd: '/tmp',
+        backend: MaidAgentBackend.structured,
+        managed: true,
+      );
+      await store.save(
+        MaidAgentStoredConversation(
+          session: session,
+          events: const [],
+          commands: const [
+            MaidAgentSlashCommand(
+              '/handoff',
+              'Export a handoff brief',
+              aliases: ['/hand'],
+              source: 'custom',
+            ),
+          ],
+        ),
+      );
+      final runtime = MaidAgentStructuredRuntime(store: store);
+      addTearDown(runtime.dispose);
+      await runtime.ensureLoaded();
+      final commands = runtime.commandsFor(session.id);
+      expect(commands, hasLength(1));
+      expect(commands.single.name, '/handoff');
+      expect(commands.single.source, 'custom');
+    },
+  );
+
   test('MaidAgentPromptRecall walks sent history from empty composer and yields on edit', () {
     final recall = MaidAgentPromptRecall();
     const history = ['second prompt', 'first prompt'];
@@ -1095,6 +1159,70 @@ R  old/path.dart -> new/path.dart
     expect(claudeCaps.defaultModel, 'claude-opus-4-6');
     expect(claudeCaps.defaultReasoningEffort, 'max');
     expect(claudeCaps.reasoningEfforts, ['low', 'medium', 'high', 'max']);
+  });
+
+  test('parses daemon HUD, todos and structured event fields', () {
+    final hud = MaidAgentHud.fromJson({
+      'context_used': 2500,
+      'context_window': 100000,
+      'todos': [
+        {
+          'name': 'Work',
+          'tasks': [
+            {'content': 'Read', 'status': 'completed'},
+            {'content': 'Edit', 'status': 'in_progress'},
+          ],
+        },
+      ],
+    });
+    expect(hud.contextUsed, 2500);
+    expect(hud.contextWindow, 100000);
+    expect(hud.share, closeTo(0.025, 0.0001));
+    expect(hud.completedTodos, 1);
+    expect(hud.todos, hasLength(2));
+    expect(hud.todos.first.content, 'Read');
+    expect(hud.todos.first.phase, 'Work');
+    expect(hud.todos.last.isInProgress, isTrue);
+
+    final event = MaidAgentEvent.fromDaemonJson({
+      'id': 'tool:call-1',
+      'kind': 'tool',
+      'role': 'assistant',
+      'title': 'Bash · ls',
+      'tool_call_id': 'call-1',
+      'tool_name': 'Bash',
+      'tool_input': 'ls',
+      'tool_output': 'file.txt',
+      'tool_status': 'completed',
+      'input_tokens': 10,
+      'output_tokens': 5,
+      'cost_usd': 0.001,
+      'timestamp': '2026-12-18T16:00:00Z',
+    });
+    expect(event.toolCallId, 'call-1');
+    expect(event.toolName, 'Bash');
+    expect(event.toolStatus, MaidAgentToolStatus.completed);
+    expect(event.toolOutput, 'file.txt');
+    expect(event.inputTokens, 10);
+    expect(event.costUsd, closeTo(0.001, 0.00001));
+
+    final page = MaidAgentEventPage(events: const [], cursor: 3, hud: hud);
+    expect(page.hud?.todos, hasLength(2));
+  });
+
+  test('decodes codex todo/context HUD deltas', () {
+    final decoder = MaidAgentProtocolDecoder(MaidAgentKind.codex);
+    final delta = decoder.decodeLine(
+      '{"type":"item.completed","item":{"id":"t1","type":"todo_list","items":[{"text":"Read","completed":true},{"text":"Edit","completed":false}]}}',
+    );
+    expect(delta.todos, hasLength(2));
+    expect(delta.todos!.first.status, 'completed');
+    expect(delta.todos!.last.status, 'pending');
+    final turn = decoder.decodeLine(
+      '{"type":"turn.completed","usage":{"input_tokens":1200,"output_tokens":40}}',
+    );
+    expect(turn.contextUsed, 1200);
+    expect(turn.append.single.kind, MaidAgentEventKind.metrics);
   });
 
   test('passes reasoning effort flags to structured CLI invocations', () {

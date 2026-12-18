@@ -53,6 +53,7 @@ enum SessionTabType {
   agentChat,
   codingAgents,
   maidAgentConversation,
+  maidAgentGitReview,
 }
 
 /// The inner pages of the assets tab, in the order its own tab bar shows them.
@@ -317,6 +318,21 @@ class MaidAgentConversationTab extends SessionTab {
 
   @override
   SessionTabType get type => SessionTabType.maidAgentConversation;
+}
+
+/// One MaidAgent git review tab, showing the diff inspector for a session.
+class MaidAgentGitReviewTab extends SessionTab {
+  const MaidAgentGitReviewTab({
+    required super.id,
+    required this.sessionId,
+    required this.title,
+  }) : super(serverId: -1, serverName: 'Agent');
+
+  final String sessionId;
+  final String title;
+
+  @override
+  SessionTabType get type => SessionTabType.maidAgentGitReview;
 }
 
 /// One agent chat. The chat itself lives in the tab body; the tab carries the
@@ -1478,6 +1494,32 @@ class TerminalTabsNotifier extends Notifier<TerminalTabsState> {
       title: title,
       isDraft: isDraft,
       working: working,
+    );
+    _insertTab(tab, targetPaneId: paneId);
+    return tab;
+  }
+
+  /// Opens a standalone git review tab for [sessionId], or focuses the tab
+  /// that already reviews it.
+  MaidAgentGitReviewTab openMaidAgentGitReview({
+    required String sessionId,
+    required String title,
+    String? paneId,
+  }) {
+    final existing = paneId == null
+        ? state.allTabs
+              .whereType<MaidAgentGitReviewTab>()
+              .where((tab) => tab.sessionId == sessionId)
+              .firstOrNull
+        : null;
+    if (existing != null) {
+      select(existing.id);
+      return existing;
+    }
+    final tab = MaidAgentGitReviewTab(
+      id: 'gitreview-${DateTime.now().microsecondsSinceEpoch}',
+      sessionId: sessionId,
+      title: title,
     );
     _insertTab(tab, targetPaneId: paneId);
     return tab;

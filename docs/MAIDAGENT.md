@@ -22,6 +22,14 @@ inspiration from Paseo (`paseo.sh`):
   thinking blocks, live expandable tool-call cards, todos and turn token/cost
   metrics while preserving native session/thread ids for `--resume` and real
   `SIGINT` interruption.
+* **Periodic streaming with persistence.** For `omp` and `pi`, MaidAgent keeps
+  a long-lived `--mode rpc` process per conversation instead of spawning a
+  fresh `--mode json -p` process each message. That preserves in-process context,
+  captures the native session id for resume, publishes the agent's live slash
+  command catalog (`available_commands_update` → composer `/` picker, persisted
+  with the conversation), applies live `set_model`/`set_thinking_level` changes,
+  sends mid-turn `steer` messages, and aborts with the protocol `abort` command.
+  Other structured CLIs still use one-shot JSONL turns.
 * **Persisted structured conversations.** Conversations created or resumed in
   MaidAgent are saved per session under
   `<application support>/maidagent_conversations/` (session metadata, model,
@@ -118,27 +126,44 @@ enabled = true
 # allowedAgents = ["codex", "claude", "antigravity", "opencode", "pi", "omp"]
 maxSessions = 8
 captureInterval = "300ms"
+historyDir = "/var/lib/maidcafe/agent"
 ```
 
 The module authenticates with `daemon.agent.secret`, falling back to the
-terminal secret and then `metricsSecret`. It serves:
+terminal secret and then `metricsSecret`. It exposes one provider-neutral
+session API over persistent JSON-RPC (`omp`/`pi`), one-shot structured JSONL
+(`claude`/`codex`/`opencode`) and tmux fallback drivers (`antigravity`). It
+serves:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/api/v1/agent/health` | Module version, tmux availability, catalog |
-| GET | `/api/v1/agent/sessions` | Discovered tmux/process and hook sessions |
-| POST | `/api/v1/agent/sessions` | Start a managed agent in `maidagent-*` tmux session |
-| GET | `/api/v1/agent/sessions/:id/events` | Buffered events + long-poll (`since`, `wait`) |
-| POST | `/api/v1/agent/sessions/:id/input` | Paste text (and optional Enter) |
-| POST | `/api/v1/agent/sessions/:id/keys` | Whitelisted tmux keys |
+| GET | `/api/v1/agent/health` | Module version, tmux availability, backends, agent catalog |
+| GET | `/api/v1/agent/capabilities` | Live models/defaults for one agent (`agent`, `cwd`, `refresh`) or all |
+| GET | `/api/v1/agent/sessions` | Managed sessions persisted by the daemon |
+| POST | `/api/v1/agent/sessions` | Start a session (`agent`, `cwd`, optional `title`/`backend`/`model`/`reasoning_effort`/`permission_mode`) |
+| GET | `/api/v1/agent/sessions/:id` | Session snapshot including model, provider session id and commands |
+| GET | `/api/v1/agent/sessions/:id/events` | Buffered events + long-poll (`since`, `wait`); includes session state, commands and HUD |
+| POST | `/api/v1/agent/sessions/:id/input` | Prompt, `steer`, or `followUp` (`mode`); tmux pastes and optional Enter |
+| POST | `/api/v1/agent/sessions/:id/keys` | Whitelisted keys; `C-c`/`Escape` aborts RPC/structured turns |
+| POST | `/api/v1/agent/sessions/:id/abort` | Abort the active turn (RPC protocol `abort`, structured SIGINT, tmux C-c) |
+| PATCH | `/api/v1/agent/sessions/:id/config` | Update `model`, `reasoning_effort`, `permission_mode`, `title`; RPC processes apply live |
+| GET | `/api/v1/agent/sessions/:id/commands` | Live slash-command catalog (omp/pi RPC, persisted with the session) |
 | GET | `/api/v1/agent/sessions/:id/complete` | Path completion inside the session cwd |
 | GET | `/api/v1/agent/sessions/:id/preview` | Bounded text/image/binary preview |
 | POST | `/api/v1/agent/sessions/:id/files` | Upload a file into the session cwd |
-| DELETE | `/api/v1/agent/sessions/:id` | Close a managed or hook session |
+| GET | `/api/v1/agent/sessions/:id/git/status` | Git branch/worktree/changed files with +/- counts |
+| GET | `/api/v1/agent/sessions/:id/git/diff` | Unified diff (`path`, `untracked`) |
+| DELETE | `/api/v1/agent/sessions/:id` | Close a session and terminate its process/tmux session |
 | POST | `/api/v1/agent/hooks` | Create a hook session or append a structured event |
 
 A hook event with kind `status` sets the session's reported status (for
-example `waiting`), which drives the client's notifications.
+example `waiting`), which drives the client's notifications. Hook sessions are
+read-only; agent sessions accept the same structured event shape through hooks.
+Session metadata and event logs persist under `historyDir`; a running turn is
+reported `idle` on reload and its saved provider session id is used to resume.
+Session snapshots include a `hud` object with context usage
+(`context_used`/`context_window`/`context_ratio`), structured todos, queued
+message count and token rate; todo changes also emit a stable `todo:hud` event.
 
 Without a daemon route, the same UI falls back to SSH (live connection) and
 this device; with no route at all, the host is reported with a short reason.

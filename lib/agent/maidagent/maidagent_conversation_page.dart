@@ -11,6 +11,7 @@ import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/servers/server_providers.dart';
 import 'package:maid_kit/servers/terminal_session_adapter.dart';
 import 'package:maid_kit/servers/terminal_tabs_provider.dart';
+import 'package:maid_kit/servers/server_connection_actions.dart';
 import 'package:maid_kit/shared/presentation/ansi_log_view.dart';
 import 'package:maid_kit/shared/presentation/app_scaffold.dart';
 import 'package:maid_kit/shared/presentation/empty_state.dart';
@@ -20,10 +21,10 @@ import 'maidagent_completion.dart';
 import 'maidagent_agents.dart';
 import 'maidagent_composer.dart';
 import 'maidagent_controller.dart';
-import 'maidagent_diff_panel.dart';
 import 'maidagent_draft_view.dart';
 import 'maidagent_files_panel.dart';
 import 'maidagent_folder_picker.dart';
+import 'maidagent_hud.dart';
 import 'maidagent_models.dart';
 import 'maidagent_providers.dart';
 import 'maidagent_service.dart';
@@ -31,8 +32,6 @@ import 'maidagent_terminal.dart';
 import 'maidagent_timeline.dart';
 import 'maidagent_ui.dart';
 import 'maidagent_workspaces.dart';
-
-enum _WorkspacePane { session, changes, files }
 
 /// The body of one MaidAgent conversation workspace tab.
 ///
@@ -68,7 +67,6 @@ class _MaidAgentConversationPageState
 
   String? _boundSessionId;
   MaidAgentSession? _session;
-  var _activePane = _WorkspacePane.session;
   String? _detailError;
   bool _detailLoading = false;
   List<MaidAgentEvent> _events = const [];
@@ -80,7 +78,7 @@ class _MaidAgentConversationPageState
   bool _capturing = false;
 
   MaidAgentGitStatus? _gitStatus;
-  int _filesPanelKey = 0;
+  MaidAgentHud? _daemonHud;
 
   List<MaidAgentFileEntry> _suggestions = const [];
   int _suggestionIndex = 0;
@@ -154,6 +152,17 @@ class _MaidAgentConversationPageState
     _terminalTimer = null;
   }
 
+  void _openGitReview(MaidAgentSession session) {
+    ref
+        .read(terminalTabsProvider.notifier)
+        .openMaidAgentGitReview(
+          sessionId: session.id,
+          title: session.title.isEmpty
+              ? 'agentHostNewConversation'.tr()
+              : session.title,
+        );
+  }
+
   void _closeThisTab() {
     final state = ref.read(terminalTabsProvider);
     final owner = state.tabForContent(widget.tab.id);
@@ -210,13 +219,13 @@ class _MaidAgentConversationPageState
     _boundSessionId = session.id;
     _session = session;
     setState(() {
-      _activePane = _WorkspacePane.session;
       _detailError = null;
       _detailLoading = true;
       _events = const [];
       _terminalRaw = '';
       _terminalParsed = null;
       _gitStatus = null;
+      _daemonHud = null;
       _cursor = 0;
       _suggestions = const [];
       _suggestionIndex = 0;
@@ -351,7 +360,12 @@ class _MaidAgentConversationPageState
         terminalRaw = event.text;
         terminalParsed = parseMaidAgentTerminal(event.text);
       } else {
-        events.add(event);
+        final index = events.indexWhere((existing) => existing.id == event.id);
+        if (index >= 0) {
+          events[index] = event;
+        } else {
+          events.add(event);
+        }
       }
     }
     if (events.length > 200) {
@@ -361,6 +375,7 @@ class _MaidAgentConversationPageState
       _terminalRaw = terminalRaw;
       _terminalParsed = terminalParsed;
       _events = events;
+      _daemonHud = page.hud ?? _daemonHud;
       _cursor = page.cursor;
       _detailLoading = false;
       _detailError = null;
@@ -387,9 +402,6 @@ class _MaidAgentConversationPageState
         _input.clear();
       }
       _dismissSuggestions();
-      if (_activePane != _WorkspacePane.session) {
-        setState(() => _activePane = _WorkspacePane.session);
-      }
     } catch (error) {
       _showError(error);
     } finally {
@@ -398,18 +410,37 @@ class _MaidAgentConversationPageState
   }
 
   Future<void> _sendToSession(MaidAgentSession session, String text) async {
-    await _workspaceController.sendInput(session, text);
-    final trimmed = text.trim();
-    if (trimmed.isNotEmpty) {
-      if (_sentHistory.isEmpty || _sentHistory.first != trimmed) {
-        _sentHistory.insert(0, trimmed);
-        if (_sentHistory.length > 50) _sentHistory.removeLast();
-      }
+    if (session.status == MaidAgentStatus.running &&
+        _agentService.supportsSteering(session)) {
+      await _workspaceController.steer(session, text);
+    } else {
+      await _workspaceController.sendInput(session, text);
     }
+    _rememberSent(text);
     if (mounted &&
         session.source != MaidAgentSource.daemon &&
         session.id == _boundSessionId) {
       unawaited(_captureTerminal(session, _detailGeneration));
+    }
+  }
+
+  void _rememberSent(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    if (_sentHistory.isEmpty || _sentHistory.first != trimmed) {
+      _sentHistory.insert(0, trimmed);
+      if (_sentHistory.length > 50) _sentHistory.removeLast();
+    }
+  }
+
+  Future<void> _steer(MaidAgentSession session, String text) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    try {
+      await _workspaceController.steer(session, trimmed);
+      _rememberSent(trimmed);
+    } catch (error) {
+      _showError(error);
     }
   }
 
@@ -471,7 +502,6 @@ class _MaidAgentConversationPageState
       setState(() {
         _uploaded.add((name, path));
         _insertText(path);
-        if (_activePane == _WorkspacePane.files) _filesPanelKey++;
       });
     } catch (error) {
       _showError(error);
@@ -692,7 +722,11 @@ class _MaidAgentConversationPageState
           );
       _bindSession(created);
       if (!created.isStructured) {
-        await Future<void>.delayed(const Duration(milliseconds: 900));
+        if (created.source == MaidAgentSource.daemon) {
+          await Future<void>.delayed(const Duration(milliseconds: 900));
+        } else {
+          await _waitForTerminalOutput(created);
+        }
         if (!mounted) return;
       }
       await _sendToSession(created, firstPrompt);
@@ -701,6 +735,21 @@ class _MaidAgentConversationPageState
       setState(() => _launchingDraft = false);
       _showError(error);
     }
+  }
+
+  /// Waits for the launched TUI to paint its first frame before typing the
+  /// opening prompt, so a slower terminal agent does not swallow the input.
+  Future<void> _waitForTerminalOutput(MaidAgentSession session) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 4));
+    while (mounted && DateTime.now().isBefore(deadline)) {
+      await _captureTerminal(session, _detailGeneration);
+      if (_terminalRaw.trim().isNotEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 450));
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 600));
   }
 
   Future<List<MaidAgentFileEntry>> _completeForDraft(
@@ -922,353 +971,392 @@ class _MaidAgentConversationPageState
     final interactive = session.isInteractive;
     final hasTmux =
         session.tmuxSession != null && session.tmuxSession!.isNotEmpty;
-    final changesCount = _gitStatus?.files.length ?? 0;
+    final gutter = narrow ? MaidKitSpace.lg : MaidKitSpace.xxl;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1120),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          maidAgentIcon(session.kind),
+                          size: 18,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(width: MaidKitSpace.sm),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                session.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (session.cwd?.isNotEmpty == true)
+                                Text(
+                                  maidAgentShortPath(session.cwd!),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                    fontFamily: MaidKitFonts.mono,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        if (!narrow) ...[
+                          const SizedBox(width: MaidKitSpace.sm),
+                          MaidAgentStatusBadge(status: session.status),
+                        ],
+                        if (interactive &&
+                            session.status == MaidAgentStatus.running) ...[
+                          const SizedBox(width: MaidKitSpace.xs),
+                          IconButton(
+                            tooltip: 'agentHostInterrupt'.tr(),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => unawaited(_sendKey('C-c')),
+                            icon: Icon(
+                              Symbols.stop_circle,
+                              size: 18,
+                              color: scheme.error,
+                            ),
+                          ),
+                        ],
+                        if (server != null)
+                          IconButton(
+                            tooltip: 'fileManagerOpenTerminalHere'.tr(),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => unawaited(
+                              openTerminalSession(
+                                context,
+                                ref,
+                                server,
+                                initialDirectory: session.cwd,
+                              ),
+                            ),
+                            icon: const Icon(
+                              Symbols.terminal,
+                              size: 18,
+                              fill: 1,
+                            ),
+                          ),
+                        if (server != null)
+                          IconButton(
+                            tooltip: 'agentHostFiles'.tr(),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => ref
+                                .read(terminalTabsProvider.notifier)
+                                .openFileManagement(
+                                  server,
+                                  initialPath: session.cwd,
+                                ),
+                            icon: const Icon(
+                              Symbols.folder_open,
+                              size: 18,
+                              fill: 1,
+                            ),
+                          ),
+                        IconButton(
+                          tooltip: 'agentHostTabChanges'.tr(),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => _openGitReview(session),
+                          icon: const Icon(
+                            Symbols.difference,
+                            size: 18,
+                            fill: 1,
+                          ),
+                        ),
+                        PopupMenuButton<String>(
+                          tooltip: 'agentHostComposerMore'.tr(),
+                          icon: Icon(
+                            Symbols.more_vert,
+                            size: 18,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                          onSelected: (action) {
+                            switch (action) {
+                              case 'info':
+                                unawaited(_showSessionDetailsSheet(session));
+                              case 'copy':
+                                Clipboard.setData(
+                                  ClipboardData(text: terminalText),
+                                );
+                              case 'attach':
+                                if (server != null && hasTmux) {
+                                  ref
+                                      .read(terminalTabsProvider.notifier)
+                                      .openTmuxSession(
+                                        server,
+                                        sessionName: session.tmuxSession!,
+                                      );
+                                }
+                              case 'refresh':
+                                _bindSession(session);
+                              case 'delete':
+                                unawaited(_deleteSession(session));
+                            }
+                          },
+                          itemBuilder: (context) => [
+                            PopupMenuItem<String>(
+                              value: 'info',
+                              child: Row(
+                                children: [
+                                  const Icon(Symbols.info, size: 16),
+                                  const SizedBox(width: MaidKitSpace.sm),
+                                  Text(definition.name),
+                                ],
+                              ),
+                            ),
+                            if (hasTerminal)
+                              PopupMenuItem<String>(
+                                value: 'copy',
+                                child: Row(
+                                  children: [
+                                    const Icon(Symbols.content_copy, size: 16),
+                                    const SizedBox(width: MaidKitSpace.sm),
+                                    Text('agentHostCopyOutput'.tr()),
+                                  ],
+                                ),
+                              ),
+                            if (server != null && hasTmux)
+                              PopupMenuItem<String>(
+                                value: 'attach',
+                                child: Row(
+                                  children: [
+                                    const Icon(Symbols.open_in_new, size: 16),
+                                    const SizedBox(width: MaidKitSpace.sm),
+                                    Text('agentHostAttachTerminal'.tr()),
+                                  ],
+                                ),
+                              ),
+                            PopupMenuItem<String>(
+                              value: 'refresh',
+                              child: Row(
+                                children: [
+                                  const Icon(Symbols.refresh, size: 16),
+                                  const SizedBox(width: MaidKitSpace.sm),
+                                  Text('agentHostRefresh'.tr()),
+                                ],
+                              ),
+                            ),
+                            if (session.managed) ...[
+                              const PopupMenuDivider(),
+                              PopupMenuItem<String>(
+                                value: 'delete',
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Symbols.delete_outline,
+                                      size: 16,
+                                      color: scheme.error,
+                                    ),
+                                    const SizedBox(width: MaidKitSpace.sm),
+                                    Text(
+                                      'agentHostDelete'.tr(),
+                                      style: TextStyle(color: scheme.error),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: MaidKitSpace.sm),
+                    Expanded(
+                      child: _buildTimeline(
+                        context,
+                        session,
+                        hasTerminal,
+                        hasEvents,
+                        terminalText,
+                        terminalImages,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        _buildComposerDock(
+          context,
+          session: session,
+          interactive: interactive,
+          narrow: narrow,
+          hud: session.source == MaidAgentSource.daemon
+              ? (_daemonHud ?? session.hud)
+              : session.hud,
+        ),
+      ],
+    );
+  }
+
+  /// The input end of the conversation: the composer on the bar that closes
+  /// the pane, mirroring the assistant chat's dock.
+  Widget _buildComposerDock(
+    BuildContext context, {
+    required MaidAgentSession session,
+    required bool interactive,
+    required bool narrow,
+    MaidAgentHud? hud,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final gutter = narrow ? MaidKitSpace.lg : MaidKitSpace.xxl;
     final probing = ref
         .read(maidAgentWorkspaceProvider)
         .probingCapabilities(session.hostKey, session.kind);
-
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        narrow ? MaidKitSpace.lg : MaidKitSpace.md,
-        0,
-        narrow ? MaidKitSpace.lg : MaidKitSpace.xxl,
-        MaidKitSpace.md,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(
-                maidAgentIcon(session.kind),
-                size: 18,
-                color: scheme.primary,
-              ),
-              const SizedBox(width: MaidKitSpace.sm),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      session.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
+    final commands = ref
+        .read(maidAgentWorkspaceProvider)
+        .commandsFor(session.id);
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOut,
+      decoration: BoxDecoration(color: scheme.surfaceContainer),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1120),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (hud != null && hud.hasAnything) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        MaidKitSpace.sm,
+                        0,
+                        MaidKitSpace.sm,
+                        MaidKitSpace.xs,
                       ),
+                      child: MaidAgentHudBar(hud: hud),
                     ),
-                    if (session.cwd?.isNotEmpty == true)
-                      Text(
-                        maidAgentShortPath(session.cwd!),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                  ],
+                  if (!interactive)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        MaidKitSpace.sm,
+                        0,
+                        MaidKitSpace.sm,
+                        MaidKitSpace.xs,
+                      ),
+                      child: Text(
+                        'agentHostReadOnly'.tr(),
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: scheme.onSurfaceVariant,
-                          fontFamily: MaidKitFonts.mono,
                         ),
                       ),
-                  ],
-                ),
-              ),
-              if (!narrow) ...[
-                const SizedBox(width: MaidKitSpace.sm),
-                MaidAgentStatusBadge(status: session.status),
-              ],
-              if (interactive && session.status == MaidAgentStatus.running) ...[
-                const SizedBox(width: MaidKitSpace.xs),
-                IconButton(
-                  tooltip: 'agentHostInterrupt'.tr(),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => unawaited(_sendKey('C-c')),
-                  icon: Icon(
-                    Symbols.stop_circle,
-                    size: 18,
-                    color: scheme.error,
-                  ),
-                ),
-              ],
-              PopupMenuButton<String>(
-                tooltip: 'agentHostComposerMore'.tr(),
-                icon: Icon(
-                  Symbols.more_vert,
-                  size: 18,
-                  color: scheme.onSurfaceVariant,
-                ),
-                onSelected: (action) {
-                  switch (action) {
-                    case 'info':
-                      unawaited(_showSessionDetailsSheet(session));
-                    case 'copy':
-                      Clipboard.setData(ClipboardData(text: terminalText));
-                    case 'attach':
-                      if (server != null && hasTmux) {
-                        ref
-                            .read(terminalTabsProvider.notifier)
-                            .openTmuxSession(
-                              server,
-                              sessionName: session.tmuxSession!,
-                            );
-                      }
-                    case 'refresh':
-                      _bindSession(session);
-                    case 'delete':
-                      unawaited(_deleteSession(session));
-                  }
-                },
-                itemBuilder: (context) => [
-                  PopupMenuItem<String>(
-                    value: 'info',
-                    child: Row(
-                      children: [
-                        const Icon(Symbols.info, size: 16),
-                        const SizedBox(width: MaidKitSpace.sm),
-                        Text(definition.name),
-                      ],
                     ),
-                  ),
-                  if (_activePane == _WorkspacePane.session && hasTerminal)
-                    PopupMenuItem<String>(
-                      value: 'copy',
-                      child: Row(
-                        children: [
-                          const Icon(Symbols.content_copy, size: 16),
-                          const SizedBox(width: MaidKitSpace.sm),
-                          Text('agentHostCopyOutput'.tr()),
-                        ],
+                  MaidAgentComposer(
+                    controller: _input,
+                    focusNode: _inputFocus,
+                    enabled: interactive,
+                    sending: _sending,
+                    sessionStatus: session.status,
+                    agentKind: session.kind,
+                    isStructured: session.isStructured,
+                    model: session.model,
+                    reasoningEffort: session.reasoningEffort,
+                    permissionMode: session.permissionMode,
+                    capabilities: _workspaceController.capabilitiesFor(
+                      session.hostKey,
+                      session.kind,
+                    ),
+                    probingCapabilities: probing,
+                    onRefreshCapabilities: () => unawaited(
+                      _workspaceController.wakeCapabilities(
+                        hostKey: session.hostKey,
+                        serverId: session.serverId,
+                        kind: session.kind,
+                        cwd: session.cwd,
+                        forceRefresh: true,
                       ),
                     ),
-                  if (server != null && hasTmux)
-                    PopupMenuItem<String>(
-                      value: 'attach',
-                      child: Row(
-                        children: [
-                          const Icon(Symbols.open_in_new, size: 16),
-                          const SizedBox(width: MaidKitSpace.sm),
-                          Text('agentHostAttachTerminal'.tr()),
-                        ],
+                    onModelChanged: (model) {
+                      _agentService.updateStructuredSessionConfig(
+                        session.id,
+                        model: model,
+                        clearModel: model == null,
+                      );
+                    },
+                    onReasoningEffortChanged: (effort) {
+                      _agentService.updateStructuredSessionConfig(
+                        session.id,
+                        reasoningEffort: effort,
+                        clearReasoningEffort: effort == null,
+                      );
+                    },
+                    onPermissionModeChanged: (mode) {
+                      _agentService.updateStructuredSessionConfig(
+                        session.id,
+                        permissionMode: mode,
+                      );
+                    },
+                    commands: commands.isEmpty ? null : commands,
+                    onSteerPrompt: _agentService.supportsSteering(session)
+                        ? (text) => unawaited(_steer(session, text))
+                        : null,
+                    suggestions: _suggestions,
+                    suggestionIndex: _suggestionIndex,
+                    sentHistory: _sentHistory,
+                    queuedPrompts: _queue,
+                    diffAdditions: _gitStatus?.totalAdditions ?? 0,
+                    diffDeletions: _gitStatus?.totalDeletions ?? 0,
+                    hasDiffChanges: _gitStatus?.hasChanges == true,
+                    onOpenChanges: () => _openGitReview(session),
+                    onChanged: _onInputChanged,
+                    onSend: _send,
+                    onQuickSend: (text) => unawaited(_send(text)),
+                    onQueuePrompt: (text) => _enqueuePrompt(session, text),
+                    onSendQueuedNow: (id) => _sendQueuedNow(session, id),
+                    onEditQueued: (id) => _editQueued(session, id),
+                    onCancelQueued: (id) => _cancelQueued(session, id),
+                    onKey: _sendKey,
+                    onUploadFile: (name, bytes) =>
+                        unawaited(_uploadBytes(session, name, bytes)),
+                    onPasteFile: (text) => unawaited(
+                      _uploadBytes(
+                        session,
+                        'pasted-${DateTime.now().millisecondsSinceEpoch}.txt',
+                        Uint8List.fromList(utf8.encode(text)),
                       ),
                     ),
-                  PopupMenuItem<String>(
-                    value: 'refresh',
-                    child: Row(
-                      children: [
-                        const Icon(Symbols.refresh, size: 16),
-                        const SizedBox(width: MaidKitSpace.sm),
-                        Text('agentHostRefresh'.tr()),
-                      ],
-                    ),
+                    onAcceptSuggestion: _acceptSuggestion,
+                    onDismissSuggestions: _dismissSuggestions,
+                    onMoveSuggestion: _moveSuggestion,
+                    attachments: _uploaded,
+                    onPreviewAttachment: (path) =>
+                        unawaited(_previewAttachment(session, path)),
+                    onRemoveAttachment: (path) {
+                      setState(
+                        () => _uploaded.removeWhere((item) => item.$2 == path),
+                      );
+                    },
                   ),
-                  if (session.managed) ...[
-                    const PopupMenuDivider(),
-                    PopupMenuItem<String>(
-                      value: 'delete',
-                      child: Row(
-                        children: [
-                          Icon(
-                            Symbols.delete_outline,
-                            size: 16,
-                            color: scheme.error,
-                          ),
-                          const SizedBox(width: MaidKitSpace.sm),
-                          Text(
-                            'agentHostDelete'.tr(),
-                            style: TextStyle(color: scheme.error),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
                 ],
               ),
-            ],
-          ),
-          const SizedBox(height: MaidKitSpace.sm),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: SegmentedButton<_WorkspacePane>(
-                showSelectedIcon: false,
-                style: ButtonStyle(
-                  visualDensity: VisualDensity.compact,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  padding: const WidgetStatePropertyAll(
-                    EdgeInsets.symmetric(horizontal: 12),
-                  ),
-                  textStyle: WidgetStatePropertyAll(
-                    theme.textTheme.labelMedium,
-                  ),
-                ),
-                segments: [
-                  ButtonSegment(
-                    value: _WorkspacePane.session,
-                    icon: const Icon(Symbols.forum, size: 16),
-                    label: Text('agentHostTabSession'.tr()),
-                  ),
-                  ButtonSegment(
-                    value: _WorkspacePane.changes,
-                    icon: const Icon(Symbols.difference, size: 16),
-                    label: Text(
-                      changesCount > 0
-                          ? '${'agentHostTabChanges'.tr()} ($changesCount)'
-                          : 'agentHostTabChanges'.tr(),
-                    ),
-                  ),
-                  ButtonSegment(
-                    value: _WorkspacePane.files,
-                    icon: const Icon(Symbols.folder, size: 16),
-                    label: Text('agentHostFiles'.tr()),
-                  ),
-                ],
-                selected: {_activePane},
-                onSelectionChanged: (values) {
-                  if (values.isNotEmpty) {
-                    setState(() => _activePane = values.first);
-                  }
-                },
-              ),
             ),
           ),
-          const SizedBox(height: MaidKitSpace.sm),
-          Expanded(
-            child: switch (_activePane) {
-              _WorkspacePane.session => _buildTimeline(
-                context,
-                session,
-                hasTerminal,
-                hasEvents,
-                terminalText,
-                terminalImages,
-              ),
-              _WorkspacePane.changes => MaidAgentDiffPanel(
-                key: ValueKey('diff:${session.id}'),
-                session: session,
-                service: _agentService,
-                initialStatus: _gitStatus,
-                onStatusLoaded: (status) {
-                  if (mounted && _boundSessionId == session.id) {
-                    setState(() => _gitStatus = status);
-                  }
-                },
-                onMentionPath: (mention) {
-                  _insertText(mention);
-                },
-                onAskReview: (path) {
-                  final prompt = path == null
-                      ? 'Review the current git diff and point out any bugs or regressions.'
-                      : 'Review the git diff for @$path and point out any bugs or regressions.';
-                  _insertText(prompt);
-                  setState(() => _activePane = _WorkspacePane.session);
-                },
-              ),
-              _WorkspacePane.files => MaidAgentFilesPanel(
-                key: ValueKey('files:${session.id}:$_filesPanelKey'),
-                session: session,
-                service: _agentService,
-                expand: true,
-                onUploaded: (path) {
-                  if (!mounted) return;
-                  _insertText(path);
-                },
-                onMentionPath: (mention) {
-                  _insertText(mention);
-                },
-              ),
-            },
-          ),
-          const SizedBox(height: MaidKitSpace.xs),
-          if (!interactive)
-            Padding(
-              padding: const EdgeInsets.only(bottom: MaidKitSpace.xs),
-              child: Text(
-                'agentHostReadOnly'.tr(),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          MaidAgentComposer(
-            controller: _input,
-            focusNode: _inputFocus,
-            enabled: interactive,
-            sending: _sending,
-            sessionStatus: session.status,
-            agentKind: session.kind,
-            isStructured: session.isStructured,
-            model: session.model,
-            reasoningEffort: session.reasoningEffort,
-            permissionMode: session.permissionMode,
-            capabilities: _workspaceController.capabilitiesFor(
-              session.hostKey,
-              session.kind,
-            ),
-            probingCapabilities: probing,
-            onRefreshCapabilities: () => unawaited(
-              _workspaceController.wakeCapabilities(
-                hostKey: session.hostKey,
-                serverId: session.serverId,
-                kind: session.kind,
-                cwd: session.cwd,
-                forceRefresh: true,
-              ),
-            ),
-            onModelChanged: (model) {
-              _agentService.updateStructuredSessionConfig(
-                session.id,
-                model: model,
-                clearModel: model == null,
-              );
-            },
-            onReasoningEffortChanged: (effort) {
-              _agentService.updateStructuredSessionConfig(
-                session.id,
-                reasoningEffort: effort,
-                clearReasoningEffort: effort == null,
-              );
-            },
-            onPermissionModeChanged: (mode) {
-              _agentService.updateStructuredSessionConfig(
-                session.id,
-                permissionMode: mode,
-              );
-            },
-            suggestions: _suggestions,
-            suggestionIndex: _suggestionIndex,
-            sentHistory: _sentHistory,
-            queuedPrompts: _queue,
-            diffAdditions: _gitStatus?.totalAdditions ?? 0,
-            diffDeletions: _gitStatus?.totalDeletions ?? 0,
-            hasDiffChanges: _gitStatus?.hasChanges == true,
-            onOpenChanges: () =>
-                setState(() => _activePane = _WorkspacePane.changes),
-            onChanged: _onInputChanged,
-            onSend: _send,
-            onQuickSend: (text) => unawaited(_send(text)),
-            onQueuePrompt: (text) => _enqueuePrompt(session, text),
-            onSendQueuedNow: (id) => _sendQueuedNow(session, id),
-            onEditQueued: (id) => _editQueued(session, id),
-            onCancelQueued: (id) => _cancelQueued(session, id),
-            onKey: _sendKey,
-            onUploadFile: (name, bytes) =>
-                unawaited(_uploadBytes(session, name, bytes)),
-            onPasteFile: (text) => unawaited(
-              _uploadBytes(
-                session,
-                'pasted-${DateTime.now().millisecondsSinceEpoch}.txt',
-                Uint8List.fromList(utf8.encode(text)),
-              ),
-            ),
-            onAcceptSuggestion: _acceptSuggestion,
-            onDismissSuggestions: _dismissSuggestions,
-            onMoveSuggestion: _moveSuggestion,
-            attachments: _uploaded,
-            onPreviewAttachment: (path) =>
-                unawaited(_previewAttachment(session, path)),
-            onRemoveAttachment: (path) {
-              setState(() => _uploaded.removeWhere((item) => item.$2 == path));
-            },
-          ),
-        ],
+        ),
       ),
     );
   }

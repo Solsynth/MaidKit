@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
@@ -26,6 +27,7 @@ class MaidAgentWorkspaceState {
     this.machineAgents = const {},
     this.capabilities = const {},
     this.probing = const {},
+    this.sessionCommands = const {},
   });
 
   final List<MaidAgentWorkspace> workspaces;
@@ -38,6 +40,12 @@ class MaidAgentWorkspaceState {
   final Map<String, MaidAgentMachineAgents> machineAgents;
   final Map<String, MaidAgentCapabilities> capabilities;
   final Set<String> probing;
+
+  /// Live slash-command catalogs published by omp/pi RPC sessions.
+  final Map<String, List<MaidAgentSlashCommand>> sessionCommands;
+
+  List<MaidAgentSlashCommand> commandsFor(String sessionId) =>
+      sessionCommands[sessionId] ?? const [];
 
   List<MaidAgentKind> orderedAgentKindsForHost(String hostKey) {
     final catalog = [for (final def in maidAgentDefinitions) def.kind];
@@ -90,6 +98,7 @@ class MaidAgentWorkspaceState {
     Map<String, MaidAgentMachineAgents>? machineAgents,
     Map<String, MaidAgentCapabilities>? capabilities,
     Set<String>? probing,
+    Map<String, List<MaidAgentSlashCommand>>? sessionCommands,
   }) => MaidAgentWorkspaceState(
     workspaces: workspaces ?? this.workspaces,
     drafts: drafts ?? this.drafts,
@@ -101,6 +110,7 @@ class MaidAgentWorkspaceState {
     machineAgents: machineAgents ?? this.machineAgents,
     capabilities: capabilities ?? this.capabilities,
     probing: probing ?? this.probing,
+    sessionCommands: sessionCommands ?? this.sessionCommands,
   );
 }
 
@@ -205,7 +215,14 @@ class MaidAgentWorkspaceController extends Notifier<MaidAgentWorkspaceState> {
     } else {
       sessions.insert(0, updated);
     }
-    state = state.copyWith(sessions: sessions);
+    final commands = service.structuredRuntime.commandsFor(sessionId);
+    final nextCommands = {...state.sessionCommands};
+    if (commands.isEmpty) {
+      nextCommands.remove(sessionId);
+    } else {
+      nextCommands[sessionId] = commands;
+    }
+    state = state.copyWith(sessions: sessions, sessionCommands: nextCommands);
   }
 
   Future<void> scan({bool silent = false}) async {
@@ -218,11 +235,18 @@ class MaidAgentWorkspaceController extends Notifier<MaidAgentWorkspaceState> {
       final servers =
           ref.read(serversProvider).asData?.value ?? const <Server>[];
       final result = await service.scan(servers);
+      final runtime = service.structuredRuntime;
+      final commands = <String, List<MaidAgentSlashCommand>>{
+        for (final session in result.sessions)
+          if (runtime.commandsFor(session.id).isNotEmpty)
+            session.id: runtime.commandsFor(session.id),
+      };
       state = state.copyWith(
         sessions: result.sessions,
         hostErrors: result.hostErrors,
         scanning: false,
         clearScanError: true,
+        sessionCommands: commands,
       );
     } catch (error) {
       state = state.copyWith(scanning: false, scanError: '$error');
@@ -412,28 +436,84 @@ class MaidAgentWorkspaceController extends Notifier<MaidAgentWorkspaceState> {
       reasoningEffort: draft.reasoningEffort,
       createDirectoryIfMissing: draft.isScratchpad,
     );
-    state = state.copyWith(
-      drafts: state.drafts.where((d) => d.id != draft.id).toList(),
-    );
     if (created != null) {
+      _removeDraft(draft.id);
       _mergeSession(created);
       unawaited(recordMachineAgentUse(draft.hostKey, kind));
       return created;
     }
-    await scan();
-    final matched = state.sessions
-        .where(
-          (session) =>
-              session.kind == kind &&
-              session.managed &&
-              session.hostKey == draft.hostKey &&
-              (session.cwd == draft.cwd || session.cwd == null),
-        )
-        .firstOrNull;
-    if (matched != null) {
-      unawaited(recordMachineAgentUse(draft.hostKey, kind));
+    // A tmux session starts detached, so the fresh pane only appears in the
+    // next scan. Scan a few times so a slow CLI still lands in its own tab.
+    MaidAgentSession? matched;
+    for (var attempt = 0; attempt < 6; attempt++) {
+      await scan();
+      matched = await _matchLaunchedDraft(draft, kind);
+      if (matched != null) break;
+      if (attempt < 5) {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      }
     }
+    if (matched == null) {
+      throw StateError('agentHostSessionNotFound'.tr());
+    }
+    _removeDraft(draft.id);
+    unawaited(recordMachineAgentUse(draft.hostKey, kind));
     return matched;
+  }
+
+  void _removeDraft(String draftId) {
+    state = state.copyWith(
+      drafts: state.drafts.where((d) => d.id != draftId).toList(),
+    );
+  }
+
+  Future<MaidAgentSession?> _matchLaunchedDraft(
+    MaidAgentDraft draft,
+    MaidAgentKind kind,
+  ) async {
+    for (final session in state.sessions) {
+      if (session.kind != kind ||
+          !session.managed ||
+          session.hostKey != draft.hostKey) {
+        continue;
+      }
+      if (await _sameDraftDirectory(draft, session)) return session;
+    }
+    return null;
+  }
+
+  Future<bool> _sameDraftDirectory(
+    MaidAgentDraft draft,
+    MaidAgentSession session,
+  ) async {
+    final sessionCwd = session.cwd;
+    if (sessionCwd == null || sessionCwd.isEmpty) return true;
+    if (draft.cwd == sessionCwd) return true;
+    // On macOS tmux canonicalises `/tmp` to `/private/tmp`, so the pane path
+    // no longer looks like the scratchpad path the draft was created with.
+    final left = await _canonicalDirectory(draft.cwd);
+    final right = await _canonicalDirectory(sessionCwd);
+    return left == right;
+  }
+
+  Future<String> _canonicalDirectory(String path) async {
+    var normalized = path.trim();
+    while (normalized.length > 1 && normalized.endsWith('/')) {
+      normalized = normalized.substring(0, normalized.length - 1);
+    }
+    if (normalized == '/private/tmp' ||
+        normalized.startsWith('/private/tmp/')) {
+      normalized = normalized.substring('/private'.length);
+    } else if (normalized == '/private/var' ||
+        normalized.startsWith('/private/var/')) {
+      normalized = normalized.substring('/private'.length);
+    }
+    if (!kIsWeb && normalized.startsWith('/')) {
+      try {
+        return await Directory(normalized).resolveSymbolicLinks();
+      } catch (_) {}
+    }
+    return normalized;
   }
 
   void _mergeSession(MaidAgentSession session) {
@@ -443,6 +523,9 @@ class MaidAgentWorkspaceController extends Notifier<MaidAgentWorkspaceState> {
 
   Future<void> sendInput(MaidAgentSession session, String text) =>
       service.sendInput(session, text);
+
+  Future<void> steer(MaidAgentSession session, String text) =>
+      service.steer(session, text);
 
   Future<void> sendKeys(MaidAgentSession session, List<String> keys) =>
       service.sendKeys(session, keys);

@@ -11,6 +11,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/agent/agent_page.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_conversation_page.dart';
+import 'package:maid_kit/agent/maidagent/maidagent_git_review.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_view.dart';
 import 'package:maid_kit/containers/projects_page.dart';
 import 'package:maid_kit/shared/presentation/app_scaffold.dart';
@@ -1538,6 +1539,12 @@ class _SessionTabBody extends ConsumerWidget {
         autofocus: autofocus,
       );
     }
+    if (tab is MaidAgentGitReviewTab) {
+      return MaidAgentGitReviewView(
+        key: key,
+        sessionId: (tab as MaidAgentGitReviewTab).sessionId,
+      );
+    }
     if (tab is AgentChatSessionTab) {
       final notifier = ref.read(terminalTabsProvider.notifier);
       return AgentPage(
@@ -1806,6 +1813,7 @@ IconData _tabIcon(SessionTab tab, [HomeMode homeMode = HomeMode.dashboard]) {
     SessionTabType.agentChat => Symbols.smart_toy,
     SessionTabType.codingAgents => Symbols.hub,
     SessionTabType.maidAgentConversation => Symbols.hub,
+    SessionTabType.maidAgentGitReview => Symbols.difference,
   };
 }
 
@@ -1830,6 +1838,9 @@ String _tabLabel(SessionTab tab, [HomeMode homeMode = HomeMode.dashboard]) {
   }
   if (tab is MaidAgentConversationTab) {
     return tab.title.isEmpty ? 'agentHostNewConversation'.tr() : tab.title;
+  }
+  if (tab is MaidAgentGitReviewTab) {
+    return '${'agentHostGitReview'.tr()} · ${tab.title}';
   }
   if (tab is AssetsSessionTab) return 'tabAssets'.tr();
   if (tab is ProjectsSessionTab) return 'tabProjects'.tr();

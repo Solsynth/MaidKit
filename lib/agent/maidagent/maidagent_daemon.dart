@@ -172,9 +172,18 @@ class MaidAgentDaemonClient {
       }
     }
     final cursor = payload['cursor'];
+    final rawState = payload['state'];
+    MaidAgentHud? hud;
+    if (rawState is Map && rawState['hud'] is Map) {
+      final parsed = MaidAgentHud.fromJson(
+        Map<String, dynamic>.from(rawState['hud'] as Map),
+      );
+      if (parsed.hasAnything) hud = parsed;
+    }
     return MaidAgentEventPage(
       events: events,
       cursor: cursor is num ? cursor.toInt() : since,
+      hud: hud,
     );
   }
 
