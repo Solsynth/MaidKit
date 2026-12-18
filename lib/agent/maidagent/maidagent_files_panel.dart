@@ -138,13 +138,17 @@ class MaidAgentFilesPanel extends StatefulWidget {
     required this.session,
     required this.service,
     required this.onUploaded,
-    required this.onClose,
+    this.onMentionPath,
+    this.onClose,
+    this.expand = false,
   });
 
   final MaidAgentSession session;
   final MaidAgentService service;
   final ValueChanged<String> onUploaded;
-  final VoidCallback onClose;
+  final ValueChanged<String>? onMentionPath;
+  final VoidCallback? onClose;
+  final bool expand;
 
   @override
   State<MaidAgentFilesPanel> createState() => _MaidAgentFilesPanelState();
@@ -256,10 +260,14 @@ class _MaidAgentFilesPanelState extends State<MaidAgentFilesPanel> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return Container(
-      width: 320,
+      width: widget.expand ? null : 320,
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(MaidKitRadius.md),
+        color: widget.expand
+            ? scheme.surfaceContainer
+            : scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(
+          widget.expand ? MaidKitRadius.sm : MaidKitRadius.md,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -293,12 +301,13 @@ class _MaidAgentFilesPanelState extends State<MaidAgentFilesPanel> {
                         )
                       : const Icon(Symbols.upload, size: 18),
                 ),
-                IconButton(
-                  tooltip: 'agentHostClose'.tr(),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: widget.onClose,
-                  icon: const Icon(Symbols.close, size: 18),
-                ),
+                if (widget.onClose != null)
+                  IconButton(
+                    tooltip: 'agentHostClose'.tr(),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: widget.onClose,
+                    icon: const Icon(Symbols.close, size: 18),
+                  ),
               ],
             ),
           ),
@@ -378,6 +387,19 @@ class _MaidAgentFilesPanelState extends State<MaidAgentFilesPanel> {
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodyMedium,
                     ),
+                    trailing: widget.onMentionPath == null
+                        ? null
+                        : IconButton(
+                            tooltip: 'agentHostMentionFile'.tr(),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () =>
+                                widget.onMentionPath?.call('@${entry.path}'),
+                            icon: Icon(
+                              Symbols.alternate_email,
+                              size: 16,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
                     onTap: () => _openEntry(entry),
                   );
                 },
@@ -417,6 +439,14 @@ class _MaidAgentFilesPanelState extends State<MaidAgentFilesPanel> {
                   style: theme.textTheme.labelLarge,
                 ),
               ),
+              if (widget.onMentionPath != null)
+                IconButton(
+                  tooltip: 'agentHostMentionFile'.tr(),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () =>
+                      widget.onMentionPath?.call('@${preview.path}'),
+                  icon: const Icon(Symbols.alternate_email, size: 16),
+                ),
               IconButton(
                 tooltip: 'agentHostCopyPath'.tr(),
                 visualDensity: VisualDensity.compact,

@@ -10,6 +10,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/agent/agent_page.dart';
+import 'package:maid_kit/agent/maidagent/maidagent_view.dart';
 import 'package:maid_kit/containers/projects_page.dart';
 import 'package:maid_kit/shared/presentation/app_scaffold.dart';
 import 'package:maid_kit/shared/presentation/panel.dart';
@@ -1477,6 +1478,9 @@ class _SessionTabBody extends ConsumerWidget {
         builder: (_) => const SettingsPage(),
       );
     }
+    if (tab is CodingAgentsSessionTab) {
+      return MaidAgentView(key: key);
+    }
     if (tab is AgentChatSessionTab) {
       final notifier = ref.read(terminalTabsProvider.notifier);
       return AgentPage(
@@ -1740,6 +1744,7 @@ IconData _tabIcon(SessionTab tab) {
     SessionTabType.maidCafeCloud => Symbols.cloud,
     SessionTabType.settings => Symbols.settings,
     SessionTabType.agentChat => Symbols.smart_toy,
+    SessionTabType.codingAgents => Symbols.hub,
   };
 }
 
@@ -1761,6 +1766,7 @@ String _tabLabel(SessionTab tab) {
   if (tab is ProjectsSessionTab) return 'tabProjects'.tr();
   if (tab is MaidCafeCloudSessionTab) return 'maidCafeCloudTitle'.tr();
   if (tab is SettingsSessionTab) return 'tabSettings'.tr();
+  if (tab is CodingAgentsSessionTab) return 'agentHostTitle'.tr();
   return tab.serverName;
 }
 

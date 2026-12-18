@@ -1,12 +1,16 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import 'package:maid_kit/agent/maidagent/maidagent_agents.dart';
+import 'package:maid_kit/agent/maidagent/maidagent_composer.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_models.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_status_notifier.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_terminal.dart';
+import 'package:maid_kit/servers/terminal_tabs_provider.dart';
+import 'package:maid_kit/servers/workspace_snapshot.dart';
 
 final _pngBytes = Uint8List.fromList([
   0x89,
@@ -374,4 +378,145 @@ void main() {
       expect(notifications, hasLength(4));
     },
   );
+
+  test('parses git status porcelain and numstat with branch, ahead/behind, and renames', () {
+    const porcelain = '''
+## feat/agent-overhaul...origin/feat/agent-overhaul [ahead 2, behind 1]
+ M lib/agent/maidagent/maidagent_view.dart
+A  lib/agent/maidagent/maidagent_diff_panel.dart
+R  old/path.dart -> new/path.dart
+?? untracked.txt
+''';
+    const numstat = '''
+42\t10\tlib/agent/maidagent/maidagent_view.dart
+120\t0\tlib/agent/maidagent/maidagent_diff_panel.dart
+''';
+    final status = parseMaidAgentGitStatus(
+      porcelain: porcelain,
+      numstat: numstat,
+      isWorktree: true,
+    );
+    expect(status.isGitRepo, isTrue);
+    expect(status.branch, 'feat/agent-overhaul');
+    expect(status.upstream, 'origin/feat/agent-overhaul');
+    expect(status.ahead, 2);
+    expect(status.behind, 1);
+    expect(status.isWorktree, isTrue);
+    expect(status.files, hasLength(4));
+    expect(status.totalAdditions, 162);
+    expect(status.totalDeletions, 10);
+
+    expect(status.files[0].path, 'lib/agent/maidagent/maidagent_view.dart');
+    expect(status.files[0].statusCode, 'M');
+    expect(status.files[0].additions, 42);
+    expect(status.files[0].deletions, 10);
+
+    expect(status.files[1].statusCode, 'A');
+    expect(status.files[1].isStaged, isTrue);
+
+    expect(status.files[2].path, 'new/path.dart');
+    expect(status.files[2].statusCode, 'R');
+
+    expect(status.files[3].path, 'untracked.txt');
+    expect(status.files[3].isUntracked, isTrue);
+    expect(status.files[3].statusCode, 'U');
+  });
+
+  test('CodingAgentsSessionTab opens as its own workspace tab and roundtrips in snapshot', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final notifier = container.read(terminalTabsProvider.notifier);
+
+    notifier.openCodingAgents();
+    final state = container.read(terminalTabsProvider);
+    expect(state.allTabs.whereType<CodingAgentsSessionTab>(), hasLength(1));
+    expect(
+      state.selectedTab?.panes.values.first.tab,
+      isA<CodingAgentsSessionTab>(),
+    );
+
+    // Opening again without paneId focuses the existing tab instead of duplicating.
+    notifier.openCodingAgents();
+    expect(
+      container
+          .read(terminalTabsProvider)
+          .allTabs
+          .whereType<CodingAgentsSessionTab>(),
+      hasLength(1),
+    );
+
+    // Snapshot capture and restore preserve the CodingAgentsSessionTab.
+    final snapshot = WorkspaceSnapshot.capture(
+      container.read(terminalTabsProvider),
+      historyFor: (_) => '',
+    );
+    final json = snapshot.toJson();
+    final decoded = WorkspaceSnapshot.fromJson(json);
+    expect(decoded, isNotNull);
+    final restored = resolveWorkspaceSnapshot(decoded!, const {});
+    expect(
+      restored.initialTabs
+          .expand((t) => t.panes.values)
+          .map((p) => p.tab)
+          .whereType<CodingAgentsSessionTab>(),
+      hasLength(1),
+    );
+  });
+
+  test('MaidAgentPromptRecall walks sent history from empty composer and yields on edit', () {
+    final recall = MaidAgentPromptRecall();
+    const history = ['second prompt', 'first prompt'];
+
+    // Up from empty recalls newest prompt.
+    final first = recall.handleArrow(
+      isUp: true,
+      text: '',
+      selection: const TextSelection.collapsed(offset: 0),
+      sentNewestFirst: history,
+    );
+    expect(first, 'second prompt');
+
+    // Up again recalls older prompt.
+    final second = recall.handleArrow(
+      isUp: true,
+      text: 'second prompt',
+      selection: const TextSelection.collapsed(offset: 13),
+      sentNewestFirst: history,
+    );
+    expect(second, 'first prompt');
+
+    // Down returns to newer prompt, then back to empty.
+    final back = recall.handleArrow(
+      isUp: false,
+      text: 'first prompt',
+      selection: const TextSelection.collapsed(offset: 12),
+      sentNewestFirst: history,
+    );
+    expect(back, 'second prompt');
+
+    final cleared = recall.handleArrow(
+      isUp: false,
+      text: 'second prompt',
+      selection: const TextSelection.collapsed(offset: 13),
+      sentNewestFirst: history,
+    );
+    expect(cleared, '');
+
+    // Once user edits recalled text, arrows yield to normal caret navigation.
+    recall.handleArrow(
+      isUp: true,
+      text: '',
+      selection: const TextSelection.collapsed(offset: 0),
+      sentNewestFirst: history,
+    );
+    expect(
+      recall.handleArrow(
+        isUp: true,
+        text: 'second prompt edited',
+        selection: const TextSelection.collapsed(offset: 20),
+        sentNewestFirst: history,
+      ),
+      isNull,
+    );
+  });
 }

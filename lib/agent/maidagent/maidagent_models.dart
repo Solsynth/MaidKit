@@ -390,3 +390,179 @@ class MaidAgentScanResult {
   final List<MaidAgentSession> sessions;
   final Map<String, String> hostErrors;
 }
+
+/// One changed file in a session's working tree.
+@immutable
+class MaidAgentGitFile {
+  const MaidAgentGitFile({
+    required this.path,
+    required this.indexStatus,
+    required this.workTreeStatus,
+    this.additions = 0,
+    this.deletions = 0,
+  });
+
+  final String path;
+  final String indexStatus;
+  final String workTreeStatus;
+  final int additions;
+  final int deletions;
+
+  bool get isUntracked => indexStatus == '?' && workTreeStatus == '?';
+  bool get isStaged =>
+      indexStatus != ' ' && indexStatus != '?' && indexStatus.isNotEmpty;
+  bool get isUnstaged =>
+      workTreeStatus != ' ' &&
+      workTreeStatus != '?' &&
+      workTreeStatus.isNotEmpty;
+
+  String get statusCode {
+    if (isUntracked) return 'U';
+    if (indexStatus == 'R' || workTreeStatus == 'R') return 'R';
+    if (indexStatus == 'A') return 'A';
+    if (indexStatus == 'D' || workTreeStatus == 'D') return 'D';
+    if (indexStatus == 'M' || workTreeStatus == 'M') return 'M';
+    final combined = '$indexStatus$workTreeStatus'.trim();
+    return combined.isEmpty ? 'M' : combined[0];
+  }
+}
+
+/// Git repository summary for a coding-agent session's working directory.
+@immutable
+class MaidAgentGitStatus {
+  const MaidAgentGitStatus({
+    required this.isGitRepo,
+    this.branch,
+    this.upstream,
+    this.ahead = 0,
+    this.behind = 0,
+    this.isWorktree = false,
+    this.files = const [],
+    this.unavailableReason,
+  });
+
+  const MaidAgentGitStatus.notRepo()
+    : isGitRepo = false,
+      branch = null,
+      upstream = null,
+      ahead = 0,
+      behind = 0,
+      isWorktree = false,
+      files = const [],
+      unavailableReason = null;
+
+  const MaidAgentGitStatus.unavailable(String reason)
+    : isGitRepo = false,
+      branch = null,
+      upstream = null,
+      ahead = 0,
+      behind = 0,
+      isWorktree = false,
+      files = const [],
+      unavailableReason = reason;
+
+  final bool isGitRepo;
+  final String? branch;
+  final String? upstream;
+  final int ahead;
+  final int behind;
+  final bool isWorktree;
+  final List<MaidAgentGitFile> files;
+  final String? unavailableReason;
+
+  bool get hasChanges => files.isNotEmpty;
+  int get totalAdditions => files.fold(0, (sum, f) => sum + f.additions);
+  int get totalDeletions => files.fold(0, (sum, f) => sum + f.deletions);
+}
+
+/// Parses `git status --porcelain=v1 -b` plus `git diff --numstat` output.
+MaidAgentGitStatus parseMaidAgentGitStatus({
+  required String porcelain,
+  String numstat = '',
+  bool isWorktree = false,
+}) {
+  final stats = <String, (int, int)>{};
+  for (final rawLine in const LineSplitter().convert(numstat)) {
+    final parts = rawLine.split('\t');
+    if (parts.length < 3) continue;
+    final added = int.tryParse(parts[0]) ?? 0;
+    final deleted = int.tryParse(parts[1]) ?? 0;
+    final filePath = parts.sublist(2).join('\t').trim();
+    if (filePath.isEmpty) continue;
+    final prev = stats[filePath];
+    stats[filePath] = prev == null
+        ? (added, deleted)
+        : (prev.$1 + added, prev.$2 + deleted);
+  }
+
+  String? branch;
+  String? upstream;
+  var ahead = 0;
+  var behind = 0;
+  final files = <MaidAgentGitFile>[];
+
+  for (final rawLine in const LineSplitter().convert(porcelain)) {
+    if (rawLine.isEmpty) continue;
+    if (rawLine.startsWith('## ')) {
+      final header = rawLine.substring(3).trim();
+      final bracketIdx = header.indexOf(' [');
+      final branchPart = bracketIdx >= 0
+          ? header.substring(0, bracketIdx)
+          : header;
+      final trackPart = bracketIdx >= 0 ? header.substring(bracketIdx + 2) : '';
+      if (branchPart.startsWith('No commits yet on ')) {
+        branch = branchPart.substring('No commits yet on '.length).trim();
+      } else if (branchPart.startsWith('HEAD (')) {
+        branch = 'HEAD';
+      } else {
+        final dots = branchPart.indexOf('...');
+        if (dots >= 0) {
+          branch = branchPart.substring(0, dots).trim();
+          upstream = branchPart.substring(dots + 3).trim();
+        } else {
+          branch = branchPart.trim();
+        }
+      }
+      final aheadMatch = RegExp(r'ahead (\d+)').firstMatch(trackPart);
+      final behindMatch = RegExp(r'behind (\d+)').firstMatch(trackPart);
+      if (aheadMatch != null) ahead = int.tryParse(aheadMatch.group(1)!) ?? 0;
+      if (behindMatch != null) {
+        behind = int.tryParse(behindMatch.group(1)!) ?? 0;
+      }
+      continue;
+    }
+    if (rawLine.length < 4) continue;
+    final indexStatus = rawLine[0];
+    final workTreeStatus = rawLine[1];
+    var path = rawLine.substring(3).trim();
+    // Handle renames: `old -> new`
+    final arrow = path.indexOf(' -> ');
+    if (arrow >= 0) {
+      path = path.substring(arrow + 4).trim();
+    }
+    if (path.startsWith('"') && path.endsWith('"') && path.length >= 2) {
+      path = path.substring(1, path.length - 1);
+    }
+    if (path.isEmpty) continue;
+    final counts = stats[path];
+    files.add(
+      MaidAgentGitFile(
+        path: path,
+        indexStatus: indexStatus,
+        workTreeStatus: workTreeStatus,
+        additions: counts?.$1 ?? 0,
+        deletions: counts?.$2 ?? 0,
+      ),
+    );
+  }
+
+  return MaidAgentGitStatus(
+    isGitRepo: true,
+    branch: branch,
+    upstream: upstream,
+    ahead: ahead,
+    behind: behind,
+    isWorktree: isWorktree,
+    files: files,
+  );
+}

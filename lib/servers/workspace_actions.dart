@@ -9,6 +9,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/shared/services/english_translations.dart';
+
 import 'privacy_preferences.dart';
 import 'server_connection_actions.dart';
 import 'server_models.dart';
@@ -140,6 +141,20 @@ List<WorkspaceAction> workspaceDestinationActions({
       aliases: [
         'agentNewConversation'.tr(),
         ?englishText(english, 'agentNewConversation'),
+      ],
+    ),
+    destination(
+      key: 'agentHostTitle',
+      icon: Symbols.hub,
+      open: () => notifier.openCodingAgents(paneId: paneId),
+      aliases: [
+        'agentHostAgents'.tr(),
+        ?englishText(english, 'agentHostAgents'),
+        'paseo',
+        'maidagent',
+        'claude',
+        'codex',
+        'opencode',
       ],
     ),
     destination(

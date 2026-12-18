@@ -1,13 +1,24 @@
-# Host coding agents (`maidagent`)
+# Coding agents (`maidagent`)
 
-The agent pane has two modes, switched at the top of the pane:
+**Coding agents** is a dedicated workspace tab (`CodingAgentsSessionTab`,
+opened via `TerminalTabsNotifier.openCodingAgents` and listed in `PaneLauncher`
+and the command palette), separate from the built-in Assistant chat tab. Its
+control-plane layout and workflow take inspiration from Paseo (`paseo.sh`):
 
-* **Assistant** — the built-in chat, unchanged.
-* **Host agents** — coding-agent CLIs running on this device, over SSH, or on
-  a host running the MaidCafe daemon's `maidagent` module.
-
-The assistant stays mounted while host agents are shown, so its draft and any
-in-flight reply survive the switch.
+* **Status-first sidebar.** Filter sessions by `All`, `Active`, `Attention`
+  (waiting/idle) or `Exited`, pin active sessions to a top shelf, collapse host
+  groups, and launch directly on a chosen host.
+* **Isolated Git worktrees.** Starting a new agent can run directly in a project
+  directory or create a sibling Git worktree on a new/existing branch, with an
+  optional opening prompt.
+* **Unified session workspace.** Switch between **Session** (live terminal +
+  structured event timeline), **Changes** (built-in Git diff viewer with
+  staged/unstaged/untracked files, +/- counts, `@path` mentions and quick review
+  prompts), and **Files** (working-directory browser with preview and upload)
+  while keeping the composer docked below.
+* **Contextual quick actions.** Surface one-click Approve/Deny/Continue/Review
+  chips when an agent is waiting or idle, alongside a toggleable hardware key
+  deck.
 
 ## What it drives
 

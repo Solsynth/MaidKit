@@ -338,12 +338,22 @@ class MaidAgentService {
     await _runTmux(session, ['send-keys', '-t', pane, ...keys]);
   }
 
-  Future<void> start({
+  Future<String> start({
     required int? serverId,
     required MaidAgentKind kind,
     required String cwd,
     String? title,
+    String? worktreeBranch,
   }) async {
+    var effectiveCwd = cwd.trim();
+    final branch = worktreeBranch?.trim();
+    if (branch != null && branch.isNotEmpty) {
+      effectiveCwd = await createWorktree(
+        serverId: serverId,
+        repoPath: effectiveCwd,
+        branchName: branch,
+      );
+    }
     final definition = maidAgentDefinition(kind);
     if (serverId != null) {
       final server = await repository.serverById(serverId);
@@ -358,12 +368,12 @@ class MaidAgentService {
           if (await client.probe()) {
             await client.start(
               kind: kind,
-              cwd: cwd,
+              cwd: effectiveCwd,
               serverId: server.id,
               hostName: server.name,
               title: title,
             );
-            return;
+            return effectiveCwd;
           }
         } catch (_) {
           // Fall through to SSH.
@@ -375,15 +385,178 @@ class MaidAgentService {
           'Connect to this server or enable the MaidCafe agent module.',
         );
       }
-      await _startTmuxOverSsh(ssh, definition, cwd);
-      return;
+      await _startTmuxOverSsh(ssh, definition, effectiveCwd);
+      return effectiveCwd;
     }
     if (kIsWeb) {
       throw const MaidAgentUnavailableException(
         'Local agent processes are unavailable in a browser build.',
       );
     }
-    await _startTmuxLocal(definition, cwd);
+    await _startTmuxLocal(definition, effectiveCwd);
+    return effectiveCwd;
+  }
+
+  /// Creates an isolated Git worktree for a coding agent (Paseo-style
+  /// parallel-task isolation) and returns its absolute path.
+  Future<String> createWorktree({
+    required int? serverId,
+    required String repoPath,
+    required String branchName,
+    String? worktreePath,
+  }) async {
+    final cleanRepo = repoPath.trim();
+    if (!cleanRepo.startsWith('/')) {
+      throw ArgumentError('Repository path must be an absolute path.');
+    }
+    final cleanBranch = branchName.trim();
+    if (cleanBranch.isEmpty ||
+        cleanBranch.contains(RegExp(r'\s')) ||
+        cleanBranch.contains('..')) {
+      throw ArgumentError('Invalid git branch name.');
+    }
+    final slug = cleanBranch
+        .replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    final trimmedRepo = cleanRepo.endsWith('/') && cleanRepo.length > 1
+        ? cleanRepo.substring(0, cleanRepo.length - 1)
+        : cleanRepo;
+    final slash = trimmedRepo.lastIndexOf('/');
+    final parent = slash > 0 ? trimmedRepo.substring(0, slash) : '/';
+    final repoName = slash >= 0
+        ? trimmedRepo.substring(slash + 1)
+        : trimmedRepo;
+    final target = worktreePath?.trim().isNotEmpty == true
+        ? worktreePath!.trim()
+        : '$parent/$repoName-wt-${slug.isEmpty ? _randomToken() : slug}';
+
+    final cmd =
+        'git -C ${_shellQuote(trimmedRepo)} worktree add -b ${_shellQuote(cleanBranch)} ${_shellQuote(target)} '
+        '|| git -C ${_shellQuote(trimmedRepo)} worktree add ${_shellQuote(target)} ${_shellQuote(cleanBranch)}';
+    if (serverId == null) {
+      if (kIsWeb) {
+        throw const MaidAgentUnavailableException(
+          'Local git worktrees are unavailable in a browser build.',
+        );
+      }
+      final result = await _runLocal('sh', ['-c', cmd]);
+      if (result.$2 != 0) {
+        final msg = result.$3.trim().isEmpty
+            ? 'Could not create git worktree.'
+            : result.$3.trim();
+        throw StateError(msg);
+      }
+      return target;
+    }
+    final ssh = manager.clientFor(serverId);
+    if (ssh == null) {
+      throw const MaidAgentUnavailableException(
+        'Connect over SSH to create a git worktree on this host.',
+      );
+    }
+    final result = await _runSsh(ssh, cmd);
+    if (result.exitCode != 0) {
+      final msg = result.stderr.trim().isEmpty
+          ? 'Could not create git worktree.'
+          : result.stderr.trim();
+      throw StateError(msg);
+    }
+    return target;
+  }
+
+  /// Reads the Git repository status (branch, ahead/behind, worktree flag,
+  /// changed files with +/- counts) for [session]'s working directory.
+  Future<MaidAgentGitStatus> gitStatus(MaidAgentSession session) async {
+    final cwd = session.cwd?.trim();
+    if (cwd == null || cwd.isEmpty) {
+      return const MaidAgentGitStatus.notRepo();
+    }
+    const separator = '---MAIDAGENT-GIT-SEP---';
+    final script =
+        'cd ${_shellQuote(cwd)} 2>/dev/null || exit 2; '
+        'git rev-parse --is-inside-work-tree 2>/dev/null || exit 3; '
+        'printf "\\n$separator\\n"; '
+        'git rev-parse --git-dir --git-common-dir 2>/dev/null; '
+        'printf "\\n$separator\\n"; '
+        'git status --porcelain=v1 -b 2>/dev/null; '
+        'printf "\\n$separator\\n"; '
+        '(git diff --numstat HEAD 2>/dev/null || git diff --numstat 2>/dev/null)';
+
+    final (stdout, exitCode) = await _runSessionShell(session, script);
+    if (exitCode == -1) {
+      return const MaidAgentGitStatus.unavailable(
+        'Connect over SSH to inspect git changes on this host.',
+      );
+    }
+    if (exitCode != 0) {
+      return const MaidAgentGitStatus.notRepo();
+    }
+    final parts = stdout.split(separator);
+    if (parts.length < 4) return const MaidAgentGitStatus.notRepo();
+    if (parts[0].trim() != 'true') return const MaidAgentGitStatus.notRepo();
+    final dirLines = const LineSplitter()
+        .convert(parts[1].trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    final isWorktree =
+        dirLines.length >= 2 && dirLines[0].trim() != dirLines[1].trim();
+    return parseMaidAgentGitStatus(
+      porcelain: parts[2].trimLeft(),
+      numstat: parts[3].trimLeft(),
+      isWorktree: isWorktree,
+    );
+  }
+
+  /// Reads the unified diff for [session]'s working directory (or one [path]).
+  Future<String> gitDiff(
+    MaidAgentSession session, {
+    String? path,
+    bool untracked = false,
+  }) async {
+    final cwd = session.cwd?.trim();
+    if (cwd == null || cwd.isEmpty) return '';
+    final cleanPath = path == null ? null : _safeRelative(path);
+    final String script;
+    if (untracked && cleanPath != null) {
+      script =
+          'cd ${_shellQuote(cwd)} 2>/dev/null || exit 2; '
+          'git diff --no-index -- /dev/null ${_shellQuote(cleanPath)} 2>/dev/null '
+          '| head -c 262144; true';
+    } else if (cleanPath != null) {
+      script =
+          'cd ${_shellQuote(cwd)} 2>/dev/null || exit 2; '
+          '(git diff HEAD -- ${_shellQuote(cleanPath)} 2>/dev/null '
+          '|| git diff -- ${_shellQuote(cleanPath)} 2>/dev/null) '
+          '| head -c 524288';
+    } else {
+      script =
+          'cd ${_shellQuote(cwd)} 2>/dev/null || exit 2; '
+          '(git diff HEAD 2>/dev/null || git diff 2>/dev/null) '
+          '| head -c 524288';
+    }
+    final (stdout, exitCode) = await _runSessionShell(session, script);
+    if (exitCode == -1) return '';
+    return stdout;
+  }
+
+  /// Runs a read-only shell command for [session] over local `sh` or SSH.
+  /// Returns `('', -1)` when no shell transport is available (e.g. daemon-only
+  /// without an active SSH connection, or local on web).
+  Future<(String, int)> _runSessionShell(
+    MaidAgentSession session,
+    String script,
+  ) async {
+    if (session.source == MaidAgentSource.local) {
+      if (kIsWeb) return ('', -1);
+      final result = await _runLocal('sh', ['-c', script]);
+      return (result.$1, result.$2);
+    }
+    final serverId = session.serverId;
+    if (serverId == null) return ('', -1);
+    final ssh = manager.clientFor(serverId);
+    if (ssh == null) return ('', -1);
+    final result = await _runSsh(ssh, script);
+    return (result.stdout, result.exitCode);
   }
 
   Future<void> _startTmuxLocal(

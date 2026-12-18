@@ -12,6 +12,7 @@ import 'package:maid_kit/shared/presentation/maidkit_alert.dart';
 import 'package:maid_kit/shared/presentation/tab_navigator.dart';
 import 'package:maid_kit/snippets/snippet_repository.dart';
 import 'package:material_symbols_icons/symbols.dart';
+
 import 'server_models.dart';
 import 'server_providers.dart';
 import 'session_layout.dart';
@@ -49,6 +50,7 @@ enum SessionTabType {
   maidCafeCloud,
   settings,
   agentChat,
+  codingAgents,
 }
 
 /// The inner pages of the assets tab, in the order its own tab bar shows them.
@@ -265,6 +267,16 @@ class SettingsSessionTab extends DestinationTab {
 
   @override
   SessionTabType get type => SessionTabType.settings;
+}
+
+/// Host coding-agent workspace (Paseo-style control plane for local, SSH and
+/// MaidCafe daemon coding agents).
+class CodingAgentsSessionTab extends DestinationTab {
+  const CodingAgentsSessionTab({super.id = 'coding-agents'})
+    : super(serverName: 'Coding Agents');
+
+  @override
+  SessionTabType get type => SessionTabType.codingAgents;
 }
 
 /// One agent chat. The chat itself lives in the tab body; the tab carries the
@@ -1347,6 +1359,13 @@ class TerminalTabsNotifier extends Notifier<TerminalTabsState> {
     paneId == null
         ? const SettingsSessionTab()
         : SettingsSessionTab(id: _instanceId('settings')),
+    paneId: paneId,
+  );
+
+  void openCodingAgents({String? paneId}) => _openDestination(
+    paneId == null
+        ? const CodingAgentsSessionTab()
+        : CodingAgentsSessionTab(id: _instanceId('coding-agents')),
     paneId: paneId,
   );
 
