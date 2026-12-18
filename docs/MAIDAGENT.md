@@ -145,7 +145,10 @@ imports a MaidCafe config file. When nothing is saved yet, MaidKit looks for
 `/etc/maidcafe/config.toml`, and a sibling `../MaidCafe/config.local.toml`
 (checkout layout), reading `daemon.listen` and the same secret fallback order.
 A local daemon `config.local.toml` with `[daemon.agent] enabled = true` and a
-`metricsSecret` is enough to pick local sessions up on the next scan.
+`metricsSecret` is enough to pick local sessions up on the next scan. Folder
+browsing, `@` path completion, file lists, previews, uploads and Git status all
+go through the daemon as well; the local device no longer shells out to list
+directories when the daemon is reachable.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -160,6 +163,8 @@ A local daemon `config.local.toml` with `[daemon.agent] enabled = true` and a
 | POST | `/api/v1/agent/sessions/:id/abort` | Abort the active turn (RPC protocol `abort`, structured SIGINT, tmux C-c) |
 | PATCH | `/api/v1/agent/sessions/:id/config` | Update `model`, `reasoning_effort`, `permission_mode`, `title`; RPC processes apply live |
 | GET | `/api/v1/agent/sessions/:id/commands` | Live slash-command catalog (omp/pi RPC, persisted with the session) |
+| GET | `/api/v1/agent/fs/list` | List one absolute directory for the local folder picker (`path`, `limit`) |
+| GET | `/api/v1/agent/fs/complete` | Complete a path prefix against an absolute cwd before a session exists (`cwd`, `path`, `limit`) |
 | GET | `/api/v1/agent/sessions/:id/complete` | Path completion inside the session cwd |
 | GET | `/api/v1/agent/sessions/:id/preview` | Bounded text/image/binary preview |
 | POST | `/api/v1/agent/sessions/:id/files` | Upload a file into the session cwd |

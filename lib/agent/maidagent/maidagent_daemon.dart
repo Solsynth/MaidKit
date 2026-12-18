@@ -361,6 +361,34 @@ class MaidAgentDaemonClient {
     final query = Uri(queryParameters: {'path': prefix, 'limit': '$limit'})
         .query;
     final payload = await _get(_sessionPath(id, '/complete?$query'));
+    return _fileEntries(payload);
+  }
+
+  /// Lists one absolute directory for the workspace/folder picker.
+  Future<List<MaidAgentFileEntry>> listDirectory(
+    String path, {
+    int limit = 200,
+  }) async {
+    final query = Uri(queryParameters: {'path': path, 'limit': '$limit'}).query;
+    final payload = await _get('/api/v1/agent/fs/list?$query');
+    return _fileEntries(payload);
+  }
+
+  /// Completes a path prefix against an absolute working directory before a
+  /// session exists (draft composer `@` references).
+  Future<List<MaidAgentFileEntry>> completePath({
+    required String cwd,
+    required String prefix,
+    int limit = 50,
+  }) async {
+    final query = Uri(
+      queryParameters: {'cwd': cwd, 'path': prefix, 'limit': '$limit'},
+    ).query;
+    final payload = await _get('/api/v1/agent/fs/complete?$query');
+    return _fileEntries(payload);
+  }
+
+  List<MaidAgentFileEntry> _fileEntries(Map<String, dynamic> payload) {
     final raw = payload['entries'];
     if (raw is! List) return const [];
     return [

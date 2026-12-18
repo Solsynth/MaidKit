@@ -180,7 +180,7 @@ class _MaidAgentFilesPanelState extends State<MaidAgentFilesPanel> {
         ..addAll(dir.split('/').where((part) => part.isNotEmpty));
     });
     try {
-      final entries = await widget.service.complete(widget.session, _dir);
+      final entries = await widget.service.listFiles(widget.session, _dir);
       if (!mounted) return;
       setState(() {
         _entries = entries;

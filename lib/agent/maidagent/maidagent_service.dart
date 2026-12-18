@@ -1935,14 +1935,76 @@ class MaidAgentService {
 
   Future<List<MaidAgentFileEntry>> complete(
     MaidAgentSession session,
-    String prefix,
-  ) => completePath(
+    String prefix, {
+    int limit = 50,
+  }) => completePath(
     source: session.source,
     cwd: session.cwd,
     serverId: session.serverId,
     remoteId: session.remoteId,
     prefix: prefix,
+    limit: limit,
   );
+
+  /// Lists one directory of a session's working tree for the Files panel.
+  /// The prefix gets a trailing slash so the daemon lists the directory's
+  /// contents instead of filtering its parent by a name prefix.
+  Future<List<MaidAgentFileEntry>> listFiles(
+    MaidAgentSession session,
+    String dir, {
+    int limit = 200,
+  }) {
+    final clean = dir.trim().replaceAll(RegExp(r'^/+|/+$'), '');
+    final prefix = clean.isEmpty ? '' : '$clean/';
+    return complete(session, prefix, limit: limit);
+  }
+
+  /// Lists one directory for the local folder picker through the local daemon
+  /// when it is reachable, falling back to direct local I/O otherwise.
+  Future<List<MaidAgentFileEntry>> listLocalDirectory(
+    String path, {
+    int limit = 200,
+  }) async {
+    final client = await _ensureLocalDaemonClient();
+    if (client != null) {
+      try {
+        return await client.listDirectory(path, limit: limit);
+      } catch (_) {
+        // Fall through to local I/O.
+      }
+    }
+    if (kIsWeb) {
+      throw const MaidAgentUnavailableException(
+        'Local directories are unavailable in a browser build.',
+      );
+    }
+    final directory = Directory(path);
+    if (!await directory.exists()) {
+      throw StateError('Directory "$path" does not exist.');
+    }
+    final entries = <MaidAgentFileEntry>[];
+    await for (final entity in directory.list(followLinks: false)) {
+      final name = entity.path.split(Platform.pathSeparator).last;
+      if (name.isEmpty) continue;
+      var isDir = entity is Directory;
+      if (!isDir && entity is Link) {
+        try {
+          isDir =
+              (await FileStat.stat(entity.path)).type ==
+              FileSystemEntityType.directory;
+        } catch (_) {}
+      }
+      entries.add(
+        MaidAgentFileEntry(path: entity.path, name: name, isDir: isDir),
+      );
+      if (entries.length >= limit) break;
+    }
+    entries.sort((a, b) {
+      if (a.isDir != b.isDir) return a.isDir ? -1 : 1;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return entries;
+  }
 
   /// Path completion for a working directory, independent of a live session so
   /// drafts can complete files before their first message launches the agent.
@@ -1952,6 +2014,7 @@ class MaidAgentService {
     int? serverId,
     String? remoteId,
     required String prefix,
+    int limit = 50,
   }) async {
     if (source == MaidAgentSource.daemon) {
       final MaidAgentDaemonClient? client;
@@ -1966,9 +2029,24 @@ class MaidAgentService {
           _lastLocalDaemonError ?? 'Daemon route unavailable.',
         );
       }
-      return client.complete(remoteId, prefix);
+      return client.complete(remoteId, prefix, limit: limit);
     }
     if (cwd == null || cwd.isEmpty) return const [];
+    if (source == MaidAgentSource.local && cwd.startsWith('/')) {
+      final daemon = await _ensureLocalDaemonClient();
+      if (daemon != null) {
+        try {
+          return await daemon.completePath(
+            cwd: cwd,
+            prefix: prefix,
+            limit: limit,
+          );
+        } catch (_) {
+          // Fall through to local shell completion (e.g. scratchpad not yet
+          // created or an older daemon without the fs routes).
+        }
+      }
+    }
     final script = _completeScript(cwd, prefix);
     final String output;
     if (source == MaidAgentSource.local) {
@@ -2001,7 +2079,7 @@ class MaidAgentService {
           isDir: type == 'd',
         ),
       );
-      if (entries.length >= 50) break;
+      if (entries.length >= limit) break;
     }
     entries.sort((a, b) {
       if (a.isDir != b.isDir) return a.isDir ? -1 : 1;

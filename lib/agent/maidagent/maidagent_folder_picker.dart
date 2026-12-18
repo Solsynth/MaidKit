@@ -13,6 +13,7 @@ import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/servers/remote_file_client_resolver.dart';
 import 'package:maid_kit/servers/remote_file_system.dart';
 import 'package:maid_kit/servers/server_providers.dart';
+import 'package:maid_kit/agent/maidagent/maidagent_providers.dart';
 import 'package:maid_kit/shared/presentation/empty_state.dart';
 import 'package:maid_kit/theme.dart';
 
@@ -146,16 +147,11 @@ class _MaidAgentFolderPickerDialogState
     try {
       final names = <String>[];
       if (_isLocal) {
-        final d = Directory(normalized);
-        if (await d.exists()) {
-          await for (final entity in d.list(followLinks: false)) {
-            if (entity is Directory) {
-              final name = _basename(entity.path);
-              if (name.isNotEmpty) names.add(name);
-            }
-          }
-        } else {
-          throw StateError('Directory "$normalized" does not exist.');
+        final entries = await ref
+            .read(maidAgentServiceProvider)
+            .listLocalDirectory(normalized, limit: 500);
+        for (final entry in entries) {
+          if (entry.isDir && entry.name.isNotEmpty) names.add(entry.name);
         }
       } else {
         final client = _remoteClient;
