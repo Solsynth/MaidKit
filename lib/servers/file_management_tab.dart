@@ -10,7 +10,7 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_saver/file_saver.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -22,6 +22,7 @@ import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/platform/platform_support.dart'
     show isDesktopPlatform, platformPathSeparator;
 import 'package:maid_kit/shared/presentation/app_context_menu.dart';
+import 'package:maid_kit/shared/presentation/empty_state.dart';
 import 'package:maid_kit/shared/presentation/maidkit_alert.dart';
 import 'package:maid_kit/shared/presentation/task_progress.dart';
 import 'package:maid_kit/theme.dart';
@@ -44,22 +45,43 @@ enum _ClipboardMode { copy, cut }
 
 enum _ArchiveFormat { zip, tarGzip }
 
+enum _FileSortColumn { name, size, modified }
+
 /// Fixed row height of the file lists, laid out explicitly by [_FileRow] so
-/// keyboard navigation can scroll items into view precisely.
-const double _kFileRowExtent = 48.0;
+/// virtualized scrolling (`itemExtent`) and keyboard navigation stay O(1).
+const double _kFileRowExtent = 34.0;
 
 /// A compact toolbar icon button for pane headers, sized for desktop pointer.
-IconButton _paneIconButton({
+Widget _paneIconButton({
   required String tooltip,
   required IconData icon,
   required VoidCallback? onPressed,
-}) => IconButton(
-  tooltip: tooltip,
-  onPressed: onPressed,
-  visualDensity: VisualDensity.compact,
-  padding: EdgeInsets.zero,
-  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-  icon: Icon(icon, size: 18),
+  bool active = false,
+}) => Builder(
+  builder: (context) {
+    final scheme = Theme.of(context).colorScheme;
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+      style: active
+          ? IconButton.styleFrom(
+              backgroundColor: scheme.secondaryContainer.withValues(alpha: 0.7),
+              foregroundColor: scheme.onSecondaryContainer,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+              ),
+            )
+          : IconButton.styleFrom(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+              ),
+            ),
+      icon: Icon(icon, size: 17),
+    );
+  },
 );
 
 /// Per-conflict choice when the transfer conflict mode is [ask].
@@ -108,9 +130,18 @@ class _FileDragData {
 }
 
 class FileManagementTabView extends ConsumerStatefulWidget {
-  const FileManagementTabView({required this.tab, super.key});
+  const FileManagementTabView({
+    required this.tab,
+    @visibleForTesting this.fileClientFactory,
+    super.key,
+  });
 
   final FileManagementTab tab;
+
+  /// Optional test hook to supply a fake [RemoteFileClient] without an SSH
+  /// socket.
+  @visibleForTesting
+  final Future<RemoteFileClient> Function(int serverId)? fileClientFactory;
 
   @override
   ConsumerState<FileManagementTabView> createState() =>
@@ -162,8 +193,23 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
   Set<String> _selectedRemotePaths = {};
   int? _leftAnchorIndex;
   int? _remoteAnchorIndex;
-  _FileSide? _focusedSide;
+  _FileSide? _focusedSide = _FileSide.remote;
   _FileClipboard? _clipboard;
+
+  var _showHiddenLeft = false;
+  var _showHiddenRemote = false;
+  var _leftSortColumn = _FileSortColumn.name;
+  var _leftSortAscending = true;
+  var _remoteSortColumn = _FileSortColumn.name;
+  var _remoteSortAscending = true;
+  var _editingLeftPath = false;
+  var _editingRemotePath = false;
+
+  // Memoized displayed lists so clicks/hovers never re-filter or re-sort.
+  List<SftpName>? _cachedDisplayedLeft;
+  List<SftpName>? _cachedDisplayedRemote;
+  int _hiddenLeftCount = 0;
+  int _hiddenRemoteCount = 0;
 
   /// Folder navigation history for the mouse side buttons, one stack per pane.
   final List<String> _leftBackHistory = [];
@@ -193,34 +239,160 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
     return width < _narrowLayoutBreakpoint;
   }
 
-  List<T> _displayFileEntries<T>({
-    required Iterable<T> entries,
-    required String Function(T) nameOf,
-    required String query,
-  }) {
-    final visible = <T>[];
-    final hidden = <T>[];
-    for (final entry in entries) {
-      final name = nameOf(entry);
-      final lowerName = name.toLowerCase();
-      final isHidden = _isHiddenFileName(name);
-      if (query.isNotEmpty && !lowerName.contains(query)) continue;
-      (isHidden ? hidden : visible).add(entry);
-    }
-    return [...visible, ...hidden];
+  void _invalidateLeftDisplayCache() {
+    _cachedDisplayedLeft = null;
   }
 
-  List<SftpName> get _displayedLeftRemoteEntries => _displayFileEntries(
-    entries: _leftRemoteEntries,
-    nameOf: (entry) => entry.filename,
-    query: _leftSearchController.text.trim().toLowerCase(),
-  );
+  void _invalidateRemoteDisplayCache() {
+    _cachedDisplayedRemote = null;
+  }
 
-  List<SftpName> get _displayedRemoteEntries => _displayFileEntries(
-    entries: _remoteEntries,
-    nameOf: (entry) => entry.filename,
-    query: _rightSearchController.text.trim().toLowerCase(),
-  );
+  List<SftpName> _computeDisplayedEntries({
+    required List<SftpName> entries,
+    required String query,
+    required bool showHidden,
+    required _FileSortColumn sortColumn,
+    required bool ascending,
+    required ValueChanged<int> onHiddenCount,
+  }) {
+    var hiddenCount = 0;
+    final filtered = <SftpName>[];
+    final includeHidden = showHidden || query.isNotEmpty;
+    for (final entry in entries) {
+      final isHidden = _isHiddenFileName(entry.filename);
+      if (isHidden) {
+        hiddenCount++;
+        if (!includeHidden) continue;
+      }
+      if (query.isNotEmpty && !entry.filename.toLowerCase().contains(query)) {
+        continue;
+      }
+      filtered.add(entry);
+    }
+    onHiddenCount(hiddenCount);
+
+    filtered.sort((a, b) {
+      final dirOrder =
+          (b.attr.isDirectory ? 1 : 0) - (a.attr.isDirectory ? 1 : 0);
+      if (dirOrder != 0) return dirOrder;
+      int cmp;
+      switch (sortColumn) {
+        case _FileSortColumn.name:
+          cmp = a.filename.toLowerCase().compareTo(b.filename.toLowerCase());
+        case _FileSortColumn.size:
+          cmp = (a.attr.size ?? -1).compareTo(b.attr.size ?? -1);
+          if (cmp == 0) {
+            cmp = a.filename.toLowerCase().compareTo(b.filename.toLowerCase());
+          }
+        case _FileSortColumn.modified:
+          cmp = (a.attr.modifyTime ?? 0).compareTo(b.attr.modifyTime ?? 0);
+          if (cmp == 0) {
+            cmp = a.filename.toLowerCase().compareTo(b.filename.toLowerCase());
+          }
+      }
+      return ascending ? cmp : -cmp;
+    });
+    return filtered;
+  }
+
+  List<SftpName> get _displayedLeftRemoteEntries =>
+      _cachedDisplayedLeft ??= _computeDisplayedEntries(
+        entries: _leftRemoteEntries,
+        query: _leftSearchController.text.trim().toLowerCase(),
+        showHidden: _showHiddenLeft,
+        sortColumn: _leftSortColumn,
+        ascending: _leftSortAscending,
+        onHiddenCount: (count) => _hiddenLeftCount = count,
+      );
+
+  List<SftpName> get _displayedRemoteEntries =>
+      _cachedDisplayedRemote ??= _computeDisplayedEntries(
+        entries: _remoteEntries,
+        query: _rightSearchController.text.trim().toLowerCase(),
+        showHidden: _showHiddenRemote,
+        sortColumn: _remoteSortColumn,
+        ascending: _remoteSortAscending,
+        onHiddenCount: (count) => _hiddenRemoteCount = count,
+      );
+
+  void _toggleHiddenFiles(_FileSide side) {
+    setState(() {
+      if (side == _FileSide.left) {
+        _showHiddenLeft = !_showHiddenLeft;
+        _leftAnchorIndex = null;
+        _invalidateLeftDisplayCache();
+      } else {
+        _showHiddenRemote = !_showHiddenRemote;
+        _remoteAnchorIndex = null;
+        _invalidateRemoteDisplayCache();
+      }
+    });
+  }
+
+  void _toggleSort(_FileSide side, _FileSortColumn column) {
+    setState(() {
+      if (side == _FileSide.left) {
+        if (_leftSortColumn == column) {
+          _leftSortAscending = !_leftSortAscending;
+        } else {
+          _leftSortColumn = column;
+          _leftSortAscending = column == _FileSortColumn.name;
+        }
+        _leftAnchorIndex = null;
+        _invalidateLeftDisplayCache();
+      } else {
+        if (_remoteSortColumn == column) {
+          _remoteSortAscending = !_remoteSortAscending;
+        } else {
+          _remoteSortColumn = column;
+          _remoteSortAscending = column == _FileSortColumn.name;
+        }
+        _remoteAnchorIndex = null;
+        _invalidateRemoteDisplayCache();
+      }
+    });
+  }
+
+  void _beginPathEdit(_FileSide side) {
+    final isLeft = side == _FileSide.left;
+    final controller = isLeft
+        ? _leftRemotePathController
+        : _remotePathController;
+    final focusNode = isLeft ? _leftRemotePathFocusNode : _remotePathFocusNode;
+    final currentPath = isLeft ? _leftRemotePath : _remotePath;
+    controller.text = currentPath;
+    setState(() {
+      _focusedSide = side;
+      if (isLeft) {
+        _editingLeftPath = true;
+      } else {
+        _editingRemotePath = true;
+      }
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      focusNode.requestFocus();
+      controller.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: controller.text.length,
+      );
+    });
+  }
+
+  void _endPathEdit(_FileSide side) {
+    final isLeft = side == _FileSide.left;
+    final editing = isLeft ? _editingLeftPath : _editingRemotePath;
+    if (!editing) return;
+    setState(() {
+      if (isLeft) {
+        _editingLeftPath = false;
+        _leftRemotePathController.text = _leftRemotePath;
+      } else {
+        _editingRemotePath = false;
+        _remotePathController.text = _remotePath;
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -233,9 +405,19 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
         widget.tab.initialPath ?? server?.fileManagementInitialPath ?? '.';
     _favoritePaths = decodeStringList(server?.fileManagementFavorites);
     _leftRemotePathController = TextEditingController(text: _leftRemotePath);
-    _leftRemotePathFocusNode = FocusNode();
+    _leftRemotePathFocusNode = FocusNode()
+      ..addListener(() {
+        if (!_leftRemotePathFocusNode.hasFocus && _editingLeftPath && mounted) {
+          _endPathEdit(_FileSide.left);
+        }
+      });
     _remotePathController = TextEditingController(text: _remotePath);
-    _remotePathFocusNode = FocusNode();
+    _remotePathFocusNode = FocusNode()
+      ..addListener(() {
+        if (!_remotePathFocusNode.hasFocus && _editingRemotePath && mounted) {
+          _endPathEdit(_FileSide.remote);
+        }
+      });
     _shortcutFocusNode = FocusNode(debugLabel: 'file-management-shortcuts');
     _leftSearchController = TextEditingController();
     _rightSearchController = TextEditingController();
@@ -361,6 +543,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
         setState(() {
           _leftRemotePath = absolutePath;
           _leftRemoteEntries = entries;
+          _invalidateLeftDisplayCache();
           _leftRemoteSymlinkPaths
             ..clear()
             ..addAll(symlinkPaths);
@@ -413,6 +596,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       setState(() {
         _leftServerId = null;
         _leftRemoteEntries = const [];
+        _invalidateLeftDisplayCache();
         _leftRemoteSymlinkPaths.clear();
         _selectedLeftPaths = {};
         _leftAnchorIndex = null;
@@ -435,6 +619,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       _leftRemotePath = '.';
       _leftRemotePathController.text = _leftRemotePath;
       _leftRemoteEntries = const [];
+      _invalidateLeftDisplayCache();
       _leftRemoteSymlinkPaths.clear();
       _selectedLeftPaths = {};
       _leftAnchorIndex = null;
@@ -506,6 +691,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
         setState(() {
           _remotePath = absolutePath;
           _remoteEntries = entries;
+          _invalidateRemoteDisplayCache();
           _remoteSymlinkPaths
             ..clear()
             ..addAll(symlinkPaths);
@@ -542,6 +728,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
     _pushRemoteHistory();
     setState(() {
       _remotePath = destination;
+      _editingRemotePath = false;
       _selectedRemotePaths = {};
       _remoteAnchorIndex = null;
       _focusedSide = _FileSide.remote;
@@ -556,6 +743,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
     _pushLeftHistory();
     setState(() {
       _leftRemotePath = destination;
+      _editingLeftPath = false;
       _selectedLeftPaths = {};
       _leftAnchorIndex = null;
       _focusedSide = _FileSide.left;
@@ -797,10 +985,12 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
         _leftSearchOpen = opening;
         if (!opening) _leftSearchController.clear();
         _leftAnchorIndex = null;
+        _invalidateLeftDisplayCache();
       } else {
         _rightSearchOpen = opening;
         if (!opening) _rightSearchController.clear();
         _remoteAnchorIndex = null;
+        _invalidateRemoteDisplayCache();
       }
     });
     if (opening) {
@@ -808,6 +998,8 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) node.requestFocus();
       });
+    } else {
+      _requestShortcutFocus();
     }
   }
 
@@ -840,10 +1032,13 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
     final isLocal = side == _FileSide.left;
     final controller = isLocal ? _leftSearchController : _rightSearchController;
     final focusNode = isLocal ? _leftSearchFocusNode : _rightSearchFocusNode;
+    final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: MaidKitSpace.md,
-        vertical: MaidKitSpace.sm,
+      padding: const EdgeInsets.fromLTRB(
+        MaidKitSpace.sm,
+        0,
+        MaidKitSpace.sm,
+        MaidKitSpace.xs,
       ),
       child: Focus(
         onKeyEvent: (node, event) {
@@ -854,38 +1049,62 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
           }
           return KeyEventResult.ignored;
         },
-        child: TextField(
-          controller: controller,
-          focusNode: focusNode,
-          style: Theme.of(context).textTheme.bodySmall,
-          textInputAction: TextInputAction.search,
-          onChanged: (_) => setState(() {
-            if (isLocal) {
-              _leftAnchorIndex = null;
-            } else {
-              _remoteAnchorIndex = null;
-            }
-          }),
-          decoration: InputDecoration(
-            hintText: 'fileManagerSearch'.tr(),
-            isDense: true,
-            prefixIcon: const Icon(Symbols.search, size: 16),
-            suffixIcon: controller.text.isEmpty
-                ? null
-                : IconButton(
-                    tooltip: 'fileManagerClearSearch'.tr(),
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(
-                      minWidth: 28,
-                      minHeight: 28,
+        child: SizedBox(
+          height: 30,
+          child: TextField(
+            controller: controller,
+            focusNode: focusNode,
+            style: Theme.of(context).textTheme.bodySmall,
+            textInputAction: TextInputAction.search,
+            onChanged: (_) => setState(() {
+              if (isLocal) {
+                _leftAnchorIndex = null;
+                _invalidateLeftDisplayCache();
+              } else {
+                _remoteAnchorIndex = null;
+                _invalidateRemoteDisplayCache();
+              }
+            }),
+            decoration: InputDecoration(
+              hintText: 'fileManagerSearch'.tr(),
+              isDense: true,
+              filled: true,
+              fillColor: scheme.surfaceContainerHigh.withValues(alpha: 0.6),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+                borderSide: BorderSide.none,
+              ),
+              prefixIcon: const Icon(Symbols.search, size: 15),
+              prefixIconConstraints: const BoxConstraints(
+                minWidth: 30,
+                minHeight: 30,
+              ),
+              suffixIcon: controller.text.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'fileManagerClearSearch'.tr(),
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 26,
+                        minHeight: 26,
+                      ),
+                      icon: const Icon(Symbols.close, size: 15),
+                      onPressed: () => setState(() {
+                        controller.clear();
+                        if (isLocal) {
+                          _leftAnchorIndex = null;
+                          _invalidateLeftDisplayCache();
+                        } else {
+                          _remoteAnchorIndex = null;
+                          _invalidateRemoteDisplayCache();
+                        }
+                      }),
                     ),
-                    icon: const Icon(Symbols.close, size: 16),
-                    onPressed: () => setState(() => controller.clear()),
-                  ),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 8,
-              vertical: 6,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: MaidKitSpace.sm,
+                vertical: 6,
+              ),
             ),
           ),
         ),
@@ -898,8 +1117,23 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
     final open = isLocal ? _leftSearchOpen : _rightSearchOpen;
     return _paneIconButton(
       tooltip: open ? 'fileManagerCloseSearch'.tr() : 'fileManagerSearch'.tr(),
-      icon: open ? Symbols.close : Symbols.search,
+      icon: Symbols.search,
+      active: open,
       onPressed: () => _toggleSearch(side),
+    );
+  }
+
+  Widget _hiddenFilesToggle(_FileSide side) {
+    final showHidden = side == _FileSide.left
+        ? _showHiddenLeft
+        : _showHiddenRemote;
+    return _paneIconButton(
+      tooltip: showHidden
+          ? 'fileManagerHideHidden'.tr()
+          : 'fileManagerShowHidden'.tr(),
+      icon: showHidden ? Symbols.visibility : Symbols.visibility_off,
+      active: showHidden,
+      onPressed: () => _toggleHiddenFiles(side),
     );
   }
 
@@ -1351,6 +1585,8 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
     int serverId,
     SSHClient? owner,
   ) async {
+    final factory = widget.fileClientFactory;
+    if (factory != null) return factory(serverId);
     if (owner == null && !kIsWeb) {
       throw const ServerConnectionRequiredException();
     }
@@ -2985,18 +3221,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
 
   void _focusPathBar() {
     final focusLeft = _focusedSide == _FileSide.left && _leftIsRemote;
-    final node = focusLeft ? _leftRemotePathFocusNode : _remotePathFocusNode;
-    final controller = focusLeft
-        ? _leftRemotePathController
-        : _remotePathController;
-    node.requestFocus();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      controller.selection = TextSelection(
-        baseOffset: 0,
-        extentOffset: controller.text.length,
-      );
-    });
+    _beginPathEdit(focusLeft ? _FileSide.left : _FileSide.remote);
   }
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
@@ -3038,6 +3263,10 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       }
       if (logical == LogicalKeyboardKey.keyL) {
         _focusPathBar();
+        return KeyEventResult.handled;
+      }
+      if (isShift && logical == LogicalKeyboardKey.period) {
+        _toggleHiddenFiles(_focusedSide ?? _FileSide.remote);
         return KeyEventResult.handled;
       }
       if (logical == LogicalKeyboardKey.arrowUp) {
@@ -3109,23 +3338,26 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final pathTextStyle = Theme.of(context).textTheme.bodyMedium?.copyWith(
-      fontFamily: MaidKitFonts.mono,
-      color: scheme.onSurfaceVariant,
-    );
+    final pathTextStyle = Theme.of(context).textTheme.bodySmall
+        ?.copyWith(fontFamily: MaidKitFonts.mono, color: scheme.onSurface);
     // The left pane exists only once another server is chosen; with one server
     // this tab is a single-pane browser.
     final leftPane = _leftIsRemote ? _buildLeftRemotePane(pathTextStyle) : null;
-    final remoteSelectedBytes = _remoteEntries
-        .where(
-          (e) => _selectedRemotePaths.contains(
-            _joinRemotePath(_remotePath, e.filename),
-          ),
-        )
-        .fold<int>(0, (sum, e) => sum + (e.attr.size ?? 0));
+    final displayedRemote = _displayedRemoteEntries;
+    final remoteSelectedBytes = _selectedRemotePaths.isEmpty
+        ? 0
+        : _remoteEntries
+              .where(
+                (e) => _selectedRemotePaths.contains(
+                  _joinRemotePath(_remotePath, e.filename),
+                ),
+              )
+              .fold<int>(0, (sum, e) => sum + (e.attr.size ?? 0));
+    final rightQuery = _rightSearchController.text.trim();
 
     final remotePane = _FilePane(
       title: _serverRecord()?.name ?? widget.tab.serverName,
+      showServerBadge: _leftIsRemote,
       path: _remotePath,
       pathTextStyle: pathTextStyle,
       searchInput: _rightSearchOpen ? _searchInput(_FileSide.remote) : null,
@@ -3139,46 +3371,41 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       onGoUp: _goUpRemote,
       onSwitchServer: _chooseLeftServer,
       totalItems: _remoteEntries.length,
+      hiddenCount: _showHiddenRemote || rightQuery.isNotEmpty
+          ? 0
+          : _hiddenRemoteCount,
+      onToggleHidden: () => _toggleHiddenFiles(_FileSide.remote),
       selectedCount: _selectedRemotePaths.length,
       selectedBytes: remoteSelectedBytes,
-      searchQuery: _rightSearchController.text.trim(),
-      filteredCount: _displayedRemoteEntries.length,
-      pathInput: TextField(
+      searchQuery: rightQuery,
+      filteredCount: displayedRemote.length,
+      pathInput: _BreadcrumbPathBar(
+        path: _remotePath,
+        editing: _editingRemotePath,
         controller: _remotePathController,
         focusNode: _remotePathFocusNode,
-        style: pathTextStyle,
-        maxLines: 1,
-        textInputAction: TextInputAction.go,
-        onTap: () {
-          _focusSide(_FileSide.remote);
-          _remotePathController.selection = TextSelection(
-            baseOffset: 0,
-            extentOffset: _remotePathController.text.length,
-          );
+        textStyle: pathTextStyle,
+        onBeginEdit: () => _beginPathEdit(_FileSide.remote),
+        onCancelEdit: () {
+          _endPathEdit(_FileSide.remote);
+          _requestShortcutFocus();
         },
-        onSubmitted: _navigateRemote,
-        decoration: InputDecoration(
-          hintText: 'fileManagerRemotePath'.tr(),
-          isDense: true,
-          filled: true,
-          fillColor: scheme.surfaceContainerHigh.withValues(alpha: 0.5),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(MaidKitRadius.sm),
-            borderSide: BorderSide.none,
-          ),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: MaidKitSpace.sm,
-            vertical: MaidKitSpace.xs,
-          ),
-        ),
+        onNavigate: _navigateRemote,
       ),
       onCopyPath: _copyRemotePath,
       onOpenTerminal: _openTerminalHere,
       onRefresh: _refreshRemote,
       onFocus: () => _focusSide(_FileSide.remote),
       loading: _loadingRemote,
+      hasEntries: _remoteEntries.isNotEmpty,
       error: _remoteError,
       clipboardHint: _clipboardHint(_FileSide.remote),
+      onPasteClipboard: _clipboard != null && !_busy
+          ? () => _pasteInto(_FileSide.remote)
+          : null,
+      onClearClipboard: _clipboard != null
+          ? () => setState(() => _clipboard = null)
+          : null,
       aboveList: _favoritePaths.isEmpty ? null : _favoritePathsPanel(),
       backgroundMenu: () => _paneBackgroundMenu(_FileSide.remote),
       canAcceptDrop: (data) => data.side == _FileSide.left,
@@ -3191,6 +3418,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       onAcceptDrop: (data) => _handleInternalDrop(data, _FileSide.remote),
       headerActions: [
         _searchToggle(_FileSide.remote),
+        _hiddenFilesToggle(_FileSide.remote),
         _favoriteToggleButton(),
         _paneIconButton(
           tooltip: 'fileManagerCreateFolder'.tr(),
@@ -3200,15 +3428,27 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       ],
       onPointerDown: (event) => _handlePanePointerDown(event, _FileSide.remote),
       child: _RemoteFileList(
-        entries: _displayedRemoteEntries,
-        expandHidden: _rightSearchController.text.trim().isNotEmpty,
+        entries: displayedRemote,
         symbolicLinkPaths: _remoteSymlinkPaths,
         scrollController: _rightRemoteListController,
         canGoUp: _remotePath != '/',
         onGoUp: _goUpRemote,
-        emptyMessage: _rightSearchController.text.trim().isEmpty
+        loading: _loadingRemote,
+        focused: _focusedSide == _FileSide.remote,
+        enableDrag: _leftIsRemote,
+        sortColumn: _remoteSortColumn,
+        sortAscending: _remoteSortAscending,
+        onToggleSort: (col) => _toggleSort(_FileSide.remote, col),
+        isSearchFiltered: rightQuery.isNotEmpty,
+        onClearSearch: rightQuery.isEmpty
             ? null
-            : 'fileManagerNoMatches'.tr(),
+            : () {
+                setState(() {
+                  _rightSearchController.clear();
+                  _remoteAnchorIndex = null;
+                  _invalidateRemoteDisplayCache();
+                });
+              },
         currentPath: _remotePath,
         selectedPaths: _selectedRemotePaths,
         cutPaths: _cutPathsFor(_FileSide.remote),
@@ -3363,23 +3603,27 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
   }
 
   Widget _buildLeftRemotePane(TextStyle? pathTextStyle) {
-    final scheme = Theme.of(context).colorScheme;
     final serverName =
         (ref.read(serversProvider).asData?.value ?? const <Server>[])
             .where((server) => server.id == _leftServerId)
             .firstOrNull
             ?.name ??
         'fileManagerAnotherServer'.tr();
-    final leftSelectedBytes = _leftRemoteEntries
-        .where(
-          (e) => _selectedLeftPaths.contains(
-            _joinRemotePath(_leftRemotePath, e.filename),
-          ),
-        )
-        .fold<int>(0, (sum, e) => sum + (e.attr.size ?? 0));
+    final displayedLeft = _displayedLeftRemoteEntries;
+    final leftSelectedBytes = _selectedLeftPaths.isEmpty
+        ? 0
+        : _leftRemoteEntries
+              .where(
+                (e) => _selectedLeftPaths.contains(
+                  _joinRemotePath(_leftRemotePath, e.filename),
+                ),
+              )
+              .fold<int>(0, (sum, e) => sum + (e.attr.size ?? 0));
+    final leftQuery = _leftSearchController.text.trim();
 
     return _FilePane(
       title: serverName,
+      showServerBadge: true,
       path: _leftRemotePath,
       pathTextStyle: pathTextStyle,
       searchInput: _leftSearchOpen ? _searchInput(_FileSide.left) : null,
@@ -3401,44 +3645,39 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       },
       onSwitchServer: _chooseLeftServer,
       totalItems: _leftRemoteEntries.length,
+      hiddenCount: _showHiddenLeft || leftQuery.isNotEmpty
+          ? 0
+          : _hiddenLeftCount,
+      onToggleHidden: () => _toggleHiddenFiles(_FileSide.left),
       selectedCount: _selectedLeftPaths.length,
       selectedBytes: leftSelectedBytes,
-      searchQuery: _leftSearchController.text.trim(),
-      filteredCount: _displayedLeftRemoteEntries.length,
-      pathInput: TextField(
+      searchQuery: leftQuery,
+      filteredCount: displayedLeft.length,
+      pathInput: _BreadcrumbPathBar(
+        path: _leftRemotePath,
+        editing: _editingLeftPath,
         controller: _leftRemotePathController,
         focusNode: _leftRemotePathFocusNode,
-        style: pathTextStyle,
-        maxLines: 1,
-        textInputAction: TextInputAction.go,
-        onTap: () {
-          _focusSide(_FileSide.left);
-          _leftRemotePathController.selection = TextSelection(
-            baseOffset: 0,
-            extentOffset: _leftRemotePathController.text.length,
-          );
+        textStyle: pathTextStyle,
+        onBeginEdit: () => _beginPathEdit(_FileSide.left),
+        onCancelEdit: () {
+          _endPathEdit(_FileSide.left);
+          _requestShortcutFocus();
         },
-        onSubmitted: _navigateLeftRemote,
-        decoration: InputDecoration(
-          hintText: 'fileManagerRemotePath'.tr(),
-          isDense: true,
-          filled: true,
-          fillColor: scheme.surfaceContainerHigh.withValues(alpha: 0.5),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(MaidKitRadius.sm),
-            borderSide: BorderSide.none,
-          ),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: MaidKitSpace.sm,
-            vertical: MaidKitSpace.xs,
-          ),
-        ),
+        onNavigate: _navigateLeftRemote,
       ),
       onRefresh: _refreshLeftRemote,
       onFocus: () => _focusSide(_FileSide.left),
       loading: _loadingLeftRemote,
+      hasEntries: _leftRemoteEntries.isNotEmpty,
       error: _leftRemoteError,
       clipboardHint: _clipboardHint(_FileSide.left),
+      onPasteClipboard: _clipboard != null && !_busy
+          ? () => _pasteInto(_FileSide.left)
+          : null,
+      onClearClipboard: _clipboard != null
+          ? () => setState(() => _clipboard = null)
+          : null,
       backgroundMenu: () => _paneBackgroundMenu(_FileSide.left),
       canAcceptDrop: (data) => data.side == _FileSide.remote,
       onDragEntered: () => setState(() => _dropTargetSide = _FileSide.left),
@@ -3450,6 +3689,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       onAcceptDrop: (data) => _handleInternalDrop(data, _FileSide.left),
       headerActions: [
         _searchToggle(_FileSide.left),
+        _hiddenFilesToggle(_FileSide.left),
         _paneIconButton(
           tooltip: 'fileManagerCreateFolder'.tr(),
           icon: Symbols.create_new_folder,
@@ -3458,8 +3698,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       ],
       onPointerDown: (event) => _handlePanePointerDown(event, _FileSide.left),
       child: _RemoteFileList(
-        entries: _displayedLeftRemoteEntries,
-        expandHidden: _leftSearchController.text.trim().isNotEmpty,
+        entries: displayedLeft,
         symbolicLinkPaths: _leftRemoteSymlinkPaths,
         scrollController: _leftRemoteListController,
         canGoUp: _leftRemotePath != '/',
@@ -3472,9 +3711,22 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
           });
           await _refreshLeftRemote();
         },
-        emptyMessage: _leftSearchController.text.trim().isEmpty
+        loading: _loadingLeftRemote,
+        focused: _focusedSide == _FileSide.left,
+        enableDrag: true,
+        sortColumn: _leftSortColumn,
+        sortAscending: _leftSortAscending,
+        onToggleSort: (col) => _toggleSort(_FileSide.left, col),
+        isSearchFiltered: leftQuery.isNotEmpty,
+        onClearSearch: leftQuery.isEmpty
             ? null
-            : 'fileManagerNoMatches'.tr(),
+            : () {
+                setState(() {
+                  _leftSearchController.clear();
+                  _leftAnchorIndex = null;
+                  _invalidateLeftDisplayCache();
+                });
+              },
         currentPath: _leftRemotePath,
         selectedPaths: _selectedLeftPaths,
         cutPaths: _cutPathsFor(_FileSide.left),
@@ -3494,7 +3746,9 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
           });
           await _refreshLeftRemote();
         },
-        onEdit: (_) {},
+        onEdit: (entry) {
+          if (entry.attr.isFile) unawaited(_editLeft(entry));
+        },
         dragDataFor: _dragDataForLeft,
         onContextPrepare: _ensureLeftContextSelection,
         menuProvider: _leftEntryMenu,
@@ -3563,63 +3817,93 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
   }
 
   Widget _favoritePathsPanel() {
-    return ExpansionTile(
-      initiallyExpanded: true,
-      dense: true,
-      minTileHeight: _kFileRowExtent,
-      tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-      childrenPadding: EdgeInsets.zero,
-      shape: const Border(),
-      collapsedShape: const Border(),
-      title: Row(
-        children: [
-          Icon(
-            Symbols.folder_special,
-            size: 20,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              'fileManagerFavoritePaths'.tr(
-                args: [_favoritePaths.length.toString()],
-              ),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ),
-        ],
-      ),
-      children: [
-        for (final path in _favoritePaths)
-          ListTile(
-            dense: true,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-            title: Row(
-              children: [
-                Icon(
-                  Symbols.star,
-                  size: 20,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    path,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return SizedBox(
+      height: 32,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(
+          MaidKitSpace.sm,
+          0,
+          MaidKitSpace.sm,
+          MaidKitSpace.xs,
+        ),
+        itemCount: _favoritePaths.length,
+        separatorBuilder: (_, _) => const SizedBox(width: MaidKitSpace.xs),
+        itemBuilder: (context, index) {
+          final path = _favoritePaths[index];
+          final active = path == _remotePath;
+          final label = path == '/'
+              ? '/'
+              : path.split('/').where((s) => s.isNotEmpty).lastOrNull ?? path;
+          return Tooltip(
+            message: path,
+            child: Material(
+              color: active
+                  ? scheme.secondaryContainer.withValues(alpha: 0.75)
+                  : scheme.surfaceContainerHigh.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+                onTap: () => _navigateFavorite(path),
+                child: Padding(
+                  padding: const EdgeInsets.only(
+                    left: MaidKitSpace.sm,
+                    right: MaidKitSpace.xs,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Symbols.star,
+                        size: 13,
+                        color: active
+                            ? scheme.onSecondaryContainer
+                            : scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: MaidKitSpace.xs),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 160),
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: active
+                                ? scheme.onSecondaryContainer
+                                : scheme.onSurface,
+                            fontWeight: active ? FontWeight.w600 : null,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+                        onTap: () => _toggleFavoritePath(path),
+                        child: Padding(
+                          padding: const EdgeInsets.all(2),
+                          child: Icon(
+                            Symbols.close,
+                            size: 12,
+                            color: active
+                                ? scheme.onSecondaryContainer.withValues(
+                                    alpha: 0.75,
+                                  )
+                                : scheme.onSurfaceVariant.withValues(
+                                    alpha: 0.75,
+                                  ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
+              ),
             ),
-            onTap: () => _navigateFavorite(path),
-            trailing: IconButton(
-              tooltip: 'fileManagerRemoveFavorite'.tr(),
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Symbols.delete, size: 18),
-              onPressed: () => _toggleFavoritePath(path),
-            ),
-          ),
-      ],
+          );
+        },
+      ),
     );
   }
 
@@ -3630,6 +3914,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
           ? 'fileManagerRemoveFavorite'.tr()
           : 'fileManagerAddFavorite'.tr(),
       icon: favorite ? Symbols.star : Symbols.star_border,
+      active: favorite,
       onPressed: () => _toggleFavoritePath(_remotePath),
     );
   }
@@ -3807,6 +4092,216 @@ class _FilePaneDivider extends StatelessWidget {
 
 enum _FilePaneAction { copyPath, openTerminal, switchServer }
 
+/// Interactive breadcrumb bar that switches inline to a monospace path input
+/// when clicked or focused via Cmd/Ctrl+L.
+class _BreadcrumbPathBar extends StatelessWidget {
+  const _BreadcrumbPathBar({
+    required this.path,
+    required this.editing,
+    required this.controller,
+    required this.focusNode,
+    required this.textStyle,
+    required this.onBeginEdit,
+    required this.onCancelEdit,
+    required this.onNavigate,
+  });
+
+  final String path;
+  final bool editing;
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final TextStyle? textStyle;
+  final VoidCallback onBeginEdit;
+  final VoidCallback onCancelEdit;
+  final Future<void> Function(String path) onNavigate;
+
+  List<({String label, String fullPath})> _segments() {
+    final trimmed = path.trim();
+    if (trimmed.isEmpty || trimmed == '.') {
+      return [(label: trimmed.isEmpty ? '/' : trimmed, fullPath: trimmed)];
+    }
+    if (!trimmed.startsWith('/')) {
+      return [(label: trimmed, fullPath: trimmed)];
+    }
+    final parts = trimmed.split('/').where((part) => part.isNotEmpty).toList();
+    final result = <({String label, String fullPath})>[
+      (label: '/', fullPath: '/'),
+    ];
+    final buffer = StringBuffer();
+    for (final part in parts) {
+      buffer
+        ..write('/')
+        ..write(part);
+      result.add((label: part, fullPath: buffer.toString()));
+    }
+    return result;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    if (editing) {
+      return Focus(
+        onKeyEvent: (_, event) {
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.escape) {
+            onCancelEdit();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: SizedBox(
+          height: 28,
+          child: TextField(
+            controller: controller,
+            focusNode: focusNode,
+            style: textStyle,
+            maxLines: 1,
+            textInputAction: TextInputAction.go,
+            onSubmitted: (value) => unawaited(onNavigate(value)),
+            decoration: InputDecoration(
+              hintText: 'fileManagerRemotePath'.tr(),
+              isDense: true,
+              filled: true,
+              fillColor: scheme.surfaceContainerHigh.withValues(alpha: 0.75),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+                borderSide: BorderSide(
+                  color: scheme.primary.withValues(alpha: 0.6),
+                ),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+                borderSide: BorderSide(color: scheme.primary, width: 1.2),
+              ),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: MaidKitSpace.sm,
+                vertical: 5,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final segments = _segments();
+    return Container(
+      height: 28,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onBeginEdit,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                reverse: true,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: MaidKitSpace.xs,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var i = 0; i < segments.length; i++) ...[
+                      if (i > 0)
+                        Icon(
+                          Symbols.chevron_right,
+                          size: 14,
+                          color: scheme.onSurfaceVariant.withValues(alpha: 0.5),
+                        ),
+                      _BreadcrumbSegmentButton(
+                        label: segments[i].label,
+                        isCurrent: i == segments.length - 1,
+                        textStyle: textStyle,
+                        onTap: i == segments.length - 1
+                            ? onBeginEdit
+                            : () => unawaited(onNavigate(segments[i].fullPath)),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Tooltip(
+            message: 'fileManagerEditPath'.tr(),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+              onTap: onBeginEdit,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                child: Icon(
+                  Symbols.edit,
+                  size: 13,
+                  color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BreadcrumbSegmentButton extends StatefulWidget {
+  const _BreadcrumbSegmentButton({
+    required this.label,
+    required this.isCurrent,
+    required this.textStyle,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool isCurrent;
+  final TextStyle? textStyle;
+  final VoidCallback onTap;
+
+  @override
+  State<_BreadcrumbSegmentButton> createState() =>
+      _BreadcrumbSegmentButtonState();
+}
+
+class _BreadcrumbSegmentButtonState extends State<_BreadcrumbSegmentButton> {
+  var _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+          decoration: BoxDecoration(
+            color: _hovered
+                ? scheme.onSurface.withValues(alpha: 0.08)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+          ),
+          child: Text(
+            widget.label,
+            style: widget.textStyle?.copyWith(
+              color: widget.isCurrent
+                  ? scheme.onSurface
+                  : scheme.onSurfaceVariant,
+              fontWeight: widget.isCurrent ? FontWeight.w600 : FontWeight.w400,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _FilePane extends StatelessWidget {
   const _FilePane({
     required this.title,
@@ -3826,12 +4321,16 @@ class _FilePane extends StatelessWidget {
     required this.onDragExited,
     required this.onAcceptDrop,
     required this.child,
+    this.showServerBadge = false,
+    this.hasEntries = false,
     this.canGoBack = false,
     this.onGoBack,
     this.canGoForward = false,
     this.onGoForward,
     this.onSwitchServer,
     this.totalItems = 0,
+    this.hiddenCount = 0,
+    this.onToggleHidden,
     this.selectedCount = 0,
     this.selectedBytes = 0,
     this.searchQuery = '',
@@ -3842,11 +4341,14 @@ class _FilePane extends StatelessWidget {
     this.onOpenTerminal,
     this.aboveList,
     this.clipboardHint,
+    this.onPasteClipboard,
+    this.onClearClipboard,
     this.onPointerDown,
     this.headerActions = const [],
   });
 
   final String title;
+  final bool showServerBadge;
   final String path;
   final TextStyle? pathTextStyle;
   final bool focused;
@@ -3861,6 +4363,7 @@ class _FilePane extends StatelessWidget {
   final VoidCallback? onSwitchServer;
   final VoidCallback onFocus;
   final bool loading;
+  final bool hasEntries;
   final String? error;
   final Menu Function() backgroundMenu;
   final bool Function(_FileDragData data) canAcceptDrop;
@@ -3869,6 +4372,8 @@ class _FilePane extends StatelessWidget {
   final Future<void> Function(_FileDragData data) onAcceptDrop;
   final Widget child;
   final int totalItems;
+  final int hiddenCount;
+  final VoidCallback? onToggleHidden;
   final int selectedCount;
   final int selectedBytes;
   final String searchQuery;
@@ -3879,6 +4384,8 @@ class _FilePane extends StatelessWidget {
   final Future<void> Function()? onOpenTerminal;
   final Widget? aboveList;
   final String? clipboardHint;
+  final VoidCallback? onPasteClipboard;
+  final VoidCallback? onClearClipboard;
   final void Function(PointerDownEvent event)? onPointerDown;
   final List<Widget> headerActions;
 
@@ -3901,7 +4408,14 @@ class _FilePane extends StatelessWidget {
     }
 
     return Listener(
-      onPointerDown: onPointerDown,
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (event) {
+        onPointerDown?.call(event);
+        if (event.buttons != kBackMouseButton &&
+            event.buttons != kForwardMouseButton) {
+          onFocus();
+        }
+      },
       child: ContextMenuWidget(
         desktopMenuWidgetBuilder: maidKitDesktopMenuWidgetBuilder,
         menuProvider: (_) => backgroundMenu(),
@@ -3915,187 +4429,454 @@ class _FilePane extends StatelessWidget {
           onAcceptWithDetails: (details) => onAcceptDrop(details.data),
           builder: (context, candidate, rejected) {
             final highlighted = dropHighlighted || candidate.isNotEmpty;
-            return GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onFocus,
-              child: ColoredBox(
-                color: highlighted
-                    ? scheme.primary.withValues(alpha: 0.08)
-                    : Colors.transparent,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // Single compact toolbar row: Navigation + Path + Primary Tools
-                    Container(
-                      height: 38,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: MaidKitSpace.xs,
-                      ),
-                      child: Row(
-                        children: [
-                          if (onGoBack != null)
-                            _paneIconButton(
-                              tooltip: 'commonBack'.tr(),
-                              icon: Symbols.arrow_back,
-                              onPressed: canGoBack ? onGoBack : null,
+            return ColoredBox(
+              color: highlighted
+                  ? scheme.primary.withValues(alpha: 0.08)
+                  : Colors.transparent,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Single compact toolbar row: Navigation + Breadcrumb/Path + Tools
+                  Container(
+                    height: 40,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: MaidKitSpace.sm,
+                    ),
+                    child: Row(
+                      children: [
+                        if (showServerBadge) ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: MaidKitSpace.sm,
+                              vertical: 3,
                             ),
-                          if (onGoForward != null)
-                            _paneIconButton(
-                              tooltip: 'commonForward'.tr(),
-                              icon: Symbols.arrow_forward,
-                              onPressed: canGoForward ? onGoForward : null,
+                            decoration: BoxDecoration(
+                              color: focused
+                                  ? scheme.secondaryContainer.withValues(
+                                      alpha: 0.75,
+                                    )
+                                  : scheme.surfaceContainerHigh.withValues(
+                                      alpha: 0.6,
+                                    ),
+                              borderRadius: BorderRadius.circular(
+                                MaidKitRadius.xs,
+                              ),
                             ),
-                          _paneIconButton(
-                            tooltip: 'fileManagerGoUp'.tr(),
-                            icon: Symbols.arrow_upward,
-                            onPressed: canGoUp ? onGoUp : null,
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 110),
+                              child: Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: focused
+                                      ? scheme.onSecondaryContainer
+                                      : scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
                           ),
                           const SizedBox(width: MaidKitSpace.xs),
-                          Expanded(
-                            child:
-                                pathInput ??
-                                Text(
-                                  path,
+                        ],
+                        if (onGoBack != null)
+                          _paneIconButton(
+                            tooltip: 'commonBack'.tr(),
+                            icon: Symbols.arrow_back,
+                            onPressed: canGoBack ? onGoBack : null,
+                          ),
+                        if (onGoForward != null)
+                          _paneIconButton(
+                            tooltip: 'commonForward'.tr(),
+                            icon: Symbols.arrow_forward,
+                            onPressed: canGoForward ? onGoForward : null,
+                          ),
+                        _paneIconButton(
+                          tooltip: 'fileManagerGoUp'.tr(),
+                          icon: Symbols.arrow_upward,
+                          onPressed: canGoUp ? onGoUp : null,
+                        ),
+                        const SizedBox(width: MaidKitSpace.xs),
+                        Expanded(
+                          child:
+                              pathInput ??
+                              Text(
+                                path,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: pathTextStyle,
+                              ),
+                        ),
+                        const SizedBox(width: MaidKitSpace.xs),
+                        ...headerActions,
+                        _paneIconButton(
+                          tooltip: 'commonRefresh'.tr(),
+                          icon: Symbols.refresh,
+                          onPressed: loading ? null : onRefresh,
+                        ),
+                        if (onCopyPath != null ||
+                            onOpenTerminal != null ||
+                            onSwitchServer != null)
+                          PopupMenuButton<_FilePaneAction>(
+                            tooltip: 'commonMore'.tr(),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 30,
+                              minHeight: 30,
+                            ),
+                            icon: const Icon(Symbols.more_vert, size: 17),
+                            onSelected: (action) {
+                              switch (action) {
+                                case _FilePaneAction.copyPath:
+                                  onCopyPath?.call();
+                                case _FilePaneAction.openTerminal:
+                                  onOpenTerminal?.call();
+                                case _FilePaneAction.switchServer:
+                                  onSwitchServer?.call();
+                              }
+                            },
+                            itemBuilder: (context) => [
+                              if (onCopyPath != null)
+                                PopupMenuItem(
+                                  value: _FilePaneAction.copyPath,
+                                  child: ListTile(
+                                    dense: true,
+                                    leading: const Icon(
+                                      Symbols.content_copy,
+                                      size: 18,
+                                    ),
+                                    title: Text(
+                                      'fileManagerCopyRemotePath'.tr(),
+                                    ),
+                                  ),
+                                ),
+                              if (onOpenTerminal != null)
+                                PopupMenuItem(
+                                  value: _FilePaneAction.openTerminal,
+                                  child: ListTile(
+                                    dense: true,
+                                    leading: const Icon(
+                                      Symbols.terminal,
+                                      size: 18,
+                                    ),
+                                    title: Text(
+                                      'fileManagerOpenTerminalHere'.tr(),
+                                    ),
+                                  ),
+                                ),
+                              if (onSwitchServer != null)
+                                PopupMenuItem(
+                                  value: _FilePaneAction.switchServer,
+                                  child: ListTile(
+                                    dense: true,
+                                    leading: const Icon(
+                                      Symbols.swap_horiz,
+                                      size: 18,
+                                    ),
+                                    title: Text(
+                                      'fileManagerUseAnotherServer'.tr(),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+                  ?searchInput,
+                  ?aboveList,
+                  Expanded(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (loading && !hasEntries)
+                          const Center(
+                            child: SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          )
+                        else if (error != null)
+                          MaidKitEmptyState(
+                            compact: true,
+                            icon: Symbols.error_outline,
+                            iconColor: scheme.error,
+                            title: 'fileManagerLoadFailed'.tr(),
+                            description: error!,
+                            action: FilledButton.tonal(
+                              onPressed: onRefresh,
+                              child: Text('commonRetry'.tr()),
+                            ),
+                          )
+                        else
+                          child,
+                        if (loading && hasEntries)
+                          const Positioned(
+                            top: 0,
+                            left: 0,
+                            right: 0,
+                            child: LinearProgressIndicator(minHeight: 2),
+                          ),
+                      ],
+                    ),
+                  ),
+                  // Bottom status bar separated by surface tone.
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainer.withValues(alpha: 0.65),
+                    ),
+                    child: SizedBox(
+                      height: 28,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: MaidKitSpace.md,
+                        ),
+                        child: Row(
+                          children: [
+                            Text(
+                              statusSummary,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            if (hiddenCount > 0 && onToggleHidden != null) ...[
+                              const SizedBox(width: MaidKitSpace.xs),
+                              InkWell(
+                                borderRadius: BorderRadius.circular(
+                                  MaidKitRadius.xs,
+                                ),
+                                onTap: onToggleHidden,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 1,
+                                  ),
+                                  child: Text(
+                                    '· ${'fileManagerHiddenFiles'.tr(args: ['$hiddenCount'])}',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: scheme.onSurfaceVariant.withValues(
+                                        alpha: 0.8,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            if (clipboardHint != null) ...[
+                              const SizedBox(width: MaidKitSpace.sm),
+                              Flexible(
+                                child: Text(
+                                  '· $clipboardHint',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: pathTextStyle,
-                                ),
-                          ),
-                          const SizedBox(width: MaidKitSpace.xs),
-                          ...headerActions,
-                          _paneIconButton(
-                            tooltip: 'commonRefresh'.tr(),
-                            icon: Symbols.refresh,
-                            onPressed: loading ? null : onRefresh,
-                          ),
-                          if (onCopyPath != null ||
-                              onOpenTerminal != null ||
-                              onSwitchServer != null)
-                            PopupMenuButton<_FilePaneAction>(
-                              tooltip: 'commonMore'.tr(),
-                              padding: EdgeInsets.zero,
-                              icon: const Icon(Symbols.more_vert, size: 18),
-                              onSelected: (action) {
-                                switch (action) {
-                                  case _FilePaneAction.copyPath:
-                                    onCopyPath?.call();
-                                  case _FilePaneAction.openTerminal:
-                                    onOpenTerminal?.call();
-                                  case _FilePaneAction.switchServer:
-                                    onSwitchServer?.call();
-                                }
-                              },
-                              itemBuilder: (context) => [
-                                if (onCopyPath != null)
-                                  PopupMenuItem(
-                                    value: _FilePaneAction.copyPath,
-                                    child: ListTile(
-                                      dense: true,
-                                      leading: const Icon(
-                                        Symbols.content_copy,
-                                        size: 18,
-                                      ),
-                                      title: Text(
-                                        'fileManagerCopyRemotePath'.tr(),
-                                      ),
-                                    ),
-                                  ),
-                                if (onOpenTerminal != null)
-                                  PopupMenuItem(
-                                    value: _FilePaneAction.openTerminal,
-                                    child: ListTile(
-                                      dense: true,
-                                      leading: const Icon(
-                                        Symbols.terminal,
-                                        size: 18,
-                                      ),
-                                      title: Text(
-                                        'fileManagerOpenTerminalHere'.tr(),
-                                      ),
-                                    ),
-                                  ),
-                                if (onSwitchServer != null)
-                                  PopupMenuItem(
-                                    value: _FilePaneAction.switchServer,
-                                    child: ListTile(
-                                      dense: true,
-                                      leading: const Icon(
-                                        Symbols.swap_horiz,
-                                        size: 18,
-                                      ),
-                                      title: Text(
-                                        'fileManagerUseAnotherServer'.tr(),
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                        ],
-                      ),
-                    ),
-                    ?searchInput,
-                    ?aboveList,
-                    Expanded(
-                      child: loading
-                          ? const Center(child: CircularProgressIndicator())
-                          : error != null
-                          ? Center(
-                              child: Padding(
-                                padding: const EdgeInsets.all(16),
-                                child: Text(error!),
-                              ),
-                            )
-                          : child,
-                    ),
-                    // Bottom status bar matching terminal status baseline,
-                    // separated by surface tone rather than a divider.
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainer.withValues(alpha: 0.65),
-                      ),
-                      child: SizedBox(
-                        height: 30,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: MaidKitSpace.md,
-                          ),
-                          child: Row(
-                            children: [
-                              Text(
-                                statusSummary,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ),
-                              if (clipboardHint != null) ...[
-                                const SizedBox(width: MaidKitSpace.sm),
-                                Text(
-                                  '· $clipboardHint',
                                   style: theme.textTheme.labelSmall?.copyWith(
                                     color: scheme.primary,
                                     fontWeight: FontWeight.w500,
                                   ),
                                 ),
-                              ],
-                              const Spacer(),
-                              Text(
-                                'SFTP · UTF-8',
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: scheme.onSurfaceVariant.withValues(
-                                    alpha: 0.8,
+                              ),
+                              if (onPasteClipboard != null) ...[
+                                const SizedBox(width: MaidKitSpace.xs),
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(
+                                    MaidKitRadius.xs,
+                                  ),
+                                  onTap: onPasteClipboard,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5,
+                                      vertical: 1,
+                                    ),
+                                    child: Text(
+                                      'fileManagerPaste'.tr(),
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            color: scheme.primary,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                    ),
                                   ),
                                 ),
-                              ),
+                              ],
+                              if (onClearClipboard != null)
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(
+                                    MaidKitRadius.xs,
+                                  ),
+                                  onTap: onClearClipboard,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(2),
+                                    child: Icon(
+                                      Symbols.close,
+                                      size: 13,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
                             ],
-                          ),
+                            const Spacer(),
+                            Text(
+                              'SFTP · UTF-8',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: scheme.onSurfaceVariant.withValues(
+                                  alpha: 0.75,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             );
           },
+        ),
+      ),
+    );
+  }
+}
+
+const double _kSizeColumnWidth = 82.0;
+const double _kModifiedColumnWidth = 112.0;
+const double _kPermissionsColumnWidth = 84.0;
+const double _kShowModifiedBreakpoint = 520.0;
+const double _kShowPermissionsBreakpoint = 700.0;
+
+class _FileListHeader extends StatelessWidget {
+  const _FileListHeader({
+    required this.sortColumn,
+    required this.sortAscending,
+    required this.onToggleSort,
+    required this.showModified,
+    required this.showPermissions,
+  });
+
+  final _FileSortColumn sortColumn;
+  final bool sortAscending;
+  final ValueChanged<_FileSortColumn> onToggleSort;
+  final bool showModified;
+  final bool showPermissions;
+
+  Widget _columnButton(
+    BuildContext context, {
+    required String label,
+    required _FileSortColumn? column,
+    TextAlign align = TextAlign.left,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final active = column != null && sortColumn == column;
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: align == TextAlign.right
+          ? MainAxisAlignment.end
+          : MainAxisAlignment.start,
+      children: [
+        if (active && align == TextAlign.right) ...[
+          Icon(
+            sortAscending ? Symbols.arrow_upward : Symbols.arrow_downward,
+            size: 13,
+            color: scheme.primary,
+          ),
+          const SizedBox(width: 2),
+        ],
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: align,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: active ? scheme.onSurface : scheme.onSurfaceVariant,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+            ),
+          ),
+        ),
+        if (active && align == TextAlign.left) ...[
+          const SizedBox(width: 2),
+          Icon(
+            sortAscending ? Symbols.arrow_upward : Symbols.arrow_downward,
+            size: 13,
+            color: scheme.primary,
+          ),
+        ],
+      ],
+    );
+    if (column == null) return content;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onToggleSort(column),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: content,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainer.withValues(alpha: 0.45),
+      ),
+      child: SizedBox(
+        height: 28,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: MaidKitSpace.md),
+          child: Row(
+            children: [
+              // Align with the 18px icon + 10px gap inside _FileRow.
+              const SizedBox(width: 28),
+              Expanded(
+                child: _columnButton(
+                  context,
+                  label: 'fileManagerName'.tr(),
+                  column: _FileSortColumn.name,
+                ),
+              ),
+              const SizedBox(width: MaidKitSpace.sm),
+              SizedBox(
+                width: _kSizeColumnWidth,
+                child: _columnButton(
+                  context,
+                  label: 'fileManagerSize'.tr(),
+                  column: _FileSortColumn.size,
+                  align: TextAlign.right,
+                ),
+              ),
+              if (showModified) ...[
+                const SizedBox(width: MaidKitSpace.md),
+                SizedBox(
+                  width: _kModifiedColumnWidth,
+                  child: _columnButton(
+                    context,
+                    label: 'fileManagerModified'.tr(),
+                    column: _FileSortColumn.modified,
+                    align: TextAlign.right,
+                  ),
+                ),
+              ],
+              if (showPermissions) ...[
+                const SizedBox(width: MaidKitSpace.md),
+                SizedBox(
+                  width: _kPermissionsColumnWidth,
+                  child: _columnButton(
+                    context,
+                    label: 'fileManagerPermissions'.tr(),
+                    column: null,
+                    align: TextAlign.right,
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );
@@ -4115,11 +4896,17 @@ class _RemoteFileList extends StatelessWidget {
     required this.dragDataFor,
     required this.onContextPrepare,
     required this.menuProvider,
-    required this.expandHidden,
     required this.canGoUp,
     required this.onGoUp,
+    required this.loading,
+    required this.focused,
+    required this.enableDrag,
+    required this.sortColumn,
+    required this.sortAscending,
+    required this.onToggleSort,
+    required this.isSearchFiltered,
+    this.onClearSearch,
     this.scrollController,
-    this.emptyMessage,
   });
 
   final List<SftpName> entries;
@@ -4127,111 +4914,163 @@ class _RemoteFileList extends StatelessWidget {
   final Set<String> selectedPaths;
   final Set<String> cutPaths;
   final Set<String> symbolicLinkPaths;
-  final String? emptyMessage;
   final ScrollController? scrollController;
   final bool canGoUp;
   final Future<void> Function() onGoUp;
+  final bool loading;
+  final bool focused;
+  final bool enableDrag;
+  final _FileSortColumn sortColumn;
+  final bool sortAscending;
+  final ValueChanged<_FileSortColumn> onToggleSort;
+  final bool isSearchFiltered;
+  final VoidCallback? onClearSearch;
   final void Function(SftpName entry, int index) onTapEntry;
   final ValueChanged<SftpName> onOpen;
   final ValueChanged<SftpName> onEdit;
   final _FileDragData Function(SftpName entry) dragDataFor;
   final void Function(SftpName entry, int index) onContextPrepare;
   final Menu Function(SftpName entry, int index) menuProvider;
-  final bool expandHidden;
 
   @override
   Widget build(BuildContext context) {
-    final goUpRow = canGoUp
-        ? _ParentDirectoryRow(onGoUp: () => onGoUp())
-        : null;
-    if (entries.isEmpty) {
-      return Column(
-        children: [
-          ?goUpRow,
-          Expanded(
-            child: _EmptyPane(message: emptyMessage ?? 'This folder is empty.'),
-          ),
-        ],
-      );
-    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final showModified = constraints.maxWidth >= _kShowModifiedBreakpoint;
+        final showPermissions =
+            constraints.maxWidth >= _kShowPermissionsBreakpoint;
+        final isMobile = MediaQuery.sizeOf(context).width < 900;
+        final allowDrag = enableDrag && !isMobile;
 
-    final visibleIndices = <int>[];
-    final hiddenIndices = <int>[];
-    for (var index = 0; index < entries.length; index++) {
-      (_isHiddenFileName(entries[index].filename)
-              ? hiddenIndices
-              : visibleIndices)
-          .add(index);
-    }
+        final header = _FileListHeader(
+          sortColumn: sortColumn,
+          sortAscending: sortAscending,
+          onToggleSort: onToggleSort,
+          showModified: showModified,
+          showPermissions: showPermissions,
+        );
 
-    Widget buildRow(int index) {
-      final entry = entries[index];
-      final isDirectory = entry.attr.isDirectory;
-      final path = _joinRemotePath(currentPath, entry.filename);
-      final selected = selectedPaths.contains(path);
-      final dimmed = cutPaths.contains(path);
-      final dragData = dragDataFor(entry);
-      final isSymbolicLink = symbolicLinkPaths.contains(path);
-      return ContextMenuWidget(
-        desktopMenuWidgetBuilder: maidKitDesktopMenuWidgetBuilder,
-        menuProvider: (_) {
-          onContextPrepare(entry, index);
-          return menuProvider(entry, index);
-        },
-        child: _DraggableFileRow(
-          dragData: dragData,
-          icon: _fileIcon(entry.filename, isDirectory: isDirectory),
-          name: entry.filename,
-          detail: _fileDetail(
-            isDirectory: isDirectory,
-            isSymbolicLink: isSymbolicLink,
-            size: entry.attr.size,
-          ),
-          selected: selected,
-          dimmed: dimmed,
-          onTap: () => onTapEntry(entry, index),
-          onDoubleTap: isDirectory ? () => onOpen(entry) : () => onEdit(entry),
-        ),
-      );
-    }
-
-    return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      controller: scrollController,
-      children: [
-        ?goUpRow,
-        for (final index in visibleIndices) buildRow(index),
-        if (hiddenIndices.isNotEmpty)
-          ExpansionTile(
-            key: ValueKey('remote-hidden-$expandHidden'),
-            initiallyExpanded: expandHidden,
-            tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-            dense: true,
-            minTileHeight: _kFileRowExtent,
-            shape: const Border(),
-            collapsedShape: const Border(),
-            childrenPadding: EdgeInsets.zero,
-            title: Row(
-              children: [
-                Icon(
-                  Symbols.visibility_off,
-                  size: 20,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+        if (entries.isEmpty) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              header,
+              if (canGoUp)
+                _ParentDirectoryRow(
+                  disabled: loading,
+                  onGoUp: () => unawaited(onGoUp()),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'fileManagerHiddenFiles'.tr(
-                      args: [hiddenIndices.length.toString()],
-                    ),
-                    style: Theme.of(context).textTheme.bodySmall,
+              Expanded(
+                child: MaidKitEmptyState(
+                  compact: true,
+                  icon: isSearchFiltered
+                      ? Symbols.search_off
+                      : Symbols.folder_open,
+                  title: isSearchFiltered
+                      ? 'fileManagerNoMatches'.tr()
+                      : 'fileManagerEmptyFolder'.tr(),
+                  action: onClearSearch == null
+                      ? null
+                      : TextButton(
+                          onPressed: onClearSearch,
+                          child: Text('fileManagerClearSearch'.tr()),
+                        ),
+                ),
+              ),
+            ],
+          );
+        }
+
+        final rowOffset = canGoUp ? 1 : 0;
+        final itemCount = entries.length + rowOffset;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            header,
+            Expanded(
+              child: Scrollbar(
+                controller: scrollController,
+                child: ListView.builder(
+                  controller: scrollController,
+                  padding: const EdgeInsets.symmetric(
+                    vertical: MaidKitSpace.xs,
                   ),
+                  itemExtent: _kFileRowExtent,
+                  itemCount: itemCount,
+                  itemBuilder: (context, itemIndex) {
+                    if (canGoUp && itemIndex == 0) {
+                      return _ParentDirectoryRow(
+                        disabled: loading,
+                        onGoUp: () => unawaited(onGoUp()),
+                      );
+                    }
+                    final index = itemIndex - rowOffset;
+                    final entry = entries[index];
+                    final isDirectory = entry.attr.isDirectory;
+                    final path = _joinRemotePath(currentPath, entry.filename);
+                    final selected = selectedPaths.contains(path);
+                    final dimmed = cutPaths.contains(path);
+                    final isHidden = _isHiddenFileName(entry.filename);
+                    final isSymbolicLink = symbolicLinkPaths.contains(path);
+                    final sizeText = isDirectory
+                        ? '—'
+                        : entry.attr.size == null
+                        ? ''
+                        : _formatBytes(entry.attr.size!);
+                    final modifiedText = showModified
+                        ? _formatModifiedTime(entry.attr.modifyTime)
+                        : null;
+                    final permissionsText = showPermissions
+                        ? _formatPosixPermissions(entry.attr.mode)
+                        : null;
+
+                    final row = _FileRow(
+                      icon: _fileIcon(entry.filename, isDirectory: isDirectory),
+                      isDirectory: isDirectory,
+                      isSymbolicLink: isSymbolicLink,
+                      isHidden: isHidden,
+                      name: entry.filename,
+                      sizeText: sizeText,
+                      modifiedText: modifiedText,
+                      permissionsText: permissionsText,
+                      selected: selected,
+                      focused: focused,
+                      dimmed: dimmed,
+                      isMobile: isMobile,
+                      onTap: () => onTapEntry(entry, index),
+                      onDoubleTap: isDirectory
+                          ? () => onOpen(entry)
+                          : () => onEdit(entry),
+                    );
+
+                    final wrapped = allowDrag
+                        ? _DraggableFileRow(
+                            dragData: dragDataFor(entry),
+                            icon: _fileIcon(
+                              entry.filename,
+                              isDirectory: isDirectory,
+                            ),
+                            name: entry.filename,
+                            child: row,
+                          )
+                        : row;
+
+                    return ContextMenuWidget(
+                      desktopMenuWidgetBuilder: maidKitDesktopMenuWidgetBuilder,
+                      menuProvider: (_) {
+                        onContextPrepare(entry, index);
+                        return menuProvider(entry, index);
+                      },
+                      child: wrapped,
+                    );
+                  },
                 ),
-              ],
+              ),
             ),
-            children: [for (final index in hiddenIndices) buildRow(index)],
-          ),
-      ],
+          ],
+        );
+      },
     );
   }
 }
@@ -4241,37 +5080,16 @@ class _DraggableFileRow extends StatelessWidget {
     required this.dragData,
     required this.icon,
     required this.name,
-    required this.selected,
-    required this.dimmed,
-    required this.onTap,
-    this.onDoubleTap,
-    this.detail,
+    required this.child,
   });
 
   final _FileDragData dragData;
   final IconData icon;
   final String name;
-  final String? detail;
-  final bool selected;
-  final bool dimmed;
-  final VoidCallback onTap;
-  final VoidCallback? onDoubleTap;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final isMobile = MediaQuery.sizeOf(context).width < 900;
-    if (isMobile) {
-      return _FileRow(
-        icon: icon,
-        name: name,
-        detail: detail,
-        selected: selected,
-        dimmed: dimmed,
-        onTap: onTap,
-        onDoubleTap: onDoubleTap,
-        selectOnTapDown: false,
-      );
-    }
     final count = dragData.entries.length;
     final feedbackLabel = count == 1 ? name : '$count items';
     return Draggable<_FileDragData>(
@@ -4286,158 +5104,315 @@ class _DraggableFileRow extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 18),
+              Icon(icon, size: 17),
               const SizedBox(width: 8),
               Text(feedbackLabel),
             ],
           ),
         ),
       ),
-      childWhenDragging: Opacity(
-        opacity: 0.35,
-        child: _FileRow(
-          icon: icon,
-          name: name,
-          detail: detail,
-          selected: selected,
-          dimmed: true,
-          onTap: onTap,
-          onDoubleTap: onDoubleTap,
-        ),
-      ),
-      child: _FileRow(
-        icon: icon,
-        name: name,
-        detail: detail,
-        selected: selected,
-        dimmed: dimmed,
-        onTap: onTap,
-        onDoubleTap: onDoubleTap,
-      ),
+      childWhenDragging: Opacity(opacity: 0.35, child: child),
+      child: child,
     );
   }
 }
 
-class _FileRow extends StatelessWidget {
+class _FileRow extends StatefulWidget {
   const _FileRow({
     required this.icon,
     required this.name,
     required this.selected,
     required this.dimmed,
     required this.onTap,
-    this.selectOnTapDown = true,
+    this.isDirectory = false,
+    this.isSymbolicLink = false,
+    this.isHidden = false,
+    this.focused = true,
+    this.isMobile = false,
     this.onDoubleTap,
-    this.detail,
+    this.sizeText,
+    this.modifiedText,
+    this.permissionsText,
   });
 
   final IconData icon;
+  final bool isDirectory;
+  final bool isSymbolicLink;
+  final bool isHidden;
   final String name;
-  final String? detail;
+  final String? sizeText;
+  final String? modifiedText;
+  final String? permissionsText;
   final bool selected;
+  final bool focused;
   final bool dimmed;
+  final bool isMobile;
   final VoidCallback onTap;
-  final bool selectOnTapDown;
   final VoidCallback? onDoubleTap;
+
+  @override
+  State<_FileRow> createState() => _FileRowState();
+}
+
+class _FileRowState extends State<_FileRow> {
+  var _hovered = false;
+  DateTime? _lastPrimaryDown;
+  Offset? _lastPrimaryPosition;
+
+  void _handleDesktopPointerDown(PointerDownEvent event) {
+    if (event.buttons != kPrimaryMouseButton) return;
+    final now = DateTime.now();
+    final isDoubleClick =
+        widget.onDoubleTap != null &&
+        _lastPrimaryDown != null &&
+        _lastPrimaryPosition != null &&
+        now.difference(_lastPrimaryDown!) <= kDoubleTapTimeout &&
+        (event.localPosition - _lastPrimaryPosition!).distance <=
+            kDoubleTapSlop;
+
+    if (isDoubleClick) {
+      _lastPrimaryDown = null;
+      _lastPrimaryPosition = null;
+      widget.onDoubleTap!();
+      return;
+    }
+
+    _lastPrimaryDown = now;
+    _lastPrimaryPosition = event.localPosition;
+    widget.onTap();
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return Material(
-      color: selected
-          ? scheme.secondaryContainer.withValues(alpha: 0.55)
-          : Colors.transparent,
-      child: InkWell(
-        // Desktop file managers select on mouse-down. On narrow layouts that
-        // would steal vertical drag gestures from the surrounding ListView.
-        onTapDown: selectOnTapDown ? (_) => onTap() : null,
-        onTap: selectOnTapDown ? null : onTap,
-        onDoubleTap: onDoubleTap,
+
+    final Color rowColor;
+    if (widget.selected) {
+      rowColor = widget.focused
+          ? scheme.secondaryContainer.withValues(alpha: 0.65)
+          : scheme.surfaceContainerHighest.withValues(alpha: 0.55);
+    } else if (_hovered) {
+      rowColor = scheme.onSurface.withValues(alpha: 0.05);
+    } else {
+      rowColor = Colors.transparent;
+    }
+
+    final double contentOpacity = widget.dimmed
+        ? 0.4
+        : widget.isHidden
+        ? 0.65
+        : 1.0;
+
+    final Color iconColor;
+    if (widget.selected && widget.focused) {
+      iconColor = scheme.onSecondaryContainer;
+    } else if (widget.isDirectory) {
+      iconColor = scheme.primary;
+    } else {
+      iconColor = scheme.onSurfaceVariant;
+    }
+
+    final Color textColor = widget.selected && widget.focused
+        ? scheme.onSecondaryContainer
+        : scheme.onSurface;
+
+    final Color metaColor = widget.selected && widget.focused
+        ? scheme.onSecondaryContainer.withValues(alpha: 0.8)
+        : scheme.onSurfaceVariant;
+
+    final monoMetaStyle = theme.textTheme.labelSmall?.copyWith(
+      fontFamily: MaidKitFonts.mono,
+      color: metaColor,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+
+    final rowContent = Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: MaidKitSpace.xs,
+        vertical: 1,
+      ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: rowColor,
+          borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+        ),
         child: Opacity(
-          opacity: dimmed ? 0.45 : 1,
-          child: SizedBox(
-            height: _kFileRowExtent,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: MaidKitSpace.md),
-              child: Row(
-                children: [
-                  Icon(
-                    icon,
-                    size: 20,
-                    color: selected
-                        ? scheme.onSecondaryContainer
-                        : scheme.onSurfaceVariant,
+          opacity: contentOpacity,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: MaidKitSpace.sm),
+            child: Row(
+              children: [
+                Icon(widget.icon, size: 18, color: iconColor),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          widget.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontSize: 13,
+                            color: textColor,
+                            fontWeight: widget.isDirectory
+                                ? FontWeight.w500
+                                : FontWeight.w400,
+                          ),
+                        ),
+                      ),
+                      if (widget.isSymbolicLink) ...[
+                        const SizedBox(width: 4),
+                        Icon(Symbols.link, size: 13, color: metaColor),
+                      ],
+                    ],
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
+                ),
+                if (widget.sizeText != null) ...[
+                  const SizedBox(width: MaidKitSpace.sm),
+                  SizedBox(
+                    width: _kSizeColumnWidth,
                     child: Text(
-                      name,
+                      widget.sizeText!,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: selected ? scheme.onSecondaryContainer : null,
+                      textAlign: TextAlign.right,
+                      style: monoMetaStyle,
+                    ),
+                  ),
+                ],
+                if (widget.modifiedText != null) ...[
+                  const SizedBox(width: MaidKitSpace.md),
+                  SizedBox(
+                    width: _kModifiedColumnWidth,
+                    child: Text(
+                      widget.modifiedText!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.right,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: metaColor,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ),
-                  if (detail != null) ...[
-                    const SizedBox(width: 12),
-                    Text(
-                      detail!,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: selected
-                            ? scheme.onSecondaryContainer.withValues(alpha: 0.8)
-                            : scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
                 ],
-              ),
+                if (widget.permissionsText != null) ...[
+                  const SizedBox(width: MaidKitSpace.md),
+                  SizedBox(
+                    width: _kPermissionsColumnWidth,
+                    child: Text(
+                      widget.permissionsText!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.right,
+                      style: monoMetaStyle,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
         ),
       ),
     );
-  }
-}
 
-class _ParentDirectoryRow extends StatelessWidget {
-  const _ParentDirectoryRow({required this.onGoUp});
+    if (widget.isMobile) {
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onDoubleTap: widget.onDoubleTap,
+        child: rowContent,
+      );
+    }
 
-  final VoidCallback onGoUp;
-
-  @override
-  Widget build(BuildContext context) {
-    // Uses selectOnTapDown: false so a double-click fires onDoubleTap
-    // (and suppresses the single tap), navigating up exactly once instead of
-    // on each mouse-down.
-    return Tooltip(
-      message: 'fileManagerGoUp'.tr(),
-      child: _FileRow(
-        icon: Symbols.folder,
-        name: '..',
-        selected: false,
-        dimmed: false,
-        selectOnTapDown: false,
-        onTap: onGoUp,
-        onDoubleTap: onGoUp,
+    // Desktop: instant 0ms selection and 0ms double-click without InkWell's
+    // 300ms DoubleTapGestureRecognizer arena delay.
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: _handleDesktopPointerDown,
+        child: rowContent,
       ),
     );
   }
 }
 
-class _EmptyPane extends StatelessWidget {
-  const _EmptyPane({required this.message});
+class _ParentDirectoryRow extends StatefulWidget {
+  const _ParentDirectoryRow({required this.onGoUp, this.disabled = false});
 
-  final String message;
+  final VoidCallback onGoUp;
+  final bool disabled;
+
+  @override
+  State<_ParentDirectoryRow> createState() => _ParentDirectoryRowState();
+}
+
+class _ParentDirectoryRowState extends State<_ParentDirectoryRow> {
+  var _hovered = false;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Center(
-      child: Text(
-        message,
-        style: theme.textTheme.bodyMedium?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
+    final scheme = theme.colorScheme;
+    return Tooltip(
+      message: 'fileManagerGoUp'.tr(),
+      child: MouseRegion(
+        cursor: widget.disabled
+            ? SystemMouseCursors.basic
+            : SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (event) {
+            if (widget.disabled || event.buttons != kPrimaryMouseButton) return;
+            widget.onGoUp();
+          },
+          child: SizedBox(
+            height: _kFileRowExtent,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: MaidKitSpace.xs,
+                vertical: 1,
+              ),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: _hovered
+                      ? scheme.onSurface.withValues(alpha: 0.05)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: MaidKitSpace.sm,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Symbols.drive_folder_upload,
+                        size: 18,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        '..',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontSize: 13,
+                          color: scheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -4553,19 +5528,34 @@ const _audioFileExtensions = {'.aac', '.flac', '.m4a', '.mp3', '.ogg', '.wav'};
 
 const _databaseFileExtensions = {'.db', '.sqlite', '.sqlite3', '.sql'};
 
-String? _fileDetail({
-  required bool isDirectory,
-  required bool isSymbolicLink,
-  int? size,
-}) {
-  final base = isDirectory
-      ? 'fileManagerFolder'.tr()
-      : size == null
-      ? null
-      : _formatBytes(size);
-  if (!isSymbolicLink) return base;
-  final linkHint = 'fileManagerSymbolicLink'.tr();
-  return base == null ? linkHint : '$linkHint · $base';
+String _formatModifiedTime(int? epochSeconds) {
+  if (epochSeconds == null || epochSeconds <= 0) return '—';
+  final dt = DateTime.fromMillisecondsSinceEpoch(epochSeconds * 1000).toLocal();
+  final now = DateTime.now();
+  String two(int n) => n.toString().padLeft(2, '0');
+  if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+    return '${two(dt.hour)}:${two(dt.minute)}';
+  }
+  if (dt.year == now.year) {
+    return '${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}';
+  }
+  return '${dt.year}-${two(dt.month)}-${two(dt.day)}';
+}
+
+String _formatPosixPermissions(SftpFileMode? mode) {
+  if (mode == null) return '—';
+  final v = mode.value;
+  final buf = StringBuffer()
+    ..write((v & 0x100) != 0 ? 'r' : '-')
+    ..write((v & 0x080) != 0 ? 'w' : '-')
+    ..write((v & 0x040) != 0 ? 'x' : '-')
+    ..write((v & 0x020) != 0 ? 'r' : '-')
+    ..write((v & 0x010) != 0 ? 'w' : '-')
+    ..write((v & 0x008) != 0 ? 'x' : '-')
+    ..write((v & 0x004) != 0 ? 'r' : '-')
+    ..write((v & 0x002) != 0 ? 'w' : '-')
+    ..write((v & 0x001) != 0 ? 'x' : '-');
+  return buf.toString();
 }
 
 IconData _fileIcon(String name, {required bool isDirectory}) {
