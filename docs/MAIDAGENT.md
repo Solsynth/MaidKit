@@ -132,15 +132,27 @@ historyDir = "/var/lib/maidcafe/agent"
 The module authenticates with `daemon.agent.secret`, falling back to the
 terminal secret and then `metricsSecret`. It exposes one provider-neutral
 session API over persistent JSON-RPC (`omp`/`pi`), one-shot structured JSONL
-(`claude`/`codex`/`opencode`) and tmux fallback drivers (`antigravity`). It
-serves:
+(`claude`/`codex`/`opencode`), ACP (`antigravity`/`agy`, optional `opencode`),
+direct PTY attach and tmux drivers. It serves:
+
+### Local device daemon
+
+On this device MaidAgent routes sessions through the local MaidCafe daemon
+(default `http://127.0.0.1:8747`) instead of spawning agent CLIs directly.
+Settings → Agent → **Local MaidCafe daemon** stores the URL and API secret, or
+imports a MaidCafe config file. When nothing is saved yet, MaidKit looks for
+`$MAIDCAFE_CONFIG`, `~/.config/maidcafe/config{.local,}.toml`,
+`/etc/maidcafe/config.toml`, and a sibling `../MaidCafe/config.local.toml`
+(checkout layout), reading `daemon.listen` and the same secret fallback order.
+A local daemon `config.local.toml` with `[daemon.agent] enabled = true` and a
+`metricsSecret` is enough to pick local sessions up on the next scan.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/v1/agent/health` | Module version, tmux availability, backends, agent catalog |
 | GET | `/api/v1/agent/capabilities` | Live models/defaults for one agent (`agent`, `cwd`, `refresh`) or all |
 | GET | `/api/v1/agent/sessions` | Managed sessions persisted by the daemon |
-| POST | `/api/v1/agent/sessions` | Start a session (`agent`, `cwd`, optional `title`/`backend`/`model`/`reasoning_effort`/`permission_mode`) |
+| POST | `/api/v1/agent/sessions` | Start a session (`agent`, `cwd`, optional `title`/`backend`/`model`/`reasoning_effort`/`permission_mode`; unknown ids need explicit `pty`/`tmux` backend) |
 | GET | `/api/v1/agent/sessions/:id` | Session snapshot including model, provider session id and commands |
 | GET | `/api/v1/agent/sessions/:id/events` | Buffered events + long-poll (`since`, `wait`); includes session state, commands and HUD |
 | POST | `/api/v1/agent/sessions/:id/input` | Prompt, `steer`, or `followUp` (`mode`); tmux pastes and optional Enter |

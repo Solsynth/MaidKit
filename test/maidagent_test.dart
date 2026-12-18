@@ -13,6 +13,7 @@ import 'package:maid_kit/agent/maidagent/maidagent_completion.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_composer.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_conversation_store.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_models.dart';
+import 'package:maid_kit/agent/maidagent/maidagent_local_daemon.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_protocol.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_runner.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_service.dart';
@@ -243,6 +244,82 @@ void main() {
     expect(session.supportsImages, isTrue);
     expect(session.isInteractive, isTrue);
     expect(session.managed, isTrue);
+  });
+
+  test('parses local daemon session JSON without a server row', () {
+    final session = MaidAgentSession.fromDaemonJson(
+      {
+        'id': 'local-session',
+        'agent': 'antigravity',
+        'title': 'Fix tests',
+        'cwd': '/Users/me/app',
+        'status': 'running',
+        'managed': true,
+      },
+      hostName: 'This device',
+      hostKey: 'local',
+    );
+    expect(session.id, 'local:local-session');
+    expect(session.remoteId, 'local-session');
+    expect(session.hostKey, 'local');
+    expect(session.hostName, 'This device');
+    expect(session.serverId, isNull);
+    expect(session.kind, MaidAgentKind.antigravity);
+    expect(session.source, MaidAgentSource.daemon);
+    expect(session.isReadOnly, isFalse);
+  });
+
+  group('local MaidCafe daemon config', () {
+    test('parses loopback listen, wildcard bind and secret precedence', () {
+      final config = parseMaidAgentLocalDaemonConfigToml('''
+[daemon]
+listen = "127.0.0.1:9001"
+metricsSecret = "metrics-secret"
+
+[daemon.agent]
+enabled = true
+''');
+      expect(config, isNotNull);
+      expect(config!.url, 'http://127.0.0.1:9001');
+      expect(config.secret, 'metrics-secret');
+
+      final wildcard = parseMaidAgentLocalDaemonConfigToml('''
+[daemon]
+listen = "0.0.0.0:8747"
+metricsSecret = "metrics-secret"
+
+[daemon.agent]
+secret = "agent-secret"
+''');
+      expect(wildcard!.url, 'http://127.0.0.1:8747');
+      expect(wildcard.secret, 'agent-secret');
+    });
+
+    test('discovers a config file when no URL is saved', () async {
+      SharedPreferencesAsyncPlatform.instance =
+          InMemorySharedPreferencesAsync.empty();
+      final temp = await Directory.systemTemp.createTemp(
+        'maidagent_local_daemon_test',
+      );
+      addTearDown(() async {
+        if (await temp.exists()) await temp.delete(recursive: true);
+      });
+      final file = File('${temp.path}/config.local.toml');
+      await file.writeAsString('''
+[daemon]
+listen = "127.0.0.1:8747"
+metricsSecret = "found-secret"
+''');
+      final store = MaidAgentLocalDaemonStore(
+        discoverLocalConfig: true,
+        configCandidates: [file.path],
+      );
+      final config = await store.load();
+      expect(config.url, 'http://127.0.0.1:8747');
+      expect(config.secret, 'found-secret');
+      expect(config.sourcePath, file.path);
+      expect(config.isAutoDiscovered, isTrue);
+    });
   });
 
   test('status inference from tmux pane rows', () {

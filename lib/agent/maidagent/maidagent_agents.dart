@@ -414,8 +414,9 @@ List<MaidAgentSession> buildMaidAgentSessionsFromHost({
 /// Parses a daemon session list payload into client sessions.
 List<MaidAgentSession> parseMaidAgentDaemonSessions(
   Map<String, dynamic> payload, {
-  required int serverId,
+  int? serverId,
   required String hostName,
+  String? hostKey,
 }) {
   final raw = payload['sessions'];
   if (raw is! List) return const [];
@@ -426,6 +427,7 @@ List<MaidAgentSession> parseMaidAgentDaemonSessions(
           Map<String, dynamic>.from(item),
           serverId: serverId,
           hostName: hostName,
+          hostKey: hostKey,
         ),
   ];
 }

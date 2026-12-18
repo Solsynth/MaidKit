@@ -17,6 +17,7 @@ import 'package:system_fonts/system_fonts.dart';
 
 import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/shared/presentation/window_chrome.dart';
+import 'package:maid_kit/agent/maidagent/maidagent_local_daemon_section.dart';
 import 'package:maid_kit/agent/agent_personality.dart';
 import 'package:maid_kit/agent/local_mcp_server.dart';
 import 'package:maid_kit/agent/mcp_review_mode.dart';
@@ -765,6 +766,14 @@ class SettingsPage extends HookConsumerWidget {
                           ),
                         ),
                       ),
+                    ),
+                    const SizedBox(height: 24),
+                  ],
+                  if (selectedCategory.id == 'agent') ...[
+                    _SettingsSection(
+                      titleKey: 'settingsLocalMaidCafeAgent',
+                      padding: EdgeInsets.zero,
+                      child: const MaidAgentLocalDaemonSection(),
                     ),
                     const SizedBox(height: 24),
                   ],

@@ -468,11 +468,13 @@ class MaidAgentSession {
 
   factory MaidAgentSession.fromDaemonJson(
     Map<String, dynamic> json, {
-    required int serverId,
+    int? serverId,
     required String hostName,
+    String? hostKey,
   }) {
     final remoteId = json['id']?.toString() ?? '';
-    final hostKey = 'server-$serverId';
+    final resolvedHostKey =
+        hostKey ?? (serverId == null ? 'local' : 'server-$serverId');
     final kind = switch (json['agent']?.toString().trim().toLowerCase()) {
       'codex' => MaidAgentKind.codex,
       'claude' || 'claude-code' => MaidAgentKind.claude,
@@ -483,12 +485,12 @@ class MaidAgentSession {
       _ => MaidAgentKind.unknown,
     };
     return MaidAgentSession(
-      id: '$hostKey:$remoteId',
+      id: '$resolvedHostKey:$remoteId',
       remoteId: remoteId,
       kind: kind,
       title: json['title']?.toString() ?? '',
       source: MaidAgentSource.daemon,
-      hostKey: hostKey,
+      hostKey: resolvedHostKey,
       hostName: hostName,
       cwd: _optionalString(json['cwd']),
       serverId: serverId,
@@ -1113,6 +1115,47 @@ class MaidAgentGitStatus {
       isWorktree = false,
       files = const [],
       unavailableReason = reason;
+
+  factory MaidAgentGitStatus.fromDaemonJson(Map<String, dynamic> json) {
+    final rawFiles = json['files'];
+    final files = <MaidAgentGitFile>[];
+    if (rawFiles is List) {
+      for (final item in rawFiles) {
+        if (item is! Map) continue;
+        final map = Map<String, dynamic>.from(item);
+        final path = map['path']?.toString() ?? '';
+        if (path.isEmpty) continue;
+        files.add(
+          MaidAgentGitFile(
+            path: path,
+            indexStatus: map['index_status']?.toString() ?? ' ',
+            workTreeStatus: map['work_tree_status']?.toString() ?? ' ',
+            additions: map['additions'] is num
+                ? (map['additions'] as num).toInt()
+                : int.tryParse('${map['additions']}') ?? 0,
+            deletions: map['deletions'] is num
+                ? (map['deletions'] as num).toInt()
+                : int.tryParse('${map['deletions']}') ?? 0,
+          ),
+        );
+      }
+    }
+    final reason = _optionalString(json['unavailable_reason']);
+    return MaidAgentGitStatus(
+      isGitRepo: json['is_git_repo'] == true,
+      branch: _optionalString(json['branch']),
+      upstream: _optionalString(json['upstream']),
+      ahead: json['ahead'] is num
+          ? (json['ahead'] as num).toInt()
+          : int.tryParse('${json['ahead']}') ?? 0,
+      behind: json['behind'] is num
+          ? (json['behind'] as num).toInt()
+          : int.tryParse('${json['behind']}') ?? 0,
+      isWorktree: json['is_worktree'] == true,
+      files: files,
+      unavailableReason: reason,
+    );
+  }
 
   final bool isGitRepo;
   final String? branch;

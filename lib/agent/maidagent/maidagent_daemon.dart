@@ -147,15 +147,22 @@ class MaidAgentDaemonClient {
     }
   }
 
+  /// Returns the authenticated agent-module health payload. Throws
+  /// [MaidCafeUnauthorizedException] on a rejected credential and
+  /// [MaidCafeRouteMissingException] on a daemon without this module.
+  Future<Map<String, dynamic>> healthDetails() => _get('/api/v1/agent/health');
+
   Future<List<MaidAgentSession>> sessions({
-    required int serverId,
+    int? serverId,
     required String hostName,
+    String? hostKey,
   }) async {
     final payload = await _get('/api/v1/agent/sessions');
     return parseMaidAgentDaemonSessions(
       payload,
       serverId: serverId,
       hostName: hostName,
+      hostKey: hostKey,
     );
   }
 
@@ -223,8 +230,9 @@ class MaidAgentDaemonClient {
   Future<MaidAgentSession> start({
     required MaidAgentKind kind,
     required String cwd,
-    required int serverId,
+    int? serverId,
     required String hostName,
+    String? hostKey,
     String? title,
     String? backend,
     String? model,
@@ -256,13 +264,15 @@ class MaidAgentDaemonClient {
       Map<String, dynamic>.from(raw),
       serverId: serverId,
       hostName: hostName,
+      hostKey: hostKey,
     );
   }
 
   Future<MaidAgentSession> updateConfig(
     String id, {
-    required int serverId,
+    int? serverId,
     required String hostName,
+    String? hostKey,
     String? model,
     bool clearModel = false,
     String? reasoningEffort,
@@ -290,6 +300,7 @@ class MaidAgentDaemonClient {
       Map<String, dynamic>.from(raw),
       serverId: serverId,
       hostName: hostName,
+      hostKey: hostKey,
     );
   }
 
@@ -315,6 +326,31 @@ class MaidAgentDaemonClient {
 
   Future<void> delete(String id) async {
     await _delete(_sessionPath(id));
+  }
+
+  Future<MaidAgentGitStatus> gitStatus(String id) async {
+    final payload = await _get(_sessionPath(id, '/git/status'));
+    final raw = payload['status'];
+    if (raw is! Map) {
+      throw StateError('The daemon did not return git status.');
+    }
+    return MaidAgentGitStatus.fromDaemonJson(Map<String, dynamic>.from(raw));
+  }
+
+  Future<String> gitDiff(
+    String id, {
+    String? path,
+    bool untracked = false,
+  }) async {
+    final params = <String, String>{
+      if (path != null && path.trim().isNotEmpty) 'path': path.trim(),
+      if (untracked) 'untracked': 'true',
+    };
+    final suffix = params.isEmpty
+        ? '/git/diff'
+        : '/git/diff?${Uri(queryParameters: params).query}';
+    final payload = await _get(_sessionPath(id, suffix));
+    return payload['diff']?.toString() ?? '';
   }
 
   Future<List<MaidAgentFileEntry>> complete(

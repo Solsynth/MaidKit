@@ -18,6 +18,7 @@ import 'package:maid_kit/servers/ssh_connection_manager.dart';
 import 'maidagent_agents.dart';
 import 'maidagent_capabilities.dart';
 import 'maidagent_daemon.dart';
+import 'maidagent_local_daemon.dart';
 import 'maidagent_models.dart';
 import 'maidagent_protocol.dart';
 import 'maidagent_runner.dart';
@@ -113,19 +114,209 @@ class MaidAgentService {
     required this.manager,
     required this.repository,
     required this.registry,
-  });
+    MaidAgentLocalDaemonStore? localDaemonStore,
+  }) : localDaemonStore = localDaemonStore ?? MaidAgentLocalDaemonStore();
 
   final SshConnectionManager manager;
   final ServerRepository repository;
   final MaidCafeSessionRegistry registry;
+  final MaidAgentLocalDaemonStore localDaemonStore;
 
   final Map<int, Server> _retained = {};
   final Map<int, (MaidCafeStreamSession, MaidAgentDaemonClient)> _clients = {};
+  MaidAgentLocalDaemonConfig? _localDaemonConfig;
+  MaidCafeStreamSession? _localDaemonSession;
+  MaidAgentDaemonClient? _localDaemonClient;
+  String? _localDaemonClientKey;
+  String? _lastLocalDaemonError;
   final Map<String, MaidAgentCapabilities> _capabilitiesCache = {};
   final Map<String, Future<MaidAgentCapabilities>> _inFlightProbes = {};
   final Map<String, Map<String, String>> _hostEnvCache = {};
   final MaidAgentStructuredRuntime structuredRuntime =
       MaidAgentStructuredRuntime();
+
+  /// Loads the local MaidCafe daemon settings, auto-discovering a local
+  /// MaidCafe config file when the user has not saved one in Settings.
+  Future<MaidAgentLocalDaemonConfig> loadLocalDaemonConfig({
+    bool refresh = false,
+  }) async {
+    if (!refresh && _localDaemonConfig != null) return _localDaemonConfig!;
+    final config = await localDaemonStore.load();
+    _localDaemonConfig = config;
+    return config;
+  }
+
+  /// Saves local daemon settings and drops any cached session/probes so the
+  /// next operation uses the new endpoint and credential immediately.
+  Future<MaidAgentLocalDaemonConfig> saveLocalDaemonConfig({
+    required String url,
+    String? secret,
+  }) async {
+    final normalizedUrl = normalizeMaidAgentLocalDaemonUrl(url);
+    final cleanedSecret = secret?.trim();
+    final next = MaidAgentLocalDaemonConfig(
+      url: normalizedUrl,
+      secret: cleanedSecret == null || cleanedSecret.isEmpty
+          ? null
+          : cleanedSecret,
+    );
+    await localDaemonStore.save(next);
+    _localDaemonConfig = next;
+    _resetLocalDaemonConnection();
+    return next;
+  }
+
+  void _resetLocalDaemonConnection() {
+    _closeLocalDaemon();
+    _lastLocalDaemonError = null;
+    _capabilitiesCache.removeWhere((key, _) => key.startsWith('local:'));
+    _inFlightProbes.removeWhere((key, _) => key.startsWith('local:'));
+  }
+
+  void _closeLocalDaemon() {
+    _localDaemonClient = null;
+    _localDaemonClientKey = null;
+    final session = _localDaemonSession;
+    _localDaemonSession = null;
+    if (session != null && !session.isClosed) {
+      unawaited(session.close());
+    }
+  }
+
+  Future<MaidAgentDaemonClient?> _ensureLocalDaemonClient() async {
+    final config = await loadLocalDaemonConfig();
+    if (config.url.trim().isEmpty) return null;
+    final key = '${config.url}|${config.secret ?? ''}';
+    final cached = _localDaemonClient;
+    final cachedSession = _localDaemonSession;
+    if (cached != null &&
+        _localDaemonClientKey == key &&
+        cachedSession != null &&
+        !cachedSession.isClosed) {
+      return cached;
+    }
+    _closeLocalDaemon();
+    MaidCafeStreamSession? session;
+    try {
+      session = await MaidCafeStreamSession.openAt(
+        manager: manager,
+        baseUrl: config.url,
+        apiSecret: config.hasSecret ? config.secret!.trim() : null,
+      );
+      final client = MaidAgentDaemonClient(session);
+      try {
+        final enabled = await client.probe();
+        if (!enabled) {
+          _lastLocalDaemonError =
+              'The local MaidCafe agent module is disabled.';
+          await session.close();
+          return null;
+        }
+      } on MaidCafeUnauthorizedException {
+        _lastLocalDaemonError =
+            'The local MaidCafe daemon rejected the API secret.';
+        await session.close();
+        return null;
+      }
+      _localDaemonSession = session;
+      _localDaemonClient = client;
+      _localDaemonClientKey = key;
+      _lastLocalDaemonError = null;
+      return client;
+    } catch (error) {
+      _lastLocalDaemonError = '$error';
+      if (session != null && !session.isClosed) {
+        await session.close();
+      }
+      return null;
+    }
+  }
+
+  /// Probes a local daemon configuration from the Settings page. When [save]
+  /// is true the validated endpoint and secret are persisted first.
+  Future<MaidAgentLocalDaemonTestResult> testLocalDaemon({
+    String? url,
+    String? secret,
+    bool save = false,
+  }) async {
+    MaidAgentLocalDaemonConfig config;
+    try {
+      if (save) {
+        config = await saveLocalDaemonConfig(
+          url: url ?? (await loadLocalDaemonConfig()).url,
+          secret: secret ?? (await loadLocalDaemonConfig()).secret,
+        );
+      } else {
+        final current = await loadLocalDaemonConfig();
+        config = MaidAgentLocalDaemonConfig(
+          url: normalizeMaidAgentLocalDaemonUrl(url ?? current.url),
+          secret: (secret ?? current.secret)?.trim().isEmpty == true
+              ? null
+              : (secret ?? current.secret)?.trim(),
+        );
+      }
+    } catch (error) {
+      return MaidAgentLocalDaemonTestResult(connected: false, error: '$error');
+    }
+    MaidCafeStreamSession? session;
+    try {
+      session = await MaidCafeStreamSession.openAt(
+        manager: manager,
+        baseUrl: config.url,
+        apiSecret: config.hasSecret ? config.secret!.trim() : null,
+      );
+      final client = MaidAgentDaemonClient(session);
+      try {
+        final raw = await client.healthDetails();
+        return MaidAgentLocalDaemonTestResult(
+          connected: true,
+          agentEnabled: raw['ok'] == true,
+          version: raw['version']?.toString(),
+        );
+      } on MaidCafeUnauthorizedException {
+        return const MaidAgentLocalDaemonTestResult(
+          connected: true,
+          error: 'The daemon rejected the API secret.',
+        );
+      } on MaidCafeRouteMissingException {
+        return const MaidAgentLocalDaemonTestResult(
+          connected: true,
+          error: 'This daemon does not expose the agent module.',
+        );
+      } on StateError catch (error) {
+        return MaidAgentLocalDaemonTestResult(
+          connected: true,
+          error: error.message,
+        );
+      }
+    } catch (error) {
+      return MaidAgentLocalDaemonTestResult(connected: false, error: '$error');
+    } finally {
+      if (session != null && !session.isClosed) await session.close();
+    }
+  }
+
+  /// Client for a daemon-backed session, whether it lives on a server row or
+  /// on the local MaidCafe daemon.
+  Future<MaidAgentDaemonClient> _requireSessionDaemon(
+    MaidAgentSession session,
+  ) async {
+    if (session.serverId == null) {
+      final client = await _ensureLocalDaemonClient();
+      if (client == null) {
+        throw MaidAgentUnavailableException(
+          _lastLocalDaemonError ?? 'The local MaidCafe daemon is unavailable. Configure it in Settings → Agent.',
+        );
+      }
+      return client;
+    }
+    final server = await _serverFor(session);
+    final client = await _daemonClientFor(server);
+    if (client == null) {
+      throw const MaidAgentUnavailableException('Daemon route unavailable.');
+    }
+    return client;
+  }
 
   /// Reads and caches the host's real configured shell environment (PATH,
   /// toolchain shims, API keys, etc.) from the user's login/interactive shell.
@@ -242,15 +433,12 @@ class MaidAgentService {
     String? title,
   }) async {
     if (session.source == MaidAgentSource.daemon) {
-      final server = await _serverFor(session);
-      final client = await _daemonClientFor(server);
-      if (client == null) {
-        throw const MaidAgentUnavailableException('Daemon route unavailable.');
-      }
+      final client = await _requireSessionDaemon(session);
       return client.updateConfig(
         session.remoteId,
-        serverId: server.id,
-        hostName: server.name,
+        serverId: session.serverId,
+        hostName: session.hostName,
+        hostKey: session.hostKey,
         model: model,
         clearModel: clearModel,
         reasoningEffort: reasoningEffort,
@@ -368,6 +556,23 @@ class MaidAgentService {
           } catch (_) {
             // Fall through to the direct host probe.
           }
+        }
+      }
+    }
+    if (serverId == null) {
+      final localClient = await _ensureLocalDaemonClient();
+      if (localClient != null) {
+        try {
+          final raw = await localClient.capabilities(
+            kind: kind,
+            cwd: cwd,
+            refresh: forceRefresh,
+          );
+          if (raw != null) {
+            return _parseDaemonCapabilities(raw, kind: kind, hostKey: hostKey);
+          }
+        } catch (_) {
+          // Fall through to the direct host probe.
         }
       }
     }
@@ -665,6 +870,7 @@ class MaidAgentService {
 
   void dispose() {
     structuredRuntime.dispose();
+    _closeLocalDaemon();
     for (final entry in _clients.values) {
       entry.$2.close();
     }
@@ -695,17 +901,35 @@ class MaidAgentService {
     final errors = <String, String>{};
 
     if (!kIsWeb) {
-      try {
-        sessions.addAll(await _scanLocal());
-      } catch (error) {
-        errors['This device'] = '$error';
-      }
-      try {
-        for (final discovered in await _discoverLocalStructuredHistory()) {
-          structuredRuntime.registerDiscoveredSession(discovered);
+      var localHandled = false;
+      final localClient = await _ensureLocalDaemonClient();
+      if (localClient != null) {
+        try {
+          final daemonSessions = await localClient.sessions(
+            serverId: null,
+            hostName: 'This device',
+            hostKey: 'local',
+          );
+          sessions.addAll(daemonSessions.where((s) => s.managed));
+          localHandled = true;
+        } catch (error) {
+          _closeLocalDaemon();
+          _lastLocalDaemonError = '$error';
         }
-      } catch (_) {
-        // History discovery is best-effort.
+      }
+      if (!localHandled) {
+        try {
+          sessions.addAll(await _scanLocal());
+        } catch (error) {
+          errors['This device'] = '$error';
+        }
+        try {
+          for (final discovered in await _discoverLocalStructuredHistory()) {
+            structuredRuntime.registerDiscoveredSession(discovered);
+          }
+        } catch (_) {
+          // History discovery is best-effort.
+        }
       }
     }
 
@@ -984,13 +1208,7 @@ class MaidAgentService {
     int since = 0,
     Duration wait = Duration.zero,
   }) async {
-    final server = await _serverFor(session);
-    final client = await _daemonClientFor(server);
-    if (client == null) {
-      throw const MaidAgentUnavailableException(
-        'This host has no reachable MaidCafe daemon.',
-      );
-    }
+    final client = await _requireSessionDaemon(session);
     return client.events(session.remoteId, since: since, wait: wait);
   }
 
@@ -1025,11 +1243,7 @@ class MaidAgentService {
     String? mode,
   }) async {
     if (session.source == MaidAgentSource.daemon) {
-      final server = await _serverFor(session);
-      final client = await _daemonClientFor(server);
-      if (client == null) {
-        throw const MaidAgentUnavailableException('Daemon route unavailable.');
-      }
+      final client = await _requireSessionDaemon(session);
       await client.sendInput(
         session.remoteId,
         text,
@@ -1157,11 +1371,7 @@ class MaidAgentService {
       }
     }
     if (session.source == MaidAgentSource.daemon) {
-      final server = await _serverFor(session);
-      final client = await _daemonClientFor(server);
-      if (client == null) {
-        throw const MaidAgentUnavailableException('Daemon route unavailable.');
-      }
+      final client = await _requireSessionDaemon(session);
       await client.sendKeys(session.remoteId, keys);
       return;
     }
@@ -1205,6 +1415,23 @@ class MaidAgentService {
       );
     }
     final definition = maidAgentDefinition(kind);
+    if (serverId == null) {
+      final localClient = await _ensureLocalDaemonClient();
+      if (localClient != null) {
+        return localClient.start(
+          kind: kind,
+          cwd: effectiveCwd,
+          serverId: null,
+          hostName: 'This device',
+          hostKey: 'local',
+          title: title,
+          backend: backend == MaidAgentBackend.tmux ? 'tmux' : null,
+          model: effectiveModel,
+          reasoningEffort: effectiveEffort,
+          permissionMode: permissionMode.name,
+        );
+      }
+    }
     if (serverId != null) {
       final server = await repository.serverById(serverId);
       if (server == null) {
@@ -1459,6 +1686,14 @@ class MaidAgentService {
   /// Reads the Git repository status (branch, ahead/behind, worktree flag,
   /// changed files with +/- counts) for [session]'s working directory.
   Future<MaidAgentGitStatus> gitStatus(MaidAgentSession session) async {
+    if (session.source == MaidAgentSource.daemon) {
+      try {
+        final client = await _requireSessionDaemon(session);
+        return await client.gitStatus(session.remoteId);
+      } catch (error) {
+        return MaidAgentGitStatus.unavailable('$error');
+      }
+    }
     final cwd = session.cwd?.trim();
     if (cwd == null || cwd.isEmpty) {
       return const MaidAgentGitStatus.notRepo();
@@ -1505,6 +1740,18 @@ class MaidAgentService {
     String? path,
     bool untracked = false,
   }) async {
+    if (session.source == MaidAgentSource.daemon) {
+      try {
+        final client = await _requireSessionDaemon(session);
+        return await client.gitDiff(
+          session.remoteId,
+          path: path,
+          untracked: untracked,
+        );
+      } catch (_) {
+        return '';
+      }
+    }
     final cwd = session.cwd?.trim();
     if (cwd == null || cwd.isEmpty) return '';
     final cleanPath = path == null ? null : _safeRelative(path);
@@ -1648,11 +1895,7 @@ class MaidAgentService {
       return;
     }
     if (session.source == MaidAgentSource.daemon) {
-      final server = await _serverFor(session);
-      final client = await _daemonClientFor(server);
-      if (client == null) {
-        throw const MaidAgentUnavailableException('Daemon route unavailable.');
-      }
+      final client = await _requireSessionDaemon(session);
       await client.delete(session.remoteId);
       return;
     }
@@ -1711,15 +1954,17 @@ class MaidAgentService {
     required String prefix,
   }) async {
     if (source == MaidAgentSource.daemon) {
-      final server = serverId == null
-          ? null
-          : await repository.serverById(serverId);
-      if (server == null) {
-        throw const MaidAgentUnavailableException('Daemon route unavailable.');
+      final MaidAgentDaemonClient? client;
+      if (serverId == null) {
+        client = await _ensureLocalDaemonClient();
+      } else {
+        final server = await repository.serverById(serverId);
+        client = server == null ? null : await _daemonClientFor(server);
       }
-      final client = await _daemonClientFor(server);
       if (client == null || remoteId == null) {
-        throw const MaidAgentUnavailableException('Daemon route unavailable.');
+        throw MaidAgentUnavailableException(
+          _lastLocalDaemonError ?? 'Daemon route unavailable.',
+        );
       }
       return client.complete(remoteId, prefix);
     }
@@ -1801,11 +2046,7 @@ class MaidAgentService {
     String path,
   ) async {
     if (session.source == MaidAgentSource.daemon) {
-      final server = await _serverFor(session);
-      final client = await _daemonClientFor(server);
-      if (client == null) {
-        throw const MaidAgentUnavailableException('Daemon route unavailable.');
-      }
+      final client = await _requireSessionDaemon(session);
       return client.preview(session.remoteId, path);
     }
     final cwd = session.cwd;
@@ -1920,11 +2161,7 @@ class MaidAgentService {
     String dir = '',
   }) async {
     if (session.source == MaidAgentSource.daemon) {
-      final server = await _serverFor(session);
-      final client = await _daemonClientFor(server);
-      if (client == null) {
-        throw const MaidAgentUnavailableException('Daemon route unavailable.');
-      }
+      final client = await _requireSessionDaemon(session);
       return client.upload(session.remoteId, name, bytes, dir: dir);
     }
     final cwd = session.cwd;
