@@ -6,10 +6,11 @@ import 'maidagent_models.dart';
 import 'maidagent_service.dart';
 import 'maidagent_status_notifier.dart';
 
-/// One agent service per mounted agent view. The service retains the daemon
-/// sessions it scans so repeated refreshes reuse one forward, and releases
-/// them when the view goes away.
-final maidAgentServiceProvider = Provider.autoDispose<MaidAgentService>((ref) {
+/// The app's single agent service. It stays alive for the whole session so a
+/// running structured turn keeps streaming while the user switches away from
+/// its conversation tab, and so the conversation runtime keeps its loaded
+/// history.
+final maidAgentServiceProvider = Provider<MaidAgentService>((ref) {
   final service = MaidAgentService(
     manager: ref.watch(connectionManagerProvider),
     repository: ref.watch(serverRepositoryProvider),
@@ -26,12 +27,7 @@ final maidAgentServiceProvider = Provider.autoDispose<MaidAgentService>((ref) {
 /// through the system-notification path only while the user has left the app.
 final maidAgentStatusWatcherProvider =
     Provider.autoDispose<MaidAgentStatusWatcher>((ref) {
-      final service = MaidAgentService(
-        manager: ref.watch(connectionManagerProvider),
-        repository: ref.watch(serverRepositoryProvider),
-        registry: ref.watch(maidCafeSessionRegistryProvider),
-      );
-      ref.onDispose(service.dispose);
+      final service = ref.watch(maidAgentServiceProvider);
       final watcher = MaidAgentStatusWatcher(
         scan: () async {
           final servers = ref.read(serversProvider).asData?.value;

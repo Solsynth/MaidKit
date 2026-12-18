@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/services.dart';
+import 'package:island_ui_foundation/island_ui_foundation.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:maid_kit/theme.dart';
 
+import 'maidagent_completion.dart';
 import 'maidagent_agents.dart';
 import 'maidagent_models.dart';
 import 'maidagent_protocol.dart';
@@ -30,6 +34,8 @@ class MaidAgentDraftView extends StatefulWidget {
     required this.onChanged,
     required this.onAddWorkspace,
     required this.onSubmit,
+    this.onComplete,
+    this.agentOrder = const [],
   });
 
   final MaidAgentDraft draft;
@@ -45,6 +51,12 @@ class MaidAgentDraftView extends StatefulWidget {
   final VoidCallback onAddWorkspace;
   final ValueChanged<String> onSubmit;
 
+  /// Path completion for the draft's working directory (`@` or `foo/`).
+  final Future<List<MaidAgentFileEntry>> Function(String prefix)? onComplete;
+
+  /// Agents in this machine's remembered order (last/most used first).
+  final List<MaidAgentKind> agentOrder;
+
   @override
   State<MaidAgentDraftView> createState() => _MaidAgentDraftViewState();
 }
@@ -55,6 +67,10 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
   final _branch = TextEditingController();
   var _useWorktree = false;
   var _composerFocused = false;
+  List<MaidAgentFileEntry> _suggestions = const [];
+  int _suggestionIndex = 0;
+  Timer? _completeDebounce;
+  int _completeGeneration = 0;
 
   @override
   void initState() {
@@ -67,6 +83,10 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
   void didUpdateWidget(covariant MaidAgentDraftView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.draft.id != widget.draft.id) {
+      _completeDebounce?.cancel();
+      _completeGeneration++;
+      _suggestions = const [];
+      _suggestionIndex = 0;
       _input.clear();
       _syncControllersFromDraft();
     }
@@ -85,6 +105,7 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
   @override
   void dispose() {
     _inputFocus.removeListener(_onFocusChanged);
+    _completeDebounce?.cancel();
     _input.dispose();
     _inputFocus.dispose();
     _branch.dispose();
@@ -108,6 +129,27 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
     }
     if (_input.value.composing.isValid) return KeyEventResult.ignored;
     final shift = HardwareKeyboard.instance.isShiftPressed;
+    if (_suggestions.isNotEmpty) {
+      if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+        _moveSuggestion(1);
+        return KeyEventResult.handled;
+      }
+      if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+        _moveSuggestion(-1);
+        return KeyEventResult.handled;
+      }
+      if (event.logicalKey == LogicalKeyboardKey.tab ||
+          (event.logicalKey == LogicalKeyboardKey.enter && !shift)) {
+        _acceptSuggestion(
+          _suggestions[_suggestionIndex.clamp(0, _suggestions.length - 1)],
+        );
+        return KeyEventResult.handled;
+      }
+      if (event.logicalKey == LogicalKeyboardKey.escape) {
+        _dismissSuggestions();
+        return KeyEventResult.handled;
+      }
+    }
     if (event.logicalKey == LogicalKeyboardKey.enter && !shift) {
       _submit();
       return KeyEventResult.handled;
@@ -115,10 +157,129 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
     return KeyEventResult.ignored;
   }
 
+  void _onInputChanged(String text) {
+    _completeDebounce?.cancel();
+    _completeGeneration++;
+    final complete = widget.onComplete;
+    if (complete == null) return;
+    final completion = maidAgentCompletionQuery(
+      text,
+      selection: _input.selection,
+    );
+    if (completion == null) {
+      _dismissSuggestions();
+      return;
+    }
+    final query = completion.query;
+    final generation = _completeGeneration;
+    final draftId = widget.draft.id;
+    _completeDebounce = Timer(const Duration(milliseconds: 160), () async {
+      try {
+        final entries = await complete(query);
+        if (!mounted ||
+            generation != _completeGeneration ||
+            widget.draft.id != draftId) {
+          return;
+        }
+        setState(() {
+          _suggestions = entries;
+          _suggestionIndex = 0;
+        });
+      } catch (_) {
+        if (mounted && generation == _completeGeneration) {
+          setState(() {
+            _suggestions = const [];
+            _suggestionIndex = 0;
+          });
+        }
+      }
+    });
+  }
+
+  void _dismissSuggestions() {
+    _completeDebounce?.cancel();
+    _completeGeneration++;
+    if (_suggestions.isEmpty && _suggestionIndex == 0) return;
+    if (mounted) {
+      setState(() {
+        _suggestions = const [];
+        _suggestionIndex = 0;
+      });
+    }
+  }
+
+  void _moveSuggestion(int delta) {
+    if (_suggestions.isEmpty) return;
+    setState(() {
+      final next = (_suggestionIndex + delta) % _suggestions.length;
+      _suggestionIndex = next < 0 ? next + _suggestions.length : next;
+    });
+  }
+
+  void _acceptSuggestion(MaidAgentFileEntry entry) {
+    final text = _input.text;
+    final selection = _input.selection;
+    final cursor = selection.isValid
+        ? selection.baseOffset.clamp(0, text.length)
+        : text.length;
+    final before = text.substring(0, cursor);
+    final match = RegExp(r'([^\s]*)$').firstMatch(before);
+    final rawToken = match?.group(1) ?? '';
+    final start = cursor - rawToken.length;
+    final prefix = rawToken.startsWith('@') ? '@' : '';
+    final inserted = '$prefix${entry.path}${entry.isDir ? '/' : ''}';
+    final next = text.substring(0, start) + inserted + text.substring(cursor);
+    _input.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: start + inserted.length),
+    );
+    setState(() {});
+    _dismissSuggestions();
+    _inputFocus.requestFocus();
+  }
+
+  Widget _buildSuggestionsMenu(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Container(
+      constraints: const BoxConstraints(maxHeight: 200),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh,
+        borderRadius: MaidKitRadius.menuRadius,
+      ),
+      child: ListView.builder(
+        shrinkWrap: true,
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        itemCount: _suggestions.length,
+        itemBuilder: (context, index) {
+          final entry = _suggestions[index];
+          final selected = index == _suggestionIndex;
+          return ListTile(
+            dense: true,
+            visualDensity: VisualDensity.compact,
+            selected: selected,
+            selectedTileColor: scheme.primaryContainer.withValues(alpha: 0.4),
+            leading: Icon(
+              entry.isDir ? Symbols.folder : Symbols.description,
+              size: 16,
+            ),
+            title: Text(
+              entry.path,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall,
+            ),
+            onTap: () => _acceptSuggestion(entry),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _openModelPicker() async {
     final kind = widget.draft.kind;
     if (kind == null) return;
-    final picked = await showMaidAgentModelPickerDialog(
+    final picked = await showMaidAgentModelPickerSheet(
       context,
       kind: kind,
       currentModel: widget.draft.model,
@@ -331,21 +492,19 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
                               ),
                               hintText: 'agent/branch-name',
                               filled: true,
-                              fillColor: scheme.surfaceContainerHigh,
+                              fillColor: scheme.surfaceContainerHigh.withValues(
+                                alpha: 0.7,
+                              ),
                               contentPadding: const EdgeInsets.symmetric(
                                 horizontal: MaidKitSpace.sm,
                                 vertical: MaidKitSpace.sm,
                               ),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(
-                                  MaidKitRadius.sm,
-                                ),
+                              border: const OutlineInputBorder(
+                                borderRadius: MaidKitRadius.inputRadius,
                                 borderSide: BorderSide.none,
                               ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(
-                                  MaidKitRadius.sm,
-                                ),
+                              enabledBorder: const OutlineInputBorder(
+                                borderRadius: MaidKitRadius.inputRadius,
                                 borderSide: BorderSide.none,
                               ),
                             ),
@@ -365,14 +524,19 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
 
                         const SizedBox(height: MaidKitSpace.md),
 
+                        if (_suggestions.isNotEmpty) ...[
+                          _buildSuggestionsMenu(context),
+                          const SizedBox(height: MaidKitSpace.xs),
+                        ],
+
                         // Unified tonal composer card (borderless unless focused)
                         AnimatedContainer(
                           duration: const Duration(milliseconds: 120),
                           decoration: BoxDecoration(
-                            color: scheme.surfaceContainerHigh,
-                            borderRadius: BorderRadius.circular(
-                              MaidKitRadius.sm,
+                            color: scheme.surfaceContainerHigh.withValues(
+                              alpha: 0.7,
                             ),
+                            borderRadius: MaidKitRadius.inputRadius,
                             border: _composerFocused
                                 ? Border.all(
                                     color: scheme.primary.withValues(
@@ -415,7 +579,10 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
                                     focusedBorder: InputBorder.none,
                                     filled: false,
                                   ),
-                                  onChanged: (_) => setState(() {}),
+                                  onChanged: (value) {
+                                    setState(() {});
+                                    _onInputChanged(value);
+                                  },
                                 ),
                               ),
                               Padding(
@@ -675,25 +842,33 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
           ),
         );
       },
-      itemBuilder: (context) => [
-        for (final def in maidAgentDefinitions)
-          PopupMenuItem<MaidAgentKind>(
-            value: def.kind,
-            child: Row(
-              children: [
-                Icon(
-                  _providerIcon(def.kind),
-                  size: 16,
-                  color: selected == def.kind ? scheme.primary : null,
-                ),
-                const SizedBox(width: MaidKitSpace.sm),
-                Expanded(child: Text(def.name)),
-                if (selected == def.kind)
-                  Icon(Symbols.check, size: 15, color: scheme.primary),
-              ],
+      itemBuilder: (context) {
+        final definitions = <MaidAgentDefinition>[
+          for (final kind in widget.agentOrder)
+            ...maidAgentDefinitions.where((def) => def.kind == kind),
+          for (final def in maidAgentDefinitions)
+            if (!widget.agentOrder.contains(def.kind)) def,
+        ];
+        return [
+          for (final def in definitions)
+            PopupMenuItem<MaidAgentKind>(
+              value: def.kind,
+              child: Row(
+                children: [
+                  Icon(
+                    _providerIcon(def.kind),
+                    size: 16,
+                    color: selected == def.kind ? scheme.primary : null,
+                  ),
+                  const SizedBox(width: MaidKitSpace.sm),
+                  Expanded(child: Text(def.name)),
+                  if (selected == def.kind)
+                    Icon(Symbols.check, size: 15, color: scheme.primary),
+                ],
+              ),
             ),
-          ),
-      ],
+        ];
+      },
       child: _ToolbarPillButton(
         icon: selected == null ? Symbols.smart_toy : _providerIcon(selected),
         label: selected == null
@@ -866,17 +1041,19 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
   }
 }
 
-/// Searchable model picker dialog backed by the agent's live probed catalog.
-Future<String?> showMaidAgentModelPickerDialog(
+/// Searchable model picker sheet backed by the agent's live probed catalog.
+Future<String?> showMaidAgentModelPickerSheet(
   BuildContext context, {
   required MaidAgentKind kind,
   required String? currentModel,
   required MaidAgentCapabilities? capabilities,
   required bool probing,
   required VoidCallback onRefresh,
-}) => showDialog<String>(
+}) => showModalBottomSheet<String>(
   context: context,
-  builder: (dialogContext) => _MaidAgentModelPickerDialog(
+  isScrollControlled: true,
+  useSafeArea: true,
+  builder: (sheetContext) => _MaidAgentModelPickerSheet(
     kind: kind,
     currentModel: currentModel,
     capabilities: capabilities,
@@ -885,8 +1062,8 @@ Future<String?> showMaidAgentModelPickerDialog(
   ),
 );
 
-class _MaidAgentModelPickerDialog extends StatefulWidget {
-  const _MaidAgentModelPickerDialog({
+class _MaidAgentModelPickerSheet extends StatefulWidget {
+  const _MaidAgentModelPickerSheet({
     required this.kind,
     required this.currentModel,
     required this.capabilities,
@@ -901,12 +1078,12 @@ class _MaidAgentModelPickerDialog extends StatefulWidget {
   final VoidCallback onRefresh;
 
   @override
-  State<_MaidAgentModelPickerDialog> createState() =>
-      _MaidAgentModelPickerDialogState();
+  State<_MaidAgentModelPickerSheet> createState() =>
+      _MaidAgentModelPickerSheetState();
 }
 
-class _MaidAgentModelPickerDialogState
-    extends State<_MaidAgentModelPickerDialog> {
+class _MaidAgentModelPickerSheetState
+    extends State<_MaidAgentModelPickerSheet> {
   final _search = TextEditingController();
   String _query = '';
 
@@ -934,39 +1111,45 @@ class _MaidAgentModelPickerDialogState
     final canUseCustom =
         q.isNotEmpty && !allModels.any((m) => m.id.toLowerCase() == q);
 
-    return AlertDialog(
-      titlePadding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
-      contentPadding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+    return SheetScaffold(
       title: Row(
         children: [
           Icon(_providerIcon(widget.kind), size: 18, color: scheme.primary),
-          const SizedBox(width: MaidKitSpace.xs),
+          const SizedBox(width: MaidKitSpace.sm),
           Expanded(
             child: Text(
               '${maidAgentDisplayName(widget.kind)} · ${'agentHostSelectModel'.tr()}',
-              style: theme.textTheme.titleMedium,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
-          ),
-          IconButton(
-            tooltip: 'agentHostRefreshModels'.tr(),
-            visualDensity: VisualDensity.compact,
-            onPressed: widget.probing
-                ? null
-                : () {
-                    widget.onRefresh();
-                    Navigator.of(context).pop();
-                  },
-            icon: const Icon(Symbols.refresh, size: 18),
           ),
         ],
       ),
-      content: SizedBox(
-        width: 460,
-        height: 380,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
+      actions: [
+        IconButton(
+          tooltip: 'agentHostRefreshModels'.tr(),
+          visualDensity: VisualDensity.compact,
+          onPressed: widget.probing
+              ? null
+              : () {
+                  widget.onRefresh();
+                  Navigator.of(context).pop();
+                },
+          icon: const Icon(Symbols.refresh, size: 18),
+        ),
+      ],
+      heightFactor: 0.72,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              MaidKitSpace.xl,
+              MaidKitSpace.xs,
+              MaidKitSpace.xl,
+              MaidKitSpace.sm,
+            ),
+            child: TextField(
               controller: _search,
               autofocus: true,
               decoration: InputDecoration(
@@ -986,84 +1169,81 @@ class _MaidAgentModelPickerDialogState
                 }
               },
             ),
-            const SizedBox(height: MaidKitSpace.sm),
-            Expanded(
-              child: widget.probing && allModels.isEmpty
-                  ? Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+          Expanded(
+            child: widget.probing && allModels.isEmpty
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        const SizedBox(height: MaidKitSpace.sm),
+                        Text(
+                          'agentHostWakingAgent'.tr(
+                            args: [maidAgentDisplayName(widget.kind)],
                           ),
-                          const SizedBox(height: MaidKitSpace.sm),
-                          Text(
-                            'agentHostWakingAgent'.tr(
-                              args: [maidAgentDisplayName(widget.kind)],
-                            ),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : ListView(
+                    padding: const EdgeInsets.fromLTRB(
+                      MaidKitSpace.md,
+                      0,
+                      MaidKitSpace.md,
+                      MaidKitSpace.xxl,
+                    ),
+                    children: [
+                      _ModelRow(
+                        title: 'default',
+                        subtitle: caps?.defaultModel != null
+                            ? '${'agentHostCliDefault'.tr()} (${caps!.defaultModel})'
+                            : 'agentHostCliDefault'.tr(),
+                        selected: widget.currentModel == 'default',
+                        onTap: () => Navigator.of(context).pop('default'),
+                      ),
+                      if (canUseCustom)
+                        _ModelRow(
+                          title: _query.trim(),
+                          subtitle: 'agentHostUseCustomModel'.tr(),
+                          selected: widget.currentModel == _query.trim(),
+                          onTap: () => Navigator.of(context).pop(_query.trim()),
+                        ),
+                      if (filtered.isEmpty && !canUseCustom)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: MaidKitSpace.lg,
+                          ),
+                          child: Text(
+                            caps?.error ?? 'agentHostNoModelsDiscovered'.tr(),
+                            textAlign: TextAlign.center,
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: scheme.onSurfaceVariant,
                             ),
                           ),
-                        ],
-                      ),
-                    )
-                  : ListView(
-                      padding: EdgeInsets.zero,
-                      children: [
-                        _ModelRow(
-                          title: 'default',
-                          subtitle: caps?.defaultModel != null
-                              ? '${'agentHostCliDefault'.tr()} (${caps!.defaultModel})'
-                              : 'agentHostCliDefault'.tr(),
-                          selected: widget.currentModel == 'default',
-                          onTap: () => Navigator.of(context).pop('default'),
                         ),
-                        if (canUseCustom)
-                          _ModelRow(
-                            title: _query.trim(),
-                            subtitle: 'agentHostUseCustomModel'.tr(),
-                            selected: widget.currentModel == _query.trim(),
-                            onTap: () =>
-                                Navigator.of(context).pop(_query.trim()),
-                          ),
-                        if (filtered.isEmpty && !canUseCustom)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              vertical: MaidKitSpace.lg,
-                            ),
-                            child: Text(
-                              caps?.error ?? 'agentHostNoModelsDiscovered'.tr(),
-                              textAlign: TextAlign.center,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        for (final model in filtered)
-                          _ModelRow(
-                            title: model.label,
-                            subtitle: model.label == model.id
-                                ? (model.provider ?? '')
-                                : model.id,
-                            efforts: model.reasoningEfforts,
-                            selected: widget.currentModel == model.id,
-                            onTap: () => Navigator.of(context).pop(model.id),
-                          ),
-                      ],
-                    ),
-            ),
-          ],
-        ),
+                      for (final model in filtered)
+                        _ModelRow(
+                          title: model.label,
+                          subtitle: model.label == model.id
+                              ? (model.provider ?? '')
+                              : model.id,
+                          efforts: model.reasoningEfforts,
+                          selected: widget.currentModel == model.id,
+                          onTap: () => Navigator.of(context).pop(model.id),
+                        ),
+                    ],
+                  ),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text('agentHostClose'.tr()),
-        ),
-      ],
     );
   }
 }
@@ -1172,20 +1352,20 @@ class _ToolbarPillButton extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final bg = active
-        ? scheme.primaryContainer.withValues(alpha: 0.55)
+        ? scheme.secondaryContainer
         : highlighted
         ? scheme.primary.withValues(alpha: 0.12)
-        : scheme.surfaceContainerHighest.withValues(alpha: 0.55);
+        : scheme.surfaceContainerHigh.withValues(alpha: 0.7);
     final fg = active || highlighted
-        ? scheme.primary
-        : scheme.onSurface.withValues(alpha: 0.9);
+        ? (active ? scheme.onSecondaryContainer : scheme.primary)
+        : scheme.onSurfaceVariant;
 
     final content = Container(
-      height: 28,
+      height: 30,
       padding: const EdgeInsets.symmetric(horizontal: 8),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+        borderRadius: BorderRadius.circular(MaidKitRadius.chip),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1225,7 +1405,7 @@ class _ToolbarPillButton extends StatelessWidget {
 
     if (onTap == null) return content;
     return InkWell(
-      borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+      borderRadius: BorderRadius.circular(MaidKitRadius.chip),
       onTap: onTap,
       child: content,
     );

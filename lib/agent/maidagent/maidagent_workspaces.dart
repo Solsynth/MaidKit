@@ -106,6 +106,164 @@ class MaidAgentWorkspaceStore {
   }
 }
 
+/// Persists how often each machine has been started from, so the quick-start
+/// list leads with the machines the user actually works on.
+class MaidAgentMachineUsageStore {
+  MaidAgentMachineUsageStore({SharedPreferencesAsync? preferences})
+    : _preferences = preferences ?? SharedPreferencesAsync();
+
+  static const _storageKey = 'maidagent_machine_usage_v1';
+
+  final SharedPreferencesAsync _preferences;
+
+  Future<Map<String, int>> load() async {
+    final raw = await _preferences.getString(_storageKey);
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      final usage = <String, int>{};
+      for (final entry in decoded.entries) {
+        final key = entry.key.toString();
+        final value = entry.value;
+        final count = value is int ? value : int.tryParse('$value');
+        if (key.isNotEmpty && count != null && count > 0) {
+          usage[key] = count;
+        }
+      }
+      return usage;
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<Map<String, int>> record(String hostKey) async {
+    final current = Map<String, int>.from(await load());
+    current[hostKey] = (current[hostKey] ?? 0) + 1;
+    await _preferences.setString(_storageKey, jsonEncode(current));
+    return current;
+  }
+}
+
+/// Remembers which coding agents have been used on one machine.
+@immutable
+class MaidAgentMachineAgents {
+  const MaidAgentMachineAgents({this.lastUsed, this.counts = const {}});
+
+  /// The most recently launched agent on this machine.
+  final MaidAgentKind? lastUsed;
+
+  /// Launch counts per agent kind on this machine.
+  final Map<MaidAgentKind, int> counts;
+
+  /// Agents that have actually been used here, most recent first.
+  List<MaidAgentKind> usedKinds(List<MaidAgentKind> catalog) {
+    final sorted = ordered(catalog);
+    return [
+      for (final kind in sorted)
+        if ((counts[kind] ?? 0) > 0 || kind == lastUsed) kind,
+    ];
+  }
+
+  /// Every known agent in the machine's remembered order: last used first,
+  /// then by launch count, then the catalog's own order.
+  List<MaidAgentKind> ordered(List<MaidAgentKind> catalog) {
+    final indexByName = <MaidAgentKind, int>{
+      for (var i = 0; i < catalog.length; i++) catalog[i]: i,
+    };
+    final kinds = [
+      for (final kind in catalog)
+        if (kind != MaidAgentKind.unknown) kind,
+    ];
+    kinds.sort((a, b) {
+      if (a == lastUsed && b != lastUsed) return -1;
+      if (b == lastUsed && a != lastUsed) return 1;
+      final byCount = (counts[b] ?? 0).compareTo(counts[a] ?? 0);
+      if (byCount != 0) return byCount;
+      return (indexByName[a] ?? 999).compareTo(indexByName[b] ?? 999);
+    });
+    return kinds;
+  }
+}
+
+/// Persists used agents per machine in `SharedPreferencesAsync`.
+class MaidAgentMachineAgentsStore {
+  MaidAgentMachineAgentsStore({SharedPreferencesAsync? preferences})
+    : _preferences = preferences ?? SharedPreferencesAsync();
+
+  static const _storageKey = 'maidagent_machine_agents_v1';
+
+  final SharedPreferencesAsync _preferences;
+
+  Future<Map<String, MaidAgentMachineAgents>> load() async {
+    final raw = await _preferences.getString(_storageKey);
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      final result = <String, MaidAgentMachineAgents>{};
+      for (final entry in decoded.entries) {
+        final hostKey = entry.key.toString();
+        final value = entry.value;
+        if (hostKey.isEmpty || value is! Map) continue;
+        final lastUsed = MaidAgentKind.values
+            .asNameMap()[value['last']?.toString()];
+        final counts = <MaidAgentKind, int>{};
+        final rawCounts = value['counts'];
+        if (rawCounts is Map) {
+          for (final countEntry in rawCounts.entries) {
+            final kind = MaidAgentKind.values
+                .asNameMap()[countEntry.key.toString()];
+            final rawCount = countEntry.value;
+            final count = rawCount is int
+                ? rawCount
+                : int.tryParse('$rawCount');
+            if (kind != null && count != null && count > 0) {
+              counts[kind] = count;
+            }
+          }
+        }
+        if (lastUsed != null || counts.isNotEmpty) {
+          result[hostKey] = MaidAgentMachineAgents(
+            lastUsed: lastUsed,
+            counts: counts,
+          );
+        }
+      }
+      return result;
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<Map<String, MaidAgentMachineAgents>> record(
+    String hostKey,
+    MaidAgentKind kind,
+  ) async {
+    if (kind == MaidAgentKind.unknown) return load();
+    final current = Map<String, MaidAgentMachineAgents>.from(await load());
+    final previous = current[hostKey] ?? const MaidAgentMachineAgents();
+    final counts = Map<MaidAgentKind, int>.from(previous.counts);
+    counts[kind] = (counts[kind] ?? 0) + 1;
+    current[hostKey] = MaidAgentMachineAgents(lastUsed: kind, counts: counts);
+    await _preferences.setString(
+      _storageKey,
+      jsonEncode({
+        for (final entry in current.entries)
+          entry.key: {
+            if (entry.value.lastUsed != null)
+              'last': entry.value.lastUsed!.name,
+            'counts': {
+              for (final count in entry.value.counts.entries)
+                count.key.name: count.value,
+            },
+          },
+      }),
+    );
+    return current;
+  }
+}
+
 /// An unrecorded draft conversation created when the user clicks "New".
 ///
 /// Sits in the sidebar with agent and model initially unselected (`null`).

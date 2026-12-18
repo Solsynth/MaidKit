@@ -563,6 +563,7 @@ class MaidAgentService {
 
   /// Scans this device and every server that has a live route.
   Future<MaidAgentScanResult> scan(List<Server> servers) async {
+    await structuredRuntime.ensureLoaded();
     retainServers(servers);
     final sessions = <MaidAgentSession>[];
     final errors = <String, String>{};
@@ -1524,23 +1525,48 @@ class MaidAgentService {
   Future<List<MaidAgentFileEntry>> complete(
     MaidAgentSession session,
     String prefix,
-  ) async {
-    if (session.source == MaidAgentSource.daemon) {
-      final server = await _serverFor(session);
-      final client = await _daemonClientFor(server);
-      if (client == null) {
+  ) => completePath(
+    source: session.source,
+    cwd: session.cwd,
+    serverId: session.serverId,
+    remoteId: session.remoteId,
+    prefix: prefix,
+  );
+
+  /// Path completion for a working directory, independent of a live session so
+  /// drafts can complete files before their first message launches the agent.
+  Future<List<MaidAgentFileEntry>> completePath({
+    required MaidAgentSource source,
+    String? cwd,
+    int? serverId,
+    String? remoteId,
+    required String prefix,
+  }) async {
+    if (source == MaidAgentSource.daemon) {
+      final server = serverId == null
+          ? null
+          : await repository.serverById(serverId);
+      if (server == null) {
         throw const MaidAgentUnavailableException('Daemon route unavailable.');
       }
-      return client.complete(session.remoteId, prefix);
+      final client = await _daemonClientFor(server);
+      if (client == null || remoteId == null) {
+        throw const MaidAgentUnavailableException('Daemon route unavailable.');
+      }
+      return client.complete(remoteId, prefix);
     }
-    final cwd = session.cwd;
     if (cwd == null || cwd.isEmpty) return const [];
     final script = _completeScript(cwd, prefix);
     final String output;
-    if (session.source == MaidAgentSource.local) {
+    if (source == MaidAgentSource.local) {
       output = (await _runLocal('sh', ['-c', script])).$1;
     } else {
-      final server = await _serverFor(session);
+      final server = serverId == null
+          ? null
+          : await repository.serverById(serverId);
+      if (server == null) {
+        throw const MaidAgentUnavailableException('Server is not connected.');
+      }
       final client = manager.clientFor(server.id);
       if (client == null) {
         throw const MaidAgentUnavailableException('Server is not connected.');

@@ -371,7 +371,7 @@ class _MaidAgentComposerState extends State<MaidAgentComposer> {
   Future<void> _openModelPicker() async {
     final kind = widget.agentKind;
     if (kind == null) return;
-    final picked = await showMaidAgentModelPickerDialog(
+    final picked = await showMaidAgentModelPickerSheet(
       context,
       kind: kind,
       currentModel: widget.model ?? 'default',
@@ -463,8 +463,8 @@ class _MaidAgentComposerState extends State<MaidAgentComposer> {
                   decoration: BoxDecoration(
                     color: _dragging
                         ? scheme.primaryContainer.withValues(alpha: 0.35)
-                        : scheme.surfaceContainerHigh,
-                    borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+                        : scheme.surfaceContainerHigh.withValues(alpha: 0.7),
+                    borderRadius: MaidKitRadius.inputRadius,
                     border: _dragging || _focused
                         ? Border.all(
                             color: scheme.primary.withValues(alpha: 0.6),
@@ -472,8 +472,8 @@ class _MaidAgentComposerState extends State<MaidAgentComposer> {
                         : null,
                   ),
                   padding: const EdgeInsets.symmetric(
-                    vertical: 4,
-                    horizontal: 6,
+                    vertical: 6,
+                    horizontal: 8,
                   ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -722,7 +722,7 @@ class _MaidAgentComposerState extends State<MaidAgentComposer> {
       constraints: const BoxConstraints(maxHeight: 220),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+        borderRadius: MaidKitRadius.menuRadius,
       ),
       child: ListView.builder(
         shrinkWrap: true,
@@ -1071,7 +1071,7 @@ class _MaidAgentComposerState extends State<MaidAgentComposer> {
       constraints: const BoxConstraints(maxHeight: 200),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+        borderRadius: MaidKitRadius.menuRadius,
       ),
       child: ListView.builder(
         shrinkWrap: true,
@@ -1115,8 +1115,8 @@ class _MaidAgentComposerState extends State<MaidAgentComposer> {
       margin: const EdgeInsets.only(bottom: MaidKitSpace.xs),
       constraints: const BoxConstraints(maxHeight: 140),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+        color: scheme.surfaceContainerHigh.withValues(alpha: 0.6),
+        borderRadius: MaidKitRadius.menuRadius,
       ),
       child: ListView.separated(
         shrinkWrap: true,
@@ -1203,21 +1203,19 @@ class _ComposerDiffStatPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final addedColor = theme.brightness == Brightness.dark
-        ? const Color(0xFF81C784)
-        : const Color(0xFF2E7D32);
+    final addedColor = scheme.primary;
     return Padding(
       padding: const EdgeInsets.only(left: MaidKitSpace.xs),
       child: Tooltip(
         message: 'agentHostTabChanges'.tr(),
         child: InkWell(
-          borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+          borderRadius: BorderRadius.circular(MaidKitRadius.chip),
           onTap: onTap,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
             decoration: BoxDecoration(
               color: scheme.surfaceContainerHigh,
-              borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+              borderRadius: BorderRadius.circular(MaidKitRadius.chip),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -1271,7 +1269,7 @@ class _KeyButton extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(right: MaidKitSpace.xs),
       child: InkWell(
-        borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+        borderRadius: BorderRadius.circular(MaidKitRadius.chip),
         onTap: onTap,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -1279,7 +1277,7 @@ class _KeyButton extends StatelessWidget {
             color: accent
                 ? scheme.primaryContainer
                 : scheme.surfaceContainerHighest.withValues(alpha: 0.6),
-            borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+            borderRadius: BorderRadius.circular(MaidKitRadius.chip),
           ),
           child: Text(
             label,
@@ -1317,13 +1315,13 @@ class _InlineStatusPill extends StatelessWidget {
         : scheme.surfaceContainerHighest.withValues(alpha: 0.65);
     final fg = tinted ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
     return InkWell(
-      borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+      borderRadius: BorderRadius.circular(MaidKitRadius.chip),
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
         decoration: BoxDecoration(
           color: bg,
-          borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+          borderRadius: BorderRadius.circular(MaidKitRadius.chip),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -1373,9 +1371,9 @@ class _ComposerActionTile extends StatelessWidget {
     final fg = active ? scheme.primary : scheme.onSurface;
     return Material(
       color: bg,
-      borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+      borderRadius: BorderRadius.circular(MaidKitRadius.md),
       child: InkWell(
-        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+        borderRadius: BorderRadius.circular(MaidKitRadius.md),
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(
@@ -1424,7 +1422,7 @@ class _DrawerOptionPill extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(right: MaidKitSpace.xs),
       child: InkWell(
-        borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+        borderRadius: BorderRadius.circular(MaidKitRadius.chip),
         onTap: onTap,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -1432,7 +1430,7 @@ class _DrawerOptionPill extends StatelessWidget {
             color: selected
                 ? scheme.primaryContainer.withValues(alpha: 0.7)
                 : scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-            borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+            borderRadius: BorderRadius.circular(MaidKitRadius.chip),
           ),
           child: Text(
             label,
@@ -1452,8 +1450,8 @@ class _DrawerOptionPill extends StatelessWidget {
 Color _composerStatusColor(MaidAgentStatus status, ColorScheme scheme) =>
     switch (status) {
       MaidAgentStatus.running => scheme.primary,
-      MaidAgentStatus.waiting => const Color(0xFFE6A23C),
-      MaidAgentStatus.idle => scheme.tertiary,
+      MaidAgentStatus.waiting => scheme.tertiary,
+      MaidAgentStatus.idle => scheme.tertiary.withValues(alpha: 0.7),
       MaidAgentStatus.exited => scheme.outline,
       MaidAgentStatus.unknown => scheme.outlineVariant,
     };

@@ -1,9 +1,18 @@
 # Coding agents (`maidagent`)
 
-**Coding agents** is a dedicated workspace tab (`CodingAgentsSessionTab`,
-opened via `TerminalTabsNotifier.openCodingAgents` and listed in `PaneLauncher`
-and the command palette), separate from the built-in Assistant chat tab. Its
-control-plane layout and workflow take inspiration from Paseo (`paseo.sh`):
+**Coding agents** lives in the workspace's **home tab** (the non-closeable tab
+whose `DashboardTab` id is `dashboard`), as its **Agents** mode beside the
+servers dashboard. Tapping the already-selected home tab in the workspace bar
+opens a sheet that introduces the other mode and asks before switching; the tab
+chip's icon and label follow the active mode. Both modes stay mounted once
+visited so drafts, selection and scroll positions survive, and the inactive
+mode pauses its polling. `HomeMode` is owned by `homeModeProvider`
+(`lib/servers/home_mode.dart`); `openCodingAgents()` selects the home tab and
+switches to Agents mode (a split `paneId` still mounts a standalone
+`CodingAgentsSessionTab`), while `openDashboard()` returns it to the servers
+view. The older built-in Assistant chat tab (`AgentChatSessionTab`, `AgentPage`)
+is separate and unchanged. The control-plane layout and workflow take
+inspiration from Paseo (`paseo.sh`):
 
 * **Structured native CLI runtime (Paseo-style).** For `claude`, `codex`,
   `opencode`, `pi` and `omp`, MaidKit can drive the CLI directly in native
@@ -13,13 +22,40 @@ control-plane layout and workflow take inspiration from Paseo (`paseo.sh`):
   thinking blocks, live expandable tool-call cards, todos and turn token/cost
   metrics while preserving native session/thread ids for `--resume` and real
   `SIGINT` interruption.
+* **Persisted structured conversations.** Conversations created or resumed in
+  MaidAgent are saved per session under
+  `<application support>/maidagent_conversations/` (session metadata, model,
+  permission mode, provider session id and timeline events). The next app run
+  loads them before discovery, normalizes an interrupted `running` turn to
+  `idle`, skips duplicate Claude/Codex history discoveries of the same provider
+  session, and resumes the native CLI with its saved provider id. Closing a
+  session removes its stored file; native tmux sessions keep living on the host
+  as before.
 * **Resumable history discovery.** On this device, discovery also surfaces
   recent Claude Code (`~/.claude/projects/*/*.jsonl`) and Codex
   (`~/.codex/sessions/*/*/*/rollout-*.jsonl`) sessions so you can inspect
   their structured transcript and resume them directly.
-* **Status-first sidebar.** Filter sessions by `All`, `Active`, `Attention`
-  (waiting/idle) or `Exited`, pin active sessions to a top shelf, collapse host
-  groups, and launch directly on a chosen host.
+* **Agents home canvas.** The Agents home has no page header or conversation
+  sidebar: it opens straight on machine quick-start cards (this device plus
+  every non-serial server), ordered by how often a chat was started from each
+  (`MaidAgentMachineUsageStore`, persisted in `SharedPreferencesAsync`). Each
+  machine remembers the agents used there
+  (`MaidAgentMachineAgentsStore`): a new draft preselects the last used agent
+  and kicks off its capability probe, the agent picker lists recently/most-used
+  agents first, and machine cards show the remembered agent glyphs. One tap on
+  a machine opens a new draft conversation as its own workspace tab. Below the
+  machine cards sits the full conversation list: search, status filters
+  (`All`, `Active`, `Attention`, `Exited`), a pinned shelf, and collapsible host
+  groups that nest tracked workspace folders (with quick draft/untrack actions)
+  and a scratchpad/other bucket.
+* **Each conversation is a workspace tab.** `MaidAgentConversationTab` mounts
+  `MaidAgentConversationPage` in the shared workspace tab bar beside terminals
+  and other documents; the bar chip carries the conversation title and a
+  running spinner. A draft tab is retargeted in place to the launched session's
+  id on first send, and the title follows the session/topic updates. Closing a
+  working conversation asks first; closing a draft discards it. The app-wide
+  `MaidAgentWorkspaceController` keeps scanning, structured streaming and loaded
+  history shared between the home canvas and every open conversation tab.
 * **Isolated Git worktrees.** Starting a new agent can run directly in a project
   directory or create a sibling Git worktree on a new/existing branch, with an
   optional opening prompt.

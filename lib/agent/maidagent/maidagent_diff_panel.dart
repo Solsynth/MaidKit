@@ -326,8 +326,8 @@ class _MaidAgentDiffPanelState extends State<MaidAgentDiffPanel> {
     final addedColor = _addedColor(theme);
     return Container(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+        color: scheme.surfaceContainerHigh.withValues(alpha: 0.65),
+        borderRadius: MaidKitRadius.menuRadius,
       ),
       child: ListView.builder(
         padding: const EdgeInsets.all(MaidKitSpace.xs),
@@ -346,11 +346,11 @@ class _MaidAgentDiffPanelState extends State<MaidAgentDiffPanel> {
           };
           return Material(
             color: selected
-                ? scheme.primaryContainer.withValues(alpha: 0.45)
+                ? scheme.secondaryContainer.withValues(alpha: 0.55)
                 : Colors.transparent,
-            borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+            borderRadius: BorderRadius.circular(MaidKitRadius.chip),
             child: InkWell(
-              borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+              borderRadius: BorderRadius.circular(MaidKitRadius.chip),
               onTap: () =>
                   unawaited(_loadDiff(file.path, untracked: file.isUntracked)),
               child: Padding(
@@ -445,8 +445,8 @@ class _MaidAgentDiffPanelState extends State<MaidAgentDiffPanel> {
     final addedColor = _addedColor(theme);
     return Container(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+        color: scheme.surfaceContainerHigh.withValues(alpha: 0.65),
+        borderRadius: MaidKitRadius.menuRadius,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -594,6 +594,4 @@ class _InlineBadge extends StatelessWidget {
   }
 }
 
-Color _addedColor(ThemeData theme) => theme.brightness == Brightness.dark
-    ? const Color(0xFF81C784)
-    : const Color(0xFF2E7D32);
+Color _addedColor(ThemeData theme) => theme.colorScheme.primary;

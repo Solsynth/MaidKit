@@ -1,18 +1,25 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
 import 'package:maid_kit/agent/maidagent/maidagent_agents.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_capabilities.dart';
+import 'package:maid_kit/agent/maidagent/maidagent_completion.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_composer.dart';
+import 'package:maid_kit/agent/maidagent/maidagent_conversation_store.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_models.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_protocol.dart';
+import 'package:maid_kit/agent/maidagent/maidagent_runner.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_service.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_status_notifier.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_terminal.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_workspaces.dart';
+import 'package:maid_kit/servers/home_mode.dart';
 import 'package:maid_kit/servers/terminal_tabs_provider.dart';
 import 'package:maid_kit/servers/workspace_snapshot.dart';
 
@@ -426,36 +433,56 @@ R  old/path.dart -> new/path.dart
     expect(status.files[3].statusCode, 'U');
   });
 
-  test('CodingAgentsSessionTab opens as its own workspace tab and roundtrips in snapshot', () {
+  test('openCodingAgents focuses the home tab in agents mode', () {
     final container = ProviderContainer();
     addTearDown(container.dispose);
     final notifier = container.read(terminalTabsProvider.notifier);
 
     notifier.openCodingAgents();
     final state = container.read(terminalTabsProvider);
-    expect(state.allTabs.whereType<CodingAgentsSessionTab>(), hasLength(1));
-    expect(
-      state.selectedTab?.panes.values.first.tab,
-      isA<CodingAgentsSessionTab>(),
-    );
+    expect(container.read(homeModeProvider), HomeMode.agents);
+    expect(state.tabs, hasLength(1));
+    expect(state.selectedTab?.tab, isA<DashboardTab>());
+    expect(state.allTabs.whereType<CodingAgentsSessionTab>(), isEmpty);
+    expect(container.read(dashboardFocusedProvider), isFalse);
 
-    // Opening again without paneId focuses the existing tab instead of duplicating.
-    notifier.openCodingAgents();
+    // Selecting the dashboard destination returns the home tab to its server view.
+    notifier.openDashboard();
+    expect(container.read(homeModeProvider), HomeMode.dashboard);
+    expect(container.read(dashboardFocusedProvider), isTrue);
     expect(
-      container
-          .read(terminalTabsProvider)
-          .allTabs
-          .whereType<CodingAgentsSessionTab>(),
-      hasLength(1),
+      container.read(terminalTabsProvider).selectedTab?.tab,
+      isA<DashboardTab>(),
     );
+  });
 
-    // Snapshot capture and restore preserve the CodingAgentsSessionTab.
-    final snapshot = WorkspaceSnapshot.capture(
-      container.read(terminalTabsProvider),
-      historyFor: (_) => '',
+  test('home mode toggles between dashboard and agents', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    expect(container.read(homeModeProvider), HomeMode.dashboard);
+    container.read(homeModeProvider.notifier).toggle();
+    expect(container.read(homeModeProvider), HomeMode.agents);
+    container.read(homeModeProvider.notifier).toggle();
+    expect(container.read(homeModeProvider), HomeMode.dashboard);
+  });
+
+  test('standalone CodingAgentsSessionTab still roundtrips in snapshot', () {
+    const paneId = 'main';
+    final state = TerminalTabsState(
+      tabs: [
+        WorkspaceTab(
+          id: 'coding-agents',
+          panes: {
+            paneId: const TabPane(id: paneId, tab: CodingAgentsSessionTab()),
+          },
+          layout: SessionLayoutLeaf(paneId),
+          focusedPaneId: paneId,
+        ),
+      ],
+      selectedTabId: 'coding-agents',
     );
-    final json = snapshot.toJson();
-    final decoded = WorkspaceSnapshot.fromJson(json);
+    final snapshot = WorkspaceSnapshot.capture(state, historyFor: (_) => '');
+    final decoded = WorkspaceSnapshot.fromJson(snapshot.toJson());
     expect(decoded, isNotNull);
     final restored = resolveWorkspaceSnapshot(decoded!, const {});
     expect(
@@ -466,6 +493,307 @@ R  old/path.dart -> new/path.dart
       hasLength(1),
     );
   });
+
+  test(
+    'omp/pi adapter keeps tool results on the tool card, not agent output',
+    () {
+      final decoder = MaidAgentProtocolDecoder(MaidAgentKind.omp);
+      final timeline = <MaidAgentEvent>[];
+
+      const lines = [
+        '{"type":"tool_execution_start","toolCallId":"call_1","toolName":"read","args":{"path":"README.md"}}',
+        '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Let me read it."}]}}',
+        '{"type":"tool_execution_end","toolCallId":"call_1","toolName":"read","result":{"content":[{"type":"text","text":"file body"}]},"isError":false}',
+        '{"type":"message_end","message":{"role":"toolResult","toolCallId":"call_1","toolName":"read","content":[{"type":"text","text":"file body"}],"isError":false}}',
+        '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}',
+      ];
+
+      for (final line in lines) {
+        final delta = decoder.decodeLine(line);
+        MaidAgentProtocolDecoder.applyDelta(timeline, delta);
+      }
+
+      expect(timeline, hasLength(3));
+      expect(timeline[0].kind, MaidAgentEventKind.tool);
+      expect(timeline[0].toolOutput, 'file body');
+      expect(timeline[0].toolStatus, MaidAgentToolStatus.completed);
+      expect(timeline[1].kind, MaidAgentEventKind.message);
+      expect(timeline[1].text, 'Let me read it.');
+      expect(timeline[2].kind, MaidAgentEventKind.message);
+      expect(timeline[2].text, 'Done.');
+      expect(timeline.where((e) => e.text == 'file body'), isEmpty);
+    },
+  );
+
+  test(
+    'omp/pi toolResult message marks a failed call when isError is true',
+    () {
+      final decoder = MaidAgentProtocolDecoder(MaidAgentKind.pi);
+      final timeline = <MaidAgentEvent>[];
+
+      for (final line in const [
+        '{"type":"tool_execution_start","toolCallId":"call_2","toolName":"bash","args":{"command":"false"}}',
+        '{"type":"message_end","message":{"role":"toolResult","toolCallId":"call_2","content":[{"type":"text","text":"command failed"}],"isError":true}}',
+      ]) {
+        MaidAgentProtocolDecoder.applyDelta(timeline, decoder.decodeLine(line));
+      }
+
+      expect(timeline, hasLength(1));
+      expect(timeline.single.kind, MaidAgentEventKind.tool);
+      expect(timeline.single.toolOutput, 'command failed');
+      expect(timeline.single.toolStatus, MaidAgentToolStatus.failed);
+    },
+  );
+
+  test(
+    'machine usage counts persist and rank the most-used machines first',
+    () async {
+      SharedPreferencesAsyncPlatform.instance =
+          InMemorySharedPreferencesAsync.empty();
+      final store = MaidAgentMachineUsageStore();
+      expect(await store.load(), isEmpty);
+
+      await store.record('server-2');
+      await store.record('local');
+      await store.record('server-2');
+
+      final usage = await store.load();
+      expect(usage['server-2'], 2);
+      expect(usage['local'], 1);
+    },
+  );
+
+  test(
+    'MaidAgent conversations persist sessions and timelines to disk',
+    () async {
+      final temp = await Directory.systemTemp.createTemp(
+        'maidagent_conversations_test',
+      );
+      addTearDown(() async {
+        if (await temp.exists()) await temp.delete(recursive: true);
+      });
+      final store = MaidAgentConversationStore(directory: temp);
+      final session = MaidAgentSession(
+        id: 'local:structured:claude:abc',
+        remoteId: 'structured:claude:abc',
+        kind: MaidAgentKind.claude,
+        title: 'Fix login bug',
+        source: MaidAgentSource.local,
+        hostKey: 'local',
+        hostName: 'This device',
+        cwd: '/srv/app',
+        status: MaidAgentStatus.running,
+        managed: true,
+        updatedAt: DateTime.utc(2026, 12, 18, 10),
+        backend: MaidAgentBackend.structured,
+        providerSessionId: 'sess-42',
+        model: 'claude-sonnet-4-6',
+        reasoningEffort: 'high',
+        permissionMode: MaidAgentPermissionMode.acceptEdits,
+      );
+      const events = [
+        MaidAgentEvent(
+          id: 'user-1',
+          kind: MaidAgentEventKind.message,
+          role: 'user',
+          text: 'fix login',
+        ),
+        MaidAgentEvent(
+          id: 'tool:call_1',
+          kind: MaidAgentEventKind.tool,
+          role: 'assistant',
+          title: 'Read · lib/login.dart',
+          toolCallId: 'call_1',
+          toolName: 'read',
+          toolInput: '{"path":"lib/login.dart"}',
+          toolOutput: 'class Login {}',
+          toolStatus: MaidAgentToolStatus.completed,
+        ),
+        MaidAgentEvent(
+          id: 'msg-2',
+          kind: MaidAgentEventKind.message,
+          role: 'assistant',
+          text: 'Fixed.',
+        ),
+      ];
+      await store.save(
+        MaidAgentStoredConversation(session: session, events: events),
+      );
+
+      final loaded = await store.load();
+      expect(loaded, hasLength(1));
+      expect(loaded.single.session.title, 'Fix login bug');
+      expect(loaded.single.session.providerSessionId, 'sess-42');
+      expect(loaded.single.session.reasoningEffort, 'high');
+      expect(
+        loaded.single.session.permissionMode,
+        MaidAgentPermissionMode.acceptEdits,
+      );
+      expect(loaded.single.events, hasLength(3));
+      expect(loaded.single.events[1].toolOutput, 'class Login {}');
+      expect(loaded.single.events[1].toolStatus, MaidAgentToolStatus.completed);
+
+      // A fresh runtime restores the conversation and normalizes stale status.
+      final runtime = MaidAgentStructuredRuntime(store: store);
+      addTearDown(runtime.dispose);
+      await runtime.ensureLoaded();
+      final restored = runtime.sessions().single;
+      expect(restored.id, session.id);
+      expect(restored.status, MaidAgentStatus.idle);
+      expect(runtime.timelineFor(session.id), hasLength(3));
+
+      await runtime.removeSession(session.id);
+      expect(await store.load(), isEmpty);
+    },
+  );
+
+  test(
+    'runtime saves a newly created structured session for the next app run',
+    () async {
+      final temp = await Directory.systemTemp.createTemp(
+        'maidagent_runtime_store_test',
+      );
+      addTearDown(() async {
+        if (await temp.exists()) await temp.delete(recursive: true);
+      });
+      final store = MaidAgentConversationStore(directory: temp);
+      final runtime = MaidAgentStructuredRuntime(store: store);
+      final created = runtime.createSession(
+        kind: MaidAgentKind.codex,
+        cwd: '/srv/app',
+        source: MaidAgentSource.local,
+        hostKey: 'local',
+        hostName: 'This device',
+        title: 'Ship the fix',
+        model: 'gpt-5.3-codex',
+      );
+      runtime.updateSessionConfig(created.id, reasoningEffort: 'high');
+      await runtime.flush();
+      runtime.dispose();
+
+      final reloaded = MaidAgentStructuredRuntime(store: store);
+      addTearDown(reloaded.dispose);
+      await reloaded.ensureLoaded();
+      final restored = reloaded.sessions().single;
+      expect(restored.id, created.id);
+      expect(restored.title, 'Ship the fix');
+      expect(restored.model, 'gpt-5.3-codex');
+      expect(restored.reasoningEffort, 'high');
+      expect(restored.isStructured, isTrue);
+    },
+  );
+
+  test('agent conversations open as workspace tabs, retarget in place and roundtrip snapshot', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final notifier = container.read(terminalTabsProvider.notifier);
+
+    final tab = notifier.openMaidAgentConversation(
+      conversationId: 'draft-1',
+      title: 'New conversation',
+      isDraft: true,
+    );
+    var state = container.read(terminalTabsProvider);
+    expect(state.selectedTab?.tab, isA<MaidAgentConversationTab>());
+    expect(state.allTabs.whereType<MaidAgentConversationTab>(), hasLength(1));
+
+    // Opening the same conversation again focuses its existing tab.
+    notifier.openMaidAgentConversation(
+      conversationId: 'draft-1',
+      title: 'New conversation',
+      isDraft: true,
+    );
+    expect(
+      container
+          .read(terminalTabsProvider)
+          .allTabs
+          .whereType<MaidAgentConversationTab>(),
+      hasLength(1),
+    );
+
+    // Sending the first message retargets the same workspace tab to the session.
+    notifier.updateMaidAgentConversationTab(
+      tab.id,
+      conversationId: 'local:structured:claude:abc',
+      title: 'Fix login',
+      isDraft: false,
+      working: true,
+    );
+    final updated = container
+        .read(terminalTabsProvider)
+        .allTabs
+        .whereType<MaidAgentConversationTab>()
+        .single;
+    expect(updated.conversationId, 'local:structured:claude:abc');
+    expect(updated.title, 'Fix login');
+    expect(updated.isDraft, isFalse);
+    expect(updated.working, isTrue);
+
+    final snapshot = WorkspaceSnapshot.capture(
+      container.read(terminalTabsProvider),
+      historyFor: (_) => '',
+    );
+    final decoded = WorkspaceSnapshot.fromJson(snapshot.toJson());
+    expect(decoded, isNotNull);
+    final restored = resolveWorkspaceSnapshot(decoded!, const {});
+    final restoredConversation = restored.initialTabs
+        .expand((t) => t.panes.values)
+        .map((p) => p.tab)
+        .whereType<MaidAgentConversationTab>()
+        .single;
+    expect(restoredConversation.conversationId, 'local:structured:claude:abc');
+    expect(restoredConversation.title, 'Fix login');
+  });
+
+  test('autocomplete query accepts bare @, mentions, and relative paths but not slash commands', () {
+    expect(maidAgentCompletionQuery('@')?.query, '');
+    expect(maidAgentCompletionQuery('fix @')?.hasAtPrefix, isTrue);
+    expect(maidAgentCompletionQuery('@lib/agent/')?.query, 'lib/agent/');
+    expect(maidAgentCompletionQuery('lib/ag')?.query, 'lib/ag');
+    expect(maidAgentCompletionQuery('lib/ag')?.hasAtPrefix, isFalse);
+    expect(maidAgentCompletionQuery('./')?.query, './');
+    expect(maidAgentCompletionQuery('/'), isNull);
+    expect(maidAgentCompletionQuery('/review'), isNull);
+    expect(maidAgentCompletionQuery('plain words'), isNull);
+    expect(
+      maidAgentCompletionQuery(
+        'fix @src',
+        selection: const TextSelection.collapsed(offset: 5),
+      )?.query,
+      '',
+    );
+  });
+
+  test(
+    'machine agent preferences persist and order last/most-used agents first',
+    () async {
+      SharedPreferencesAsyncPlatform.instance =
+          InMemorySharedPreferencesAsync.empty();
+      final store = MaidAgentMachineAgentsStore();
+      expect(await store.load(), isEmpty);
+
+      await store.record('server-2', MaidAgentKind.claude);
+      await store.record('server-2', MaidAgentKind.codex);
+      await store.record('server-2', MaidAgentKind.claude);
+
+      final loaded = await store.load();
+      final preference = loaded['server-2']!;
+      expect(preference.lastUsed, MaidAgentKind.claude);
+      expect(preference.counts[MaidAgentKind.claude], 2);
+      expect(preference.counts[MaidAgentKind.codex], 1);
+      expect(loaded['local'], isNull);
+
+      final catalog = [for (final def in maidAgentDefinitions) def.kind];
+      expect(preference.ordered(catalog).take(2), [
+        MaidAgentKind.claude,
+        MaidAgentKind.codex,
+      ]);
+      expect(preference.usedKinds(catalog), [
+        MaidAgentKind.claude,
+        MaidAgentKind.codex,
+      ]);
+    },
+  );
 
   test('MaidAgentPromptRecall walks sent history from empty composer and yields on edit', () {
     final recall = MaidAgentPromptRecall();

@@ -154,6 +154,79 @@ class MaidAgentSession {
     transcriptPath: transcriptPath ?? this.transcriptPath,
   );
 
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'remoteId': remoteId,
+    'kind': kind.name,
+    'title': title,
+    'source': source.name,
+    'hostKey': hostKey,
+    'hostName': hostName,
+    if (cwd != null) 'cwd': cwd,
+    if (serverId != null) 'serverId': serverId,
+    'status': status.name,
+    if (tmuxSession != null) 'tmuxSession': tmuxSession,
+    if (tmuxPane != null) 'tmuxPane': tmuxPane,
+    if (command != null) 'command': command,
+    if (pid != null) 'pid': pid,
+    if (attached) 'attached': attached,
+    if (managed) 'managed': managed,
+    if (supportsImages) 'supportsImages': supportsImages,
+    if (updatedAt != null) 'updatedAt': updatedAt!.toIso8601String(),
+    if (cursor != 0) 'cursor': cursor,
+    if (backend != null) 'backend': backend!.name,
+    if (providerSessionId != null) 'providerSessionId': providerSessionId,
+    if (model != null) 'model': model,
+    if (reasoningEffort != null) 'reasoningEffort': reasoningEffort,
+    'permissionMode': permissionMode.name,
+    if (transcriptPath != null) 'transcriptPath': transcriptPath,
+  };
+
+  /// Restores a session saved by the app's own conversation store.
+  factory MaidAgentSession.fromStoredJson(Map<String, dynamic> json) {
+    final kind =
+        MaidAgentKind.values.asNameMap()[json['kind']] ?? MaidAgentKind.unknown;
+    final source =
+        MaidAgentSource.values.asNameMap()[json['source']] ??
+        MaidAgentSource.local;
+    final status =
+        MaidAgentStatus.values.asNameMap()[json['status']] ??
+        MaidAgentStatus.idle;
+    final backend = MaidAgentBackend.values.asNameMap()[json['backend']];
+    final permissionMode =
+        MaidAgentPermissionMode.values.asNameMap()[json['permissionMode']] ??
+        MaidAgentPermissionMode.standard;
+    return MaidAgentSession(
+      id: json['id']?.toString() ?? '',
+      remoteId: json['remoteId']?.toString() ?? '',
+      kind: kind,
+      title: json['title']?.toString() ?? '',
+      source: source,
+      hostKey: json['hostKey']?.toString() ?? 'local',
+      hostName: json['hostName']?.toString() ?? '',
+      cwd: _optionalString(json['cwd']),
+      serverId: json['serverId'] is num
+          ? (json['serverId'] as num).toInt()
+          : null,
+      status: status,
+      tmuxSession: _optionalString(json['tmuxSession']),
+      tmuxPane: _optionalString(json['tmuxPane']),
+      command: _optionalString(json['command']),
+      pid: json['pid'] is num ? (json['pid'] as num).toInt() : null,
+      attached: json['attached'] == true,
+      managed: json['managed'] == true,
+      supportsImages: json['supportsImages'] == true,
+      updatedAt: _parseDate(json['updatedAt']),
+      cursor: json['cursor'] is num ? (json['cursor'] as num).toInt() : 0,
+      backend: backend,
+      providerSessionId: _optionalString(json['providerSessionId']),
+      model: _optionalString(json['model']),
+      reasoningEffort: _optionalString(json['reasoningEffort']),
+      permissionMode: permissionMode,
+      transcriptPath: _optionalString(json['transcriptPath']),
+    );
+  }
+
   factory MaidAgentSession.fromDaemonJson(
     Map<String, dynamic> json, {
     required int serverId,
@@ -392,6 +465,91 @@ class MaidAgentEvent {
     costUsd: costUsd ?? this.costUsd,
     model: model ?? this.model,
   );
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'kind': kind.name,
+    if (role != null) 'role': role,
+    'text': text,
+    if (title != null) 'title': title,
+    if (images.isNotEmpty)
+      'images': [
+        for (final image in images)
+          {
+            'dataUrl': image.dataUrl,
+            if (image.name != null) 'name': image.name,
+          },
+      ],
+    if (timestamp != null) 'timestamp': timestamp!.toIso8601String(),
+    if (streaming) 'streaming': true,
+    if (toolCallId != null) 'toolCallId': toolCallId,
+    if (toolName != null) 'toolName': toolName,
+    if (toolInput != null) 'toolInput': toolInput,
+    if (toolOutput != null) 'toolOutput': toolOutput,
+    if (toolStatus != null) 'toolStatus': toolStatus!.name,
+    if (durationMs != null) 'durationMs': durationMs,
+    if (inputTokens != null) 'inputTokens': inputTokens,
+    if (outputTokens != null) 'outputTokens': outputTokens,
+    if (cachedTokens != null) 'cachedTokens': cachedTokens,
+    if (costUsd != null) 'costUsd': costUsd,
+    if (model != null) 'model': model,
+  };
+
+  /// Restores an event saved by the app's own conversation store.
+  factory MaidAgentEvent.fromStoredJson(Map<String, dynamic> json) {
+    final kind =
+        MaidAgentEventKind.values.asNameMap()[json['kind']] ??
+        MaidAgentEventKind.message;
+    final images = <MaidAgentImage>[];
+    final rawImages = json['images'];
+    if (rawImages is List) {
+      for (final item in rawImages) {
+        if (item is! Map) continue;
+        try {
+          final dataUrl = item['dataUrl']?.toString() ?? '';
+          images.add(
+            MaidAgentImage.fromDataUrl(
+              dataUrl,
+              name: _optionalString(item['name']),
+            ),
+          );
+        } catch (_) {
+          // One malformed image must not discard the rest of the event.
+        }
+      }
+    }
+    return MaidAgentEvent(
+      id: json['id']?.toString() ?? '',
+      kind: kind,
+      role: _optionalString(json['role']),
+      text: json['text']?.toString() ?? '',
+      title: _optionalString(json['title']),
+      images: images,
+      timestamp: _parseDate(json['timestamp']),
+      streaming: json['streaming'] == true,
+      toolCallId: _optionalString(json['toolCallId']),
+      toolName: _optionalString(json['toolName']),
+      toolInput: json['toolInput']?.toString(),
+      toolOutput: json['toolOutput']?.toString(),
+      toolStatus: MaidAgentToolStatus.values.asNameMap()[json['toolStatus']],
+      durationMs: json['durationMs'] is num
+          ? (json['durationMs'] as num).toInt()
+          : null,
+      inputTokens: json['inputTokens'] is num
+          ? (json['inputTokens'] as num).toInt()
+          : null,
+      outputTokens: json['outputTokens'] is num
+          ? (json['outputTokens'] as num).toInt()
+          : null,
+      cachedTokens: json['cachedTokens'] is num
+          ? (json['cachedTokens'] as num).toInt()
+          : null,
+      costUsd: json['costUsd'] is num
+          ? (json['costUsd'] as num).toDouble()
+          : null,
+      model: _optionalString(json['model']),
+    );
+  }
 
   factory MaidAgentEvent.fromDaemonJson(Map<String, dynamic> json) {
     final kind = switch (json['kind']?.toString()) {

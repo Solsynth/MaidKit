@@ -263,11 +263,9 @@ class _MaidAgentFilesPanelState extends State<MaidAgentFilesPanel> {
       width: widget.expand ? null : 320,
       decoration: BoxDecoration(
         color: widget.expand
-            ? scheme.surfaceContainer
-            : scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(
-          widget.expand ? MaidKitRadius.sm : MaidKitRadius.md,
-        ),
+            ? scheme.surfaceContainerHigh.withValues(alpha: 0.65)
+            : scheme.surfaceContainerHigh.withValues(alpha: 0.4),
+        borderRadius: MaidKitRadius.menuRadius,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

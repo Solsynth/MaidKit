@@ -10,6 +10,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/agent/agent_page.dart';
+import 'package:maid_kit/agent/maidagent/maidagent_conversation_page.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_view.dart';
 import 'package:maid_kit/containers/projects_page.dart';
 import 'package:maid_kit/shared/presentation/app_scaffold.dart';
@@ -21,6 +22,9 @@ import 'package:maid_kit/snippets/snippet_repository.dart';
 import 'package:maid_kit/theme.dart';
 
 import 'assets_page.dart';
+import 'home_mode.dart';
+import 'home_mode_sheet.dart';
+import 'home_tab.dart';
 import 'maidcafe_cloud_page.dart';
 import 'server_connection_actions.dart';
 import 'server_detail_page.dart';
@@ -934,20 +938,30 @@ class _WorkspaceTabStrip extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
+    final homeMode = ref.watch(homeModeProvider);
     final entries = <Widget>[];
     for (var index = 0; index < tabs.tabs.length; index++) {
       final tab = tabs.tabs[index];
       final selected = tabs.selectedTabId == tab.id;
+      final isHome = tab.id == 'dashboard' && tab.tab is DashboardTab;
       entries.add(
         _TabEntry(
           key: ValueKey('tab-${tab.id}'),
           tab: tab,
           selected: selected,
+          homeMode: homeMode,
           // A narrow bar keeps the selected entry's title and lets the rest
           // fall back to their icon plus pane count.
           showTitle: !compact || selected,
-          onSelect: () =>
-              ref.read(terminalTabsProvider.notifier).selectTab(tab.id),
+          // Tapping the home tab while it is already showing asks before
+          // switching to its other mode, introducing what that mode is for.
+          onSelect: () {
+            if (isHome && selected) {
+              unawaited(showHomeModeSwitchSheet(context, ref));
+            } else {
+              ref.read(terminalTabsProvider.notifier).selectTab(tab.id);
+            }
+          },
           onClose: () =>
               ref.read(terminalTabsProvider.notifier).closeTab(tab.id),
           onAcceptBefore: (data) => _move(ref, data.tabId, index),
@@ -1052,6 +1066,7 @@ class _TabEntry extends StatelessWidget {
     super.key,
     required this.tab,
     required this.selected,
+    required this.homeMode,
     required this.showTitle,
     required this.onSelect,
     required this.onClose,
@@ -1060,6 +1075,7 @@ class _TabEntry extends StatelessWidget {
 
   final WorkspaceTab tab;
   final bool selected;
+  final HomeMode homeMode;
 
   /// Whether this entry draws its title. A narrow bar only expands the title of
   /// the selected entry, so the rest stay icon-sized with their count.
@@ -1079,6 +1095,7 @@ class _TabEntry extends StatelessWidget {
       tab: tab,
       paneCount: paneCount,
       selected: selected,
+      homeMode: homeMode,
       showTitle: showTitle,
       onSelect: onSelect,
       onClose: onClose,
@@ -1104,11 +1121,14 @@ class _TabEntry extends StatelessWidget {
               if (tab.panes.length > 1)
                 const Icon(Symbols.splitscreen, size: 16)
               else if (content != null)
-                _TabActivityIcon(tab: content)
+                _TabActivityIcon(tab: content, homeMode: homeMode)
               else
                 Icon(_emptyPaneIcon(tab), size: 16),
               const SizedBox(width: 6),
-              Text(_workspaceTabLabel(tab), style: theme.textTheme.labelMedium),
+              Text(
+                _workspaceTabLabel(tab, homeMode),
+                style: theme.textTheme.labelMedium,
+              ),
               if (paneCount > 1) ...[
                 const SizedBox(width: 6),
                 _PaneCountBadge(count: paneCount),
@@ -1200,6 +1220,7 @@ class _TabChip extends StatelessWidget {
     required this.tab,
     required this.paneCount,
     required this.selected,
+    required this.homeMode,
     required this.showTitle,
     required this.onSelect,
     required this.onClose,
@@ -1209,6 +1230,7 @@ class _TabChip extends StatelessWidget {
   final WorkspaceTab tab;
   final int paneCount;
   final bool selected;
+  final HomeMode homeMode;
   final bool showTitle;
   final VoidCallback onSelect;
   final VoidCallback onClose;
@@ -1221,7 +1243,8 @@ class _TabChip extends StatelessWidget {
     // The workspace floor is the home dashboard tab; a dashboard mounted in a
     // split pane is ordinary content and closes with its pane.
     final closeable = tab.id != 'dashboard';
-    return SizedBox(
+    final isHome = closeable == false && content is DashboardTab;
+    final chip = SizedBox(
       height: _tabBarHeight,
       child: Listener(
         onPointerDown: (event) {
@@ -1265,6 +1288,7 @@ class _TabChip extends StatelessWidget {
                     else
                       _TabActivityIcon(
                         tab: content,
+                        homeMode: homeMode,
                         color: selected ? scheme.primary : null,
                       ),
                     // Growing the label's width out of the icon is what reads
@@ -1285,7 +1309,7 @@ class _TabChip extends StatelessWidget {
                                 maxWidth: _tabTitleMaxWidth,
                               ),
                               child: Text(
-                                _workspaceTabLabel(tab),
+                                _workspaceTabLabel(tab, homeMode),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelMedium?.copyWith(
@@ -1332,13 +1356,28 @@ class _TabChip extends StatelessWidget {
         ),
       ),
     );
+    if (!isHome) return chip;
+    return Tooltip(
+      message:
+          (homeMode == HomeMode.dashboard
+                  ? 'homeModeSwitchToAgents'
+                  : 'homeModeSwitchToDashboard')
+              .tr(),
+      waitDuration: const Duration(milliseconds: 600),
+      child: chip,
+    );
   }
 }
 
 class _TabActivityIcon extends StatelessWidget {
-  const _TabActivityIcon({required this.tab, this.color});
+  const _TabActivityIcon({
+    required this.tab,
+    required this.homeMode,
+    this.color,
+  });
 
   final SessionTab tab;
+  final HomeMode homeMode;
   final Color? color;
 
   @override
@@ -1374,7 +1413,14 @@ class _TabActivityIcon extends StatelessWidget {
         child: CircularProgressIndicator(strokeWidth: 2, color: color),
       );
     }
-    return Icon(_tabIcon(tab), size: 16, color: color);
+    if (tab case MaidAgentConversationTab(working: true)) {
+      return SizedBox(
+        width: 16,
+        height: 16,
+        child: CircularProgressIndicator(strokeWidth: 2, color: color),
+      );
+    }
+    return Icon(_tabIcon(tab, homeMode), size: 16, color: color);
   }
 }
 
@@ -1441,7 +1487,11 @@ class _SessionTabBody extends ConsumerWidget {
       return TabNavigator(
         key: key,
         tabId: tab.id,
-        builder: (_) => const ServerDashboardTab(),
+        // The home tab is the workspace floor and carries both home modes; a
+        // dashboard mounted in a split pane stays the plain server catalog.
+        builder: (_) => tab.id == 'dashboard'
+            ? const HomeTabView()
+            : const ServerDashboardTab(),
       );
     }
     if (tab is AssetsSessionTab) {
@@ -1480,6 +1530,13 @@ class _SessionTabBody extends ConsumerWidget {
     }
     if (tab is CodingAgentsSessionTab) {
       return MaidAgentView(key: key);
+    }
+    if (tab is MaidAgentConversationTab) {
+      return MaidAgentConversationPage(
+        key: key,
+        tab: tab as MaidAgentConversationTab,
+        autofocus: autofocus,
+      );
     }
     if (tab is AgentChatSessionTab) {
       final notifier = ref.read(terminalTabsProvider.notifier);
@@ -1722,7 +1779,7 @@ RelativeRect _relativeMenuPosition(Rect anchor, Size overlaySize) {
   );
 }
 
-IconData _tabIcon(SessionTab tab) {
+IconData _tabIcon(SessionTab tab, [HomeMode homeMode = HomeMode.dashboard]) {
   if (tab is FileEditorTab) {
     return switch (classifyFileViewKind(tab.fileName)) {
       FileViewKind.image || FileViewKind.svg => Symbols.image,
@@ -1731,6 +1788,9 @@ IconData _tabIcon(SessionTab tab) {
       FileViewKind.binary => Symbols.data_array,
       FileViewKind.code => Symbols.edit_document,
     };
+  }
+  if (tab is DashboardTab && tab.id == 'dashboard') {
+    return homeMode == HomeMode.agents ? Symbols.hub : Symbols.dashboard;
   }
   return switch (tab.type) {
     SessionTabType.dashboard => Symbols.dashboard,
@@ -1745,11 +1805,17 @@ IconData _tabIcon(SessionTab tab) {
     SessionTabType.settings => Symbols.settings,
     SessionTabType.agentChat => Symbols.smart_toy,
     SessionTabType.codingAgents => Symbols.hub,
+    SessionTabType.maidAgentConversation => Symbols.hub,
   };
 }
 
-String _tabLabel(SessionTab tab) {
-  if (tab is DashboardTab) return 'tabDashboard'.tr();
+String _tabLabel(SessionTab tab, [HomeMode homeMode = HomeMode.dashboard]) {
+  if (tab is DashboardTab) {
+    if (tab.id == 'dashboard' && homeMode == HomeMode.agents) {
+      return 'homeModeAgents'.tr();
+    }
+    return 'tabDashboard'.tr();
+  }
   if (tab is FileEditorTab) {
     return tab.isRemote ? '${tab.fileName} · ${tab.serverName}' : tab.fileName;
   }
@@ -1762,6 +1828,9 @@ String _tabLabel(SessionTab tab) {
   if (tab is AgentChatSessionTab) {
     return tab.title.isEmpty ? 'agentNewConversation'.tr() : tab.title;
   }
+  if (tab is MaidAgentConversationTab) {
+    return tab.title.isEmpty ? 'agentHostNewConversation'.tr() : tab.title;
+  }
   if (tab is AssetsSessionTab) return 'tabAssets'.tr();
   if (tab is ProjectsSessionTab) return 'tabProjects'.tr();
   if (tab is MaidCafeCloudSessionTab) return 'maidCafeCloudTitle'.tr();
@@ -1771,11 +1840,13 @@ String _tabLabel(SessionTab tab) {
 }
 
 /// The workspace tab's title in the bar, naming its server session or split tools.
-String _workspaceTabLabel(WorkspaceTab tab) {
+String _workspaceTabLabel(WorkspaceTab tab, HomeMode homeMode) {
   if (tab.panes.isEmpty) return 'sessionsNewTab'.tr();
   if (tab.panes.length == 1) {
     final content = tab.panes.values.first.tab;
-    return content == null ? _emptyPaneLabel(tab) : _tabLabel(content);
+    return content == null
+        ? _emptyPaneLabel(tab)
+        : _tabLabel(content, homeMode);
   }
 
   // Split tab: check servers and tool combination
@@ -1805,7 +1876,7 @@ String _workspaceTabLabel(WorkspaceTab tab) {
 
   final active = tab.tab;
   if (active != null) {
-    return _tabLabel(active);
+    return _tabLabel(active, homeMode);
   }
   return 'sessionsNewPane'.tr();
 }

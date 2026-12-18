@@ -140,13 +140,13 @@ class _MessageCard extends StatelessWidget {
     final isUser = event.role == 'user';
     final color = isUser
         ? scheme.secondaryContainer
-        : scheme.surfaceContainerLow;
+        : scheme.surfaceContainerHigh;
 
     return Align(
       alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
         constraints: const BoxConstraints(maxWidth: 760),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
           color: color,
           borderRadius: BorderRadius.circular(MaidKitRadius.md),
@@ -159,7 +159,10 @@ class _MessageCard extends StatelessWidget {
               isUser
                   ? SelectableText(
                       event.text,
-                      style: theme.textTheme.bodyMedium?.copyWith(height: 1.45),
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        height: 1.45,
+                        color: scheme.onSecondaryContainer,
+                      ),
                     )
                   : Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -233,14 +236,14 @@ class _ThinkingDisclosureState extends State<_ThinkingDisclosure> {
     final preview = widget.event.text.replaceAll(RegExp(r'\s+'), ' ').trim();
     return Container(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh.withValues(alpha: 0.35),
-        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+        color: scheme.surfaceContainerHigh.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(MaidKitRadius.md),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           InkWell(
-            borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+            borderRadius: BorderRadius.circular(MaidKitRadius.md),
             onTap: () => setState(() => _expanded = !_expanded),
             child: Padding(
               padding: const EdgeInsets.symmetric(
@@ -330,20 +333,18 @@ class _ToolCallCardState extends State<_ToolCallCard> {
         (widget.event.toolInput?.isNotEmpty == true) ||
         (widget.event.toolOutput?.isNotEmpty == true) ||
         widget.event.text.isNotEmpty;
-    final okColor = theme.brightness == Brightness.dark
-        ? const Color(0xFF81C784)
-        : const Color(0xFF2E7D32);
+    final okColor = scheme.primary;
 
     return Container(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+        color: scheme.surfaceContainerHigh.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(MaidKitRadius.md),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           InkWell(
-            borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+            borderRadius: BorderRadius.circular(MaidKitRadius.md),
             onTap: hasBody
                 ? () => setState(() => _expanded = !_expanded)
                 : null,
@@ -490,10 +491,10 @@ class _TodoCard extends StatelessWidget {
         .where((l) => l.trim().isNotEmpty)
         .toList();
     return Container(
-      padding: const EdgeInsets.all(MaidKitSpace.sm),
+      padding: const EdgeInsets.all(MaidKitSpace.md),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+        color: scheme.surfaceContainerHigh.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(MaidKitRadius.md),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -604,8 +605,8 @@ class _NoticeRow extends StatelessWidget {
       decoration: BoxDecoration(
         color: isError
             ? scheme.errorContainer.withValues(alpha: 0.45)
-            : scheme.surfaceContainerHigh.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+            : scheme.surfaceContainerHigh.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(MaidKitRadius.md),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,

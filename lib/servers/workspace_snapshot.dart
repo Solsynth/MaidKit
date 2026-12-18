@@ -16,7 +16,8 @@ enum WorkspaceTabKind {
   projects,
   maidCafeCloud,
   settings,
-  codingAgents;
+  codingAgents,
+  maidAgentConversation;
 
   bool get isServerScoped => switch (this) {
     dashboard ||
@@ -24,7 +25,8 @@ enum WorkspaceTabKind {
     projects ||
     maidCafeCloud ||
     settings ||
-    codingAgents => false,
+    codingAgents ||
+    maidAgentConversation => false,
     serverDetail ||
     maidCafePayload ||
     terminal ||
@@ -52,6 +54,8 @@ class WorkspaceContentSnapshot {
     this.fileName,
     this.isRemote = false,
     this.tmuxSession,
+    this.conversationId,
+    this.conversationTitle,
   });
 
   final String id;
@@ -69,6 +73,10 @@ class WorkspaceContentSnapshot {
   /// here is a plain shell, which restores exactly as before.
   final String? tmuxSession;
 
+  /// The saved MaidAgent session id and bar title for a conversation tab.
+  final String? conversationId;
+  final String? conversationTitle;
+
   Map<String, Object?> toJson() => {
     'id': id,
     'kind': kind.name,
@@ -82,6 +90,8 @@ class WorkspaceContentSnapshot {
     if (fileName != null) 'fileName': fileName,
     if (isRemote) 'isRemote': isRemote,
     if (tmuxSession != null) 'tmuxSession': tmuxSession,
+    if (conversationId != null) 'conversationId': conversationId,
+    if (conversationTitle != null) 'conversationTitle': conversationTitle,
   };
 
   static WorkspaceContentSnapshot? fromJson(Map<String, dynamic> json) {
@@ -102,6 +112,8 @@ class WorkspaceContentSnapshot {
       fileName: json['fileName'] as String?,
       isRemote: json['isRemote'] as bool? ?? false,
       tmuxSession: json['tmuxSession'] as String?,
+      conversationId: json['conversationId'] as String?,
+      conversationTitle: json['conversationTitle'] as String?,
     );
   }
 }
@@ -184,6 +196,16 @@ class WorkspaceSnapshot {
                     WorkspaceContentSnapshot(
                       id: content.id,
                       kind: WorkspaceTabKind.codingAgents,
+                    ),
+                  // Drafts are unrecorded and stay out of saved workspaces; a
+                  // launched conversation restores from its stored session id.
+                  MaidAgentConversationTab(isDraft: true) => null,
+                  final MaidAgentConversationTab content =>
+                    WorkspaceContentSnapshot(
+                      id: content.id,
+                      kind: WorkspaceTabKind.maidAgentConversation,
+                      conversationId: content.conversationId,
+                      conversationTitle: content.title,
                     ),
                   final ServerDetailTab content => WorkspaceContentSnapshot(
                     id: content.id,
@@ -574,6 +596,11 @@ SessionTab _contentFromSnapshot(WorkspaceContentSnapshot spec, Server? server) {
     WorkspaceTabKind.maidCafeCloud => MaidCafeCloudSessionTab(id: spec.id),
     WorkspaceTabKind.settings => SettingsSessionTab(id: spec.id),
     WorkspaceTabKind.codingAgents => CodingAgentsSessionTab(id: spec.id),
+    WorkspaceTabKind.maidAgentConversation => MaidAgentConversationTab(
+      id: spec.id,
+      conversationId: spec.conversationId ?? '',
+      title: spec.conversationTitle ?? '',
+    ),
     WorkspaceTabKind.serverDetail => ServerDetailTab(
       id: spec.id,
       server: server!,

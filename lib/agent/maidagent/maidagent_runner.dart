@@ -7,6 +7,7 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/foundation.dart';
 
 import 'maidagent_agents.dart';
+import 'maidagent_conversation_store.dart';
 import 'maidagent_models.dart';
 import 'maidagent_protocol.dart';
 
@@ -18,6 +19,11 @@ class _StructuredSessionEntry {
   final MaidAgentProtocolDecoder decoder;
   final List<MaidAgentEvent> timeline = [];
   bool transcriptLoaded = false;
+
+  /// Whether this conversation belongs in app history. Sessions started or
+  /// resumed in MaidAgent are stored; read-only discoveries from native CLI
+  /// history are not copied until the user actually messages them.
+  bool persist = false;
   Process? activeProcess;
   SSHSession? activeSsh;
   bool interrupted = false;
@@ -26,10 +32,22 @@ class _StructuredSessionEntry {
 /// Manages structured native CLI coding-agent sessions (local `Process.start`
 /// and remote `SSHClient.execute`), streaming JSONL events into a unified
 /// Paseo-style timeline and preserving native session ids for `--resume`.
+///
+/// Conversations created or resumed here are saved to [MaidAgentConversationStore]
+/// and loaded back by [ensureLoaded], so they survive the runtime or the app
+/// restarting.
 class MaidAgentStructuredRuntime {
+  MaidAgentStructuredRuntime({MaidAgentConversationStore? store})
+    : store = store ?? MaidAgentConversationStore();
+
+  final MaidAgentConversationStore store;
   final Map<String, _StructuredSessionEntry> _entries = {};
   final StreamController<String> _changes =
       StreamController<String>.broadcast();
+  final Map<String, Timer> _persistTimers = {};
+  final Map<String, Future<void>> _writes = {};
+  Future<void>? _loadFuture;
+  bool _loaded = false;
   int _msgSeq = 0;
 
   /// Emits the `session.id` whenever a structured session's timeline or status
@@ -38,6 +56,70 @@ class MaidAgentStructuredRuntime {
 
   void _emit(String sessionId) {
     if (!_changes.isClosed) _changes.add(sessionId);
+  }
+
+  /// Loads conversations saved by a previous runtime. Safe to call repeatedly;
+  /// the first caller awaits the read, later callers reuse it.
+  Future<void> ensureLoaded() {
+    if (_loaded) return Future<void>.value();
+    return _loadFuture ??= _loadPersisted();
+  }
+
+  Future<void> _loadPersisted() async {
+    try {
+      final stored = await store.load();
+      for (final conversation in stored) {
+        final session = conversation.session;
+        if (_entries.containsKey(session.id)) continue;
+        // A saved "running" turn was interrupted by the app going away; show
+        // it as idle instead of spinning forever.
+        final restored = session.status == MaidAgentStatus.running
+            ? session.copyWith(status: MaidAgentStatus.idle)
+            : session;
+        final entry = _StructuredSessionEntry(restored)
+          ..persist = true
+          ..transcriptLoaded = true;
+        entry.timeline.addAll(conversation.events);
+        if (restored.providerSessionId != null &&
+            restored.providerSessionId!.isNotEmpty) {
+          entry.decoder.providerSessionId = restored.providerSessionId;
+        }
+        _entries[restored.id] = entry;
+      }
+    } catch (_) {
+      // History is best-effort; a failed read must not break agent discovery.
+    } finally {
+      _loaded = true;
+    }
+  }
+
+  void _persistEntrySoon(String sessionId) {
+    final entry = _entries[sessionId];
+    if (entry == null || !entry.persist) return;
+    _persistTimers.remove(sessionId)?.cancel();
+    _persistTimers[sessionId] = Timer(const Duration(milliseconds: 300), () {
+      _persistTimers.remove(sessionId);
+      unawaited(_persistEntryNow(sessionId));
+    });
+  }
+
+  Future<void> _persistEntryNow(String sessionId) {
+    final entry = _entries[sessionId];
+    if (entry == null || !entry.persist) return Future<void>.value();
+    final snapshot = MaidAgentStoredConversation(
+      session: entry.session,
+      events: List<MaidAgentEvent>.unmodifiable(entry.timeline),
+    );
+    final previous = _writes[sessionId] ?? Future<void>.value();
+    final next = previous.then((_) async {
+      try {
+        await store.save(snapshot);
+      } catch (_) {
+        // Persisting is best-effort.
+      }
+    });
+    _writes[sessionId] = next;
+    return next;
   }
 
   List<MaidAgentSession> sessions() => [
@@ -110,8 +192,11 @@ class MaidAgentStructuredRuntime {
           : reasoningEffort?.trim(),
       permissionMode: permissionMode,
     );
-    final entry = _StructuredSessionEntry(session)..transcriptLoaded = true;
+    final entry = _StructuredSessionEntry(session)
+      ..transcriptLoaded = true
+      ..persist = true;
     _entries[id] = entry;
+    unawaited(_persistEntryNow(id));
     _emit(id);
     return session;
   }
@@ -138,6 +223,7 @@ class MaidAgentStructuredRuntime {
       permissionMode: permissionMode,
     );
     _emit(sessionId);
+    unawaited(_persistEntryNow(sessionId));
     return entry.session;
   }
 
@@ -148,6 +234,18 @@ class MaidAgentStructuredRuntime {
     final existing = _entries[discovered.id];
     if (existing != null) {
       return existing.session;
+    }
+    // A saved MaidAgent conversation and a native transcript of the same
+    // provider session are the same chat; keep the saved one and skip the
+    // history discovery copy so the list has no duplicates.
+    final providerId = discovered.providerSessionId;
+    if (providerId != null && providerId.isNotEmpty) {
+      for (final entry in _entries.values) {
+        if (entry.session.providerSessionId == providerId &&
+            entry.session.hostKey == discovered.hostKey) {
+          return entry.session;
+        }
+      }
     }
     final entry = _StructuredSessionEntry(discovered);
     if (discovered.providerSessionId != null) {
@@ -172,6 +270,9 @@ class MaidAgentStructuredRuntime {
     if (entry.activeProcess != null || entry.activeSsh != null) {
       throw StateError('A turn is already running in this session.');
     }
+    // Messaging a session — created here or resumed from discovery — makes it
+    // part of app history from now on.
+    entry.persist = true;
     final cwd = entry.session.cwd;
     if (cwd == null || cwd.isEmpty) {
       throw StateError('Session has no working directory.');
@@ -204,6 +305,7 @@ class MaidAgentStructuredRuntime {
       updatedAt: DateTime.now(),
     );
     _emit(session.id);
+    unawaited(_persistEntryNow(session.id));
 
     final stderrBuf = StringBuffer();
     var exitCode = 0;
@@ -288,6 +390,7 @@ class MaidAgentStructuredRuntime {
         updatedAt: DateTime.now(),
       );
       _emit(session.id);
+      unawaited(_persistEntryNow(session.id));
     }
   }
 
@@ -308,6 +411,7 @@ class MaidAgentStructuredRuntime {
       updatedAt: DateTime.now(),
     );
     _emit(entry.session.id);
+    _persistEntrySoon(entry.session.id);
   }
 
   /// Interrupts an in-flight turn (`SIGINT` on local process, close on SSH).
@@ -343,21 +447,46 @@ class MaidAgentStructuredRuntime {
       updatedAt: DateTime.now(),
     );
     _emit(sessionId);
+    unawaited(_persistEntryNow(sessionId));
   }
 
   Future<void> removeSession(String sessionId) async {
     await interrupt(sessionId);
+    _persistTimers.remove(sessionId)?.cancel();
     _entries.remove(sessionId);
+    final pending = _writes.remove(sessionId);
+    if (pending != null) await pending;
+    await store.delete(sessionId);
     _emit(sessionId);
   }
 
+  /// Waits for every pending conversation write to land, so callers that need
+  /// history on disk before leaving (tests, lifecycle hooks) can await it.
+  Future<void> flush() async {
+    for (final timer in _persistTimers.values) {
+      timer.cancel();
+    }
+    _persistTimers.clear();
+    for (final id in _entries.keys.toList()) {
+      await _persistEntryNow(id);
+    }
+    await Future.wait(_writes.values.toList());
+  }
+
   void dispose() {
+    for (final timer in _persistTimers.values) {
+      timer.cancel();
+    }
+    _persistTimers.clear();
     for (final entry in _entries.values) {
       entry.interrupted = true;
       entry.activeProcess?.kill(ProcessSignal.sigterm);
       try {
         entry.activeSsh?.close();
       } catch (_) {}
+    }
+    for (final id in _entries.keys.toList()) {
+      unawaited(_persistEntryNow(id));
     }
     _entries.clear();
     _changes.close();

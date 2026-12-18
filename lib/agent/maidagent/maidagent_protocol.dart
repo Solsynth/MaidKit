@@ -871,6 +871,31 @@ class MaidAgentProtocolDecoder {
       if (msg is Map) {
         final role = _str(msg['role']) ?? 'assistant';
         final content = msg['content'];
+        // Pi / Oh My Pi emit a tool call's result as its own `toolResult`
+        // message. It belongs to the tool card, not to the assistant's reply,
+        // so attach it to the call (when one is open) and never render its
+        // text as agent output.
+        if (role == 'toolResult' || role == 'tool_result' || role == 'tool') {
+          if (type == 'message_end') {
+            final callId =
+                _str(msg['toolCallId']) ??
+                _str(msg['tool_call_id']) ??
+                _str(msg['toolUseId']);
+            final existing = callId == null ? null : _toolsByCallId[callId];
+            if (callId != null && existing != null) {
+              final resultText = _extractToolResultText(content);
+              final updated = existing.copyWith(
+                toolOutput: resultText.trim().isEmpty ? null : resultText,
+                toolStatus: msg['isError'] == true
+                    ? MaidAgentToolStatus.failed
+                    : MaidAgentToolStatus.completed,
+              );
+              _toolsByCallId[callId] = updated;
+              return MaidAgentProtocolDelta(updates: [updated]);
+            }
+          }
+          return const MaidAgentProtocolDelta();
+        }
         final append = <MaidAgentEvent>[];
         if (content is List) {
           for (final block in content) {
@@ -908,12 +933,18 @@ class MaidAgentProtocolDecoder {
         return MaidAgentProtocolDelta(append: append);
       }
     }
-    if (type == 'tool_execution_start' || type == 'tool_execution_end') {
+    if (type == 'tool_execution_start' ||
+        type == 'tool_execution_update' ||
+        type == 'tool_execution_end') {
       final callId = _str(map['toolCallId']) ?? _nextId('call');
       final name = _str(map['toolName']) ?? 'tool';
+      final isStart = type == 'tool_execution_start';
       final isEnd = type == 'tool_execution_end';
       final isError = map['isError'] == true;
       final existing = _toolsByCallId[callId];
+      final rawOutput = isStart
+          ? null
+          : _extractPiToolResult(isEnd ? map['result'] : map['partialResult']);
       final event =
           (existing ??
                   MaidAgentEvent(
@@ -927,7 +958,7 @@ class MaidAgentProtocolDecoder {
                     timestamp: ts,
                   ))
               .copyWith(
-                toolOutput: isEnd ? _prettyJson(map['result']) : null,
+                toolOutput: rawOutput,
                 toolStatus: !isEnd
                     ? MaidAgentToolStatus.running
                     : isError
@@ -940,6 +971,25 @@ class MaidAgentProtocolDecoder {
           : MaidAgentProtocolDelta(append: [event]);
     }
     return _decodeGeneric(map);
+  }
+
+  /// Extracts readable text from a Pi/omp tool result payload, falling back to
+  /// pretty-printed JSON for results that carry only structured details.
+  String? _extractPiToolResult(Object? result) {
+    if (result == null) return null;
+    if (result is String) return result;
+    if (result is Map) {
+      final content = result['content'];
+      if (content != null) {
+        final text = _extractToolResultText(content);
+        if (text.trim().isNotEmpty) return text;
+      }
+    }
+    if (result is List) {
+      final text = _extractToolResultText(result);
+      if (text.trim().isNotEmpty) return text;
+    }
+    return _prettyJson(result);
   }
 
   MaidAgentProtocolDelta _decodeGeneric(Map<String, dynamic> map) {
