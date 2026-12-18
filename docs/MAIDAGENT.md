@@ -158,6 +158,7 @@ directories when the daemon is reachable.
 | POST | `/api/v1/agent/sessions` | Start a session (`agent`, `cwd`, optional `title`/`backend`/`model`/`reasoning_effort`/`permission_mode`; unknown ids need explicit `pty`/`tmux` backend) |
 | GET | `/api/v1/agent/sessions/:id` | Session snapshot including model, provider session id and commands |
 | GET | `/api/v1/agent/sessions/:id/events` | Buffered events + long-poll (`since`, `wait`); includes session state, commands and HUD |
+| GET | `/api/v1/agent/sessions/:id/stream` | SSE stream of those event pages (`since`); one `events` frame per change, `hello` first |
 | POST | `/api/v1/agent/sessions/:id/input` | Prompt, `steer`, or `followUp` (`mode`); tmux pastes and optional Enter |
 | POST | `/api/v1/agent/sessions/:id/keys` | Whitelisted keys; `C-c`/`Escape` aborts RPC/structured turns |
 | POST | `/api/v1/agent/sessions/:id/abort` | Abort the active turn (RPC protocol `abort`, structured SIGINT, tmux C-c) |
@@ -172,6 +173,11 @@ directories when the daemon is reachable.
 | GET | `/api/v1/agent/sessions/:id/git/diff` | Unified diff (`path`, `untracked`) |
 | DELETE | `/api/v1/agent/sessions/:id` | Close a session and terminate its process/tmux session |
 | POST | `/api/v1/agent/hooks` | Create a hook session or append a structured event |
+
+MaidKit consumes the agent event stream over SSE (`/stream`) and reconnects
+from its last cursor; the long-poll `/events` route remains for daemons without
+the SSE route. Daemon-backed sessions are interactive even without a tmux pane,
+because prompts, steering, keys and aborts go through the session API.
 
 A hook event with kind `status` sets the session's reported status (for
 example `waiting`), which drives the client's notifications. Hook sessions are

@@ -33,6 +33,7 @@ class MaidAgentDraftView extends StatefulWidget {
     required this.onDiscard,
     required this.onChanged,
     required this.onAddWorkspace,
+    required this.onRemoveWorkspace,
     required this.onSubmit,
     this.onComplete,
     this.agentOrder = const [],
@@ -49,6 +50,7 @@ class MaidAgentDraftView extends StatefulWidget {
   final VoidCallback onDiscard;
   final ValueChanged<MaidAgentDraft> onChanged;
   final VoidCallback onAddWorkspace;
+  final ValueChanged<String> onRemoveWorkspace;
   final ValueChanged<String> onSubmit;
 
   /// Path completion for the draft's working directory (`@` or `foo/`).
@@ -309,6 +311,13 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
         clearReasoningEffort: nextEffort == null,
       ),
     );
+  }
+
+  void _removeWorkspace(MaidAgentDraft draft, MaidAgentWorkspace workspace) {
+    widget.onRemoveWorkspace(workspace.id);
+    if (!draft.isScratchpad && draft.workspaceId == workspace.id) {
+      widget.onChanged(draft.copyWith(clearWorkspaceId: true));
+    }
   }
 
   String _workspaceLabel(MaidAgentDraft draft) {
@@ -853,6 +862,25 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
                 ),
                 if (!draft.isScratchpad && draft.workspaceId == ws.id)
                   Icon(Symbols.check, size: 15, color: scheme.primary),
+                const SizedBox(width: MaidKitSpace.xs),
+                IconButton(
+                  tooltip: 'agentHostRemoveFolder'.tr(),
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 28,
+                    height: 28,
+                  ),
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    _removeWorkspace(draft, ws);
+                  },
+                  icon: Icon(
+                    Symbols.close,
+                    size: 15,
+                    color: scheme.onSurfaceVariant.withValues(alpha: 0.75),
+                  ),
+                ),
               ],
             ),
           ),

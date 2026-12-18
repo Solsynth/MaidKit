@@ -75,6 +75,8 @@ class _MaidAgentConversationPageState
   int _cursor = 0;
   int _detailGeneration = 0;
   Timer? _terminalTimer;
+  StreamSubscription<MaidAgentEventPage>? _daemonSub;
+  Completer<void>? _daemonDone;
   bool _capturing = false;
 
   MaidAgentGitStatus? _gitStatus;
@@ -150,6 +152,11 @@ class _MaidAgentConversationPageState
     _detailGeneration++;
     _terminalTimer?.cancel();
     _terminalTimer = null;
+    unawaited(_daemonSub?.cancel());
+    _daemonSub = null;
+    final done = _daemonDone;
+    _daemonDone = null;
+    if (done != null && !done.isCompleted) done.complete();
   }
 
   void _openGitReview(MaidAgentSession session) {
@@ -254,7 +261,7 @@ class _MaidAgentConversationPageState
       }
       unawaited(_loadStructuredTranscript(session, generation));
     } else if (session.source == MaidAgentSource.daemon) {
-      unawaited(_pollDaemon(session, generation));
+      unawaited(_streamDaemon(session, generation));
     } else {
       _terminalTimer = Timer.periodic(const Duration(milliseconds: 450), (_) {
         if (_visible) unawaited(_captureTerminal(session, generation));
@@ -326,28 +333,49 @@ class _MaidAgentConversationPageState
     }
   }
 
-  Future<void> _pollDaemon(MaidAgentSession session, int generation) async {
+  Future<void> _streamDaemon(MaidAgentSession session, int generation) async {
     while (mounted && generation == _detailGeneration) {
-      if (!_visible) {
-        await Future<void>.delayed(const Duration(milliseconds: 500));
-        continue;
-      }
+      final done = Completer<void>();
+      _daemonDone = done;
       try {
-        final page = await _agentService.daemonEvents(
+        final stream = _agentService.daemonEventsStream(
           session,
           since: _cursor,
-          wait: const Duration(seconds: 8),
         );
-        if (!mounted || generation != _detailGeneration) return;
-        _applyDaemonPage(page);
+        if (!mounted || generation != _detailGeneration) {
+          if (!done.isCompleted) done.complete();
+          return;
+        }
+        _daemonSub = stream.listen(
+          (page) {
+            if (!mounted || generation != _detailGeneration) return;
+            _applyDaemonPage(page);
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            if (!mounted || generation != _detailGeneration) return;
+            setState(() {
+              _detailLoading = false;
+              _detailError = '$error';
+            });
+          },
+          onDone: () {
+            if (!done.isCompleted) done.complete();
+          },
+        );
+        await done.future;
       } catch (error) {
         if (!mounted || generation != _detailGeneration) return;
         setState(() {
           _detailLoading = false;
           _detailError = '$error';
         });
-        await Future<void>.delayed(const Duration(seconds: 2));
+        if (!done.isCompleted) done.complete();
+      } finally {
+        if (identical(_daemonDone, done)) _daemonDone = null;
+        _daemonSub = null;
       }
+      if (!mounted || generation != _detailGeneration) return;
+      await Future<void>.delayed(const Duration(seconds: 2));
     }
   }
 
@@ -816,6 +844,8 @@ class _MaidAgentConversationPageState
           },
           onChanged: _workspaceController.updateDraft,
           onAddWorkspace: () => unawaited(_showAddWorkspaceDialog(draft)),
+          onRemoveWorkspace: (id) =>
+              unawaited(_workspaceController.removeWorkspace(id)),
           onComplete: (prefix) => _completeForDraft(draft, prefix),
           agentOrder: workspace.orderedAgentKindsForHost(draft.hostKey),
           onSubmit: (prompt) => unawaited(_submitDraft(draft, prompt)),

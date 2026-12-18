@@ -292,11 +292,19 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
       for (final machine in machines) machine.hostKey,
       for (final session in workspace.sessions)
         if (!machines.any((m) => m.hostKey == session.hostKey)) session.hostKey,
+      for (final tracked in workspace.workspaces)
+        if (!machines.any((m) => m.hostKey == tracked.hostKey)) tracked.hostKey,
     }.toList();
     final unpinnedByHost = <String, List<MaidAgentSession>>{};
     for (final session in unpinned) {
       unpinnedByHost.putIfAbsent(session.hostKey, () => []).add(session);
     }
+    final workspacesByHost = <String, List<MaidAgentWorkspace>>{};
+    for (final tracked in workspace.workspaces) {
+      workspacesByHost.putIfAbsent(tracked.hostKey, () => []).add(tracked);
+    }
+    final hasSessions = workspace.sessions.isNotEmpty;
+    final hasWorkspaces = workspace.workspaces.isNotEmpty;
 
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -453,7 +461,7 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
                     ),
                   ],
                 ),
-                if (workspace.sessions.isEmpty)
+                if (!hasSessions && !hasWorkspaces)
                   Padding(
                     padding: const EdgeInsets.only(top: MaidKitSpace.sm),
                     child: MaidKitEmptyState(
@@ -465,66 +473,69 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
                   )
                 else ...[
                   const SizedBox(height: MaidKitSpace.sm),
-                  TextField(
-                    controller: _searchController,
-                    decoration: InputDecoration(
-                      isDense: true,
-                      hintText: 'agentHostSearch'.tr(),
-                      prefixIcon: const Icon(Symbols.search, size: 18),
-                      suffixIcon: _query.isEmpty
-                          ? null
-                          : IconButton(
-                              tooltip: 'commonClearSearch'.tr(),
-                              icon: const Icon(Symbols.close, size: 18),
-                              onPressed: () {
-                                _searchController.clear();
-                                setState(() => _query = '');
-                              },
+                  if (hasSessions) ...[
+                    TextField(
+                      controller: _searchController,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: 'agentHostSearch'.tr(),
+                        prefixIcon: const Icon(Symbols.search, size: 18),
+                        suffixIcon: _query.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: 'commonClearSearch'.tr(),
+                                icon: const Icon(Symbols.close, size: 18),
+                                onPressed: () {
+                                  _searchController.clear();
+                                  setState(() => _query = '');
+                                },
+                              ),
+                      ),
+                      onChanged: (value) => setState(() => _query = value),
+                    ),
+                    const SizedBox(height: MaidKitSpace.sm),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          _AgentFilterChip(
+                            label: 'agentHostFilterAll'.tr(),
+                            count: workspace.sessions.length,
+                            selected: _filter == _ConversationFilter.all,
+                            onTap: () => setState(
+                              () => _filter = _ConversationFilter.all,
                             ),
+                          ),
+                          _AgentFilterChip(
+                            label: 'agentHostFilterActive'.tr(),
+                            count: activeCount,
+                            selected: _filter == _ConversationFilter.active,
+                            onTap: () => setState(
+                              () => _filter = _ConversationFilter.active,
+                            ),
+                          ),
+                          _AgentFilterChip(
+                            label: 'agentHostFilterAttention'.tr(),
+                            count: attentionCount,
+                            tone: attentionCount > 0 ? scheme.tertiary : null,
+                            selected: _filter == _ConversationFilter.attention,
+                            onTap: () => setState(
+                              () => _filter = _ConversationFilter.attention,
+                            ),
+                          ),
+                          _AgentFilterChip(
+                            label: 'agentHostFilterExited'.tr(),
+                            selected: _filter == _ConversationFilter.exited,
+                            onTap: () => setState(
+                              () => _filter = _ConversationFilter.exited,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                    onChanged: (value) => setState(() => _query = value),
-                  ),
-                  const SizedBox(height: MaidKitSpace.sm),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        _AgentFilterChip(
-                          label: 'agentHostFilterAll'.tr(),
-                          count: workspace.sessions.length,
-                          selected: _filter == _ConversationFilter.all,
-                          onTap: () =>
-                              setState(() => _filter = _ConversationFilter.all),
-                        ),
-                        _AgentFilterChip(
-                          label: 'agentHostFilterActive'.tr(),
-                          count: activeCount,
-                          selected: _filter == _ConversationFilter.active,
-                          onTap: () => setState(
-                            () => _filter = _ConversationFilter.active,
-                          ),
-                        ),
-                        _AgentFilterChip(
-                          label: 'agentHostFilterAttention'.tr(),
-                          count: attentionCount,
-                          tone: attentionCount > 0 ? scheme.tertiary : null,
-                          selected: _filter == _ConversationFilter.attention,
-                          onTap: () => setState(
-                            () => _filter = _ConversationFilter.attention,
-                          ),
-                        ),
-                        _AgentFilterChip(
-                          label: 'agentHostFilterExited'.tr(),
-                          selected: _filter == _ConversationFilter.exited,
-                          onTap: () => setState(
-                            () => _filter = _ConversationFilter.exited,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: MaidKitSpace.sm),
-                  if (filtered.isEmpty)
+                    const SizedBox(height: MaidKitSpace.sm),
+                  ],
+                  if (hasSessions && filtered.isEmpty && !hasWorkspaces)
                     Padding(
                       padding: const EdgeInsets.symmetric(
                         vertical: MaidKitSpace.xl,
@@ -556,7 +567,8 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
                           ),
                     ],
                     for (final hostKey in hostOrder)
-                      if (unpinnedByHost[hostKey]?.isNotEmpty == true)
+                      if (unpinnedByHost[hostKey]?.isNotEmpty == true ||
+                          workspacesByHost[hostKey]?.isNotEmpty == true)
                         _buildHostSection(
                           context,
                           hostKey: hostKey,
@@ -565,15 +577,13 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
                                   .where((m) => m.hostKey == hostKey)
                                   .firstOrNull
                                   ?.name ??
-                              unpinnedByHost[hostKey]!.first.hostName,
+                              unpinnedByHost[hostKey]?.firstOrNull?.hostName ??
+                              hostKey,
                           hostIcon: hostKey == 'local'
                               ? Symbols.computer
                               : Symbols.dns,
-                          sessions: unpinnedByHost[hostKey]!,
-                          workspaces: [
-                            for (final ws in workspace.workspaces)
-                              if (ws.hostKey == hostKey) ws,
-                          ],
+                          sessions: unpinnedByHost[hostKey] ?? const [],
+                          workspaces: workspacesByHost[hostKey] ?? const [],
                           servers: servers,
                         ),
                   ],

@@ -338,6 +338,7 @@ class MaidAgentSession {
   bool get isStructured => effectiveBackend == MaidAgentBackend.structured;
 
   bool get isInteractive =>
+      source == MaidAgentSource.daemon ||
       isStructured ||
       (tmuxSession != null && tmuxSession!.isNotEmpty && tmuxPane != null);
   bool get isReadOnly => !isInteractive && source != MaidAgentSource.daemon;

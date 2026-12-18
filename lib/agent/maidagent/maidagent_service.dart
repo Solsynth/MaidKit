@@ -1212,6 +1212,35 @@ class MaidAgentService {
     return client.events(session.remoteId, since: since, wait: wait);
   }
 
+  /// Opens the SSE event stream for a daemon-backed session, falling back to
+  /// the long-poll endpoint on daemons that predate `/stream`.
+  Stream<MaidAgentEventPage> daemonEventsStream(
+    MaidAgentSession session, {
+    int since = 0,
+  }) async* {
+    final client = await _requireSessionDaemon(session);
+    var cursor = since;
+    try {
+      await for (final page in client.eventsStream(
+        session.remoteId,
+        since: cursor,
+      )) {
+        cursor = page.cursor;
+        yield page;
+      }
+    } on MaidCafeRouteMissingException {
+      while (true) {
+        final page = await client.events(
+          session.remoteId,
+          since: cursor,
+          wait: const Duration(seconds: 8),
+        );
+        cursor = page.cursor;
+        yield page;
+      }
+    }
+  }
+
   /// Captures the raw terminal snapshot for an SSH or local tmux session.
   Future<String?> captureTerminal(MaidAgentSession session) async {
     final pane = session.tmuxPane;

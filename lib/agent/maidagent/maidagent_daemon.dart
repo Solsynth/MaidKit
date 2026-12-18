@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -184,6 +185,83 @@ class MaidAgentDaemonClient {
         ? path
         : '$path?${Uri(queryParameters: query).query}';
     final payload = await _get(uri);
+    return _parseEventPage(payload, since: since);
+  }
+
+  /// Opens the daemon's Server-Sent Events stream for one session. Each
+  /// `events` frame is a page with the same shape as [events]. The stream ends
+  /// when the session closes or the connection drops.
+  Stream<MaidAgentEventPage> eventsStream(String id, {int since = 0}) async* {
+    final query = since > 0
+        ? '?${Uri(queryParameters: {'since': '$since'}).query}'
+        : '';
+    final path = _sessionPath(id, '/stream$query');
+    Response<ResponseBody> response;
+    try {
+      response = await _dio.get<ResponseBody>(
+        path,
+        options: Options(
+          responseType: ResponseType.stream,
+          receiveTimeout: const Duration(minutes: 5),
+          headers: const {'Accept': 'text/event-stream'},
+        ),
+      );
+    } on DioException catch (error) {
+      if (_isMissingRoute(error)) throw MaidCafeRouteMissingException(path);
+      if (error.response?.statusCode == 401) {
+        throw const MaidCafeUnauthorizedException();
+      }
+      throw StateError(_dioError(error));
+    }
+    final body = response.data;
+    if (body == null) return;
+    String? eventName;
+    final data = StringBuffer();
+    await for (final line in const LineSplitter().bind(
+      utf8.decoder.bind(body.stream),
+    )) {
+      if (line.isEmpty) {
+        final name = eventName?.trim();
+        final payload = data.toString();
+        eventName = null;
+        data.clear();
+        if (name == 'events' && payload.trim().isNotEmpty) {
+          try {
+            final decoded = jsonDecode(payload);
+            if (decoded is Map) {
+              yield _parseEventPage(
+                Map<String, dynamic>.from(decoded),
+                since: since,
+              );
+            }
+          } catch (_) {
+            // Skip one malformed frame; a later frame may be valid.
+          }
+        } else if (name == 'error') {
+          String? message;
+          try {
+            final decoded = jsonDecode(payload);
+            if (decoded is Map) message = decoded['error']?.toString();
+          } catch (_) {}
+          throw StateError(message ?? 'The agent event stream failed.');
+        }
+        continue;
+      }
+      if (line.startsWith(':')) continue;
+      if (line.startsWith('event:')) {
+        eventName = line.substring('event:'.length).trim();
+      } else if (line.startsWith('data:')) {
+        var value = line.substring('data:'.length);
+        if (value.startsWith(' ')) value = value.substring(1);
+        data.writeln(value);
+      }
+    }
+  }
+
+  MaidAgentEventPage _parseEventPage(
+    Map<String, dynamic> payload, {
+    required int since,
+  }) {
     final rawEvents = payload['events'];
     final events = <MaidAgentEvent>[];
     if (rawEvents is List) {

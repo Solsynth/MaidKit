@@ -266,6 +266,7 @@ void main() {
     expect(session.serverId, isNull);
     expect(session.kind, MaidAgentKind.antigravity);
     expect(session.source, MaidAgentSource.daemon);
+    expect(session.isInteractive, isTrue);
     expect(session.isReadOnly, isFalse);
   });
 
