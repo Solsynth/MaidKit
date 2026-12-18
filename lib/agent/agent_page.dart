@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:maid_kit/theme.dart';
 
 import 'agent_chat_view.dart';
+import 'maidagent/maidagent_providers.dart';
 import 'maidagent/maidagent_view.dart';
 
 enum _AgentPageMode { assistant, hostAgents }
@@ -38,6 +39,10 @@ class _AgentPageState extends ConsumerState<AgentPage> {
 
   @override
   Widget build(BuildContext context) {
+    // Keeps the app-wide agent status watcher alive while any agent pane is
+    // mounted; it notifies through the system-notification path when the
+    // user has left the app and an agent starts waiting, goes idle, or dies.
+    ref.watch(maidAgentStatusWatcherProvider);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final chat = AgentChatView(

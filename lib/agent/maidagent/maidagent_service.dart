@@ -191,7 +191,17 @@ class MaidAgentService {
       _runLocal('tmux', ['list-panes', '-a', '-F', maidAgentTmuxPaneFormat]),
       _runLocal('ps', ['-axo', 'pid=,ppid=,comm=,args=']),
     ]);
-    final tmuxOut = results[0].$1;
+    var tmuxOut = results[0].$1;
+    // An older tmux rejects the extended format outright; retry the legacy
+    // one so discovery survives, just without status inference.
+    if (results[0].$2 != 0 && tmuxOut.trim().isEmpty) {
+      tmuxOut = (await _runLocal('tmux', [
+        'list-panes',
+        '-a',
+        '-F',
+        maidAgentTmuxPaneLegacyFormat,
+      ])).$1;
+    }
     final psOut = results[1].$1;
     return buildMaidAgentSessionsFromHost(
       tmuxOutput: tmuxOut,
@@ -207,9 +217,11 @@ class MaidAgentService {
     SSHClient client,
   ) async {
     final format = maidAgentTmuxPaneFormat.replaceAll("'", "'\\''");
+    final legacyFormat = maidAgentTmuxPaneLegacyFormat.replaceAll("'", "'\\''");
     final script =
-        "command -v tmux >/dev/null 2>&1 && tmux list-panes -a -F '$format' "
-        '2>/dev/null || true; '
+        'if command -v tmux >/dev/null 2>&1; then '
+        "tmux list-panes -a -F '$format' 2>/dev/null "
+        "|| tmux list-panes -a -F '$legacyFormat' 2>/dev/null || true; fi; "
         'echo $_psMarker; '
         'ps -axo pid=,ppid=,comm=,args= 2>/dev/null || true';
     final result = await _runSsh(client, script);

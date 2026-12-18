@@ -2487,5 +2487,8 @@
   "agentHostImageFailed": "無法顯示此圖片",
   "agentHostRemove": "移除",
   "agentHostUploadTooLarge": "檔案超過 8 MiB。",
-  "agentHostDaemonDisabled": "請在此主機的 MaidCafe 守護程序中啟用 daemon.agent，或透過 SSH 連線。"
+  "agentHostDaemonDisabled": "請在此主機的 MaidCafe 守護程序中啟用 daemon.agent，或透過 SSH 連線。",
+  "agentHostNotifyWaiting": "{agent} 需要你的輸入",
+  "agentHostNotifyIdle": "{agent} 正在等待你",
+  "agentHostNotifyExited": "{agent} 已結束"
 }

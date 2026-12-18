@@ -200,6 +200,8 @@ class MaidAgentTmuxPane {
     required this.active,
     required this.attached,
     required this.title,
+    this.dead = false,
+    this.activity,
   });
 
   final String session;
@@ -212,11 +214,26 @@ class MaidAgentTmuxPane {
   final bool active;
   final int attached;
   final String title;
+
+  /// `pane_dead`: the pane's command has exited.
+  final bool dead;
+
+  /// `session_activity`: last-output unix time; null on the legacy format.
+  final int? activity;
 }
 
 /// The exact format string both the daemon and the SSH/local scanner pass to
 /// `tmux list-panes -a -F`.
 const maidAgentTmuxPaneFormat =
+    '#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_id}\t'
+    '#{pane_current_command}\t#{pane_current_path}\t#{pane_pid}\t'
+    '#{pane_active}\t#{session_attached}\t#{pane_dead}\t'
+    '#{session_activity}\t#{pane_title}';
+
+/// The row format before `pane_dead`/`session_activity` existed. An older
+/// tmux that rejects an unknown format variable falls back to it, losing
+/// status inference but not discovery.
+const maidAgentTmuxPaneLegacyFormat =
     '#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_id}\t'
     '#{pane_current_command}\t#{pane_current_path}\t#{pane_pid}\t'
     '#{pane_active}\t#{session_attached}\t#{pane_title}';
@@ -237,6 +254,14 @@ List<MaidAgentTmuxPane> parseMaidAgentTmuxPanes(String output) {
         attached == null) {
       continue;
     }
+    var dead = false;
+    int? activity;
+    var title = fields.sublist(9).join('\t');
+    if (fields.length >= 12) {
+      dead = fields[9] == '1';
+      activity = int.tryParse(fields[10]);
+      title = fields.sublist(11).join('\t');
+    }
     panes.add(
       MaidAgentTmuxPane(
         session: fields[0],
@@ -248,11 +273,36 @@ List<MaidAgentTmuxPane> parseMaidAgentTmuxPanes(String output) {
         pid: pid,
         active: fields[7] == '1',
         attached: attached,
-        title: fields.sublist(9).join('\t'),
+        dead: dead,
+        activity: activity,
+        title: title,
       ),
     );
   }
   return panes;
+}
+
+/// How long a tmux session may stay silent before its agent counts as idle.
+/// Mirrors the daemon's `agentIdleAfter`.
+const maidAgentIdleAfter = Duration(seconds: 10);
+
+/// Infers a tmux session's status from its pane row: a dead pane has exited,
+/// a session silent past [maidAgentIdleAfter] is idle, anything else is
+/// running. No activity timestamp (legacy tmux) stays running.
+MaidAgentStatus maidAgentPaneStatus({
+  required bool dead,
+  required int? activity,
+  required DateTime now,
+}) {
+  if (dead) return MaidAgentStatus.exited;
+  final last = activity;
+  if (last != null && last > 0) {
+    final delta = now.difference(
+      DateTime.fromMillisecondsSinceEpoch(last * 1000),
+    );
+    if (delta > maidAgentIdleAfter) return MaidAgentStatus.idle;
+  }
+  return MaidAgentStatus.running;
 }
 
 List<MaidAgentProcessRow> _descendants(
@@ -325,12 +375,22 @@ List<MaidAgentSession> buildMaidAgentSessionsFromHost({
     for (final proc in _descendants(processes, pane.pid)) {
       covered.add(proc.pid);
     }
-    final kind = _detectPane(pane, processes);
-    if (kind == MaidAgentKind.unknown) continue;
+    var kind = _detectPane(pane, processes);
+    // A dead pane loses its process tree, and tmux may reset its title, so
+    // detection can fail exactly when the agent exited. Keep only managed
+    // sessions visible in that case — we started them, so we know they were
+    // agents — instead of listing every dead shell in tmux.
+    if (kind == MaidAgentKind.unknown && pane.dead) {
+      if (!pane.session.startsWith('maidagent-')) continue;
+    } else if (kind == MaidAgentKind.unknown) {
+      continue;
+    }
     final definition = maidAgentDefinition(kind);
     final remoteId = maidAgentTmuxId(pane.session, pane.paneId);
     final title = pane.title.trim().isEmpty
-        ? '${definition.name} · ${pane.session}'
+        ? (kind == MaidAgentKind.unknown
+              ? pane.session
+              : '${definition.name} · ${pane.session}')
         : pane.title.trim();
     sessions.add(
       MaidAgentSession(
@@ -351,6 +411,11 @@ List<MaidAgentSession> buildMaidAgentSessionsFromHost({
         managed: pane.session.startsWith('maidagent-'),
         supportsImages: definition.supportsImages,
         updatedAt: now,
+        status: maidAgentPaneStatus(
+          dead: pane.dead,
+          activity: pane.activity,
+          now: now,
+        ),
       ),
     );
   }

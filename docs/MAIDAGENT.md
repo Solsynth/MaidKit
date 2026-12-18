@@ -20,6 +20,14 @@ TUI agent works even without a structured event protocol.
   snapshot; SSH hosts do the same in one remote command; daemons answer
   `GET /api/v1/agent/sessions`. Agents running outside tmux are listed
   read-only.
+* **Status.** A session's status is inferred from the pane row: `exited` when
+  the pane is dead, `idle` after 10 s of silence (the TUI "needs you" signal),
+  `running` otherwise; structured adapters report `waiting` through a `status`
+  hook event. A status watcher kept alive by the agent pane scans every 20 s
+  and raises a system notification when a session turns `waiting`, `idle` or
+  `exited` while the user has left the app (window unfocused, like the
+  terminal adapters); `idle` re-notifies at most once every two minutes, and
+  a dead managed tmux session stays visible as exited.
 * **Live output.** A daemon watches a selected tmux pane at
   `daemon.agent.captureInterval` (300 ms default) and serves changes over a
   long-poll; SSH/local selections capture the pane every 450 ms. Only the
@@ -69,6 +77,9 @@ terminal secret and then `metricsSecret`. It serves:
 | POST | `/api/v1/agent/sessions/:id/files` | Upload a file into the session cwd |
 | DELETE | `/api/v1/agent/sessions/:id` | Close a managed or hook session |
 | POST | `/api/v1/agent/hooks` | Create a hook session or append a structured event |
+
+A hook event with kind `status` sets the session's reported status (for
+example `waiting`), which drives the client's notifications.
 
 Without a daemon route, the same UI falls back to SSH (live connection) and
 this device; with no route at all, the host is reported with a short reason.

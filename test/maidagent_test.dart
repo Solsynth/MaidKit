@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:maid_kit/agent/maidagent/maidagent_agents.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_models.dart';
+import 'package:maid_kit/agent/maidagent/maidagent_status_notifier.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_terminal.dart';
 
 final _pngBytes = Uint8List.fromList([
@@ -230,4 +231,147 @@ void main() {
     expect(session.isInteractive, isTrue);
     expect(session.managed, isTrue);
   });
+
+  test('status inference from tmux pane rows', () {
+    final now = DateTime.now();
+    final fresh = (now.millisecondsSinceEpoch ~/ 1000).toString();
+    final stale =
+        (now.subtract(const Duration(hours: 1)).millisecondsSinceEpoch ~/ 1000)
+            .toString();
+    final panes = parseMaidAgentTmuxPanes(
+      [
+        'work\t0\t1\t%1\tomp\t/srv/app\t101\t1\t2\t0\t$fresh\tOh My Pi',
+        'work\t0\t2\t%2\tbash\t/srv/app\t102\t1\t2\t1\t$stale\tbash',
+      ].join('\n'),
+    );
+    expect(panes, hasLength(2));
+    expect(
+      maidAgentPaneStatus(dead: false, activity: panes[0].activity, now: now),
+      MaidAgentStatus.running,
+    );
+    expect(
+      maidAgentPaneStatus(dead: true, activity: panes[1].activity, now: now),
+      MaidAgentStatus.exited,
+    );
+    expect(
+      maidAgentPaneStatus(
+        dead: false,
+        activity:
+            now.subtract(const Duration(minutes: 5)).millisecondsSinceEpoch ~/
+            1000,
+        now: now,
+      ),
+      MaidAgentStatus.idle,
+    );
+    // Legacy rows (no dead/activity) stay running instead of flapping.
+    expect(
+      maidAgentPaneStatus(dead: false, activity: null, now: now),
+      MaidAgentStatus.running,
+    );
+  });
+
+  test('builds sessions with inferred status and keeps dead managed panes', () {
+    final now = DateTime.now();
+    final stale =
+        now.subtract(const Duration(minutes: 1)).millisecondsSinceEpoch ~/ 1000;
+    final sessions = buildMaidAgentSessionsFromHost(
+      tmuxOutput: [
+        // A live omp pane, silent for a minute: idle.
+        'work\t0\t1\t%1\tomp\t/srv/app\t101\t1\t2\t0\t$stale\tOh My Pi',
+        // A dead managed pane whose title detection lost the agent.
+        'maidagent-a1b2\t0\t2\t%2\tbash\t/srv/app\t102\t1\t0\t1\t$stale\t',
+      ].join('\n'),
+      psOutput: '  101 1 omp omp /opt/oh-my-pi/dist/cli.js\n',
+      source: MaidAgentSource.ssh,
+      hostKey: 'server-7',
+      hostName: 'host',
+      serverId: 7,
+    );
+    expect(sessions, hasLength(2));
+    final live = sessions.firstWhere((s) => s.pid == 101);
+    expect(live.status, MaidAgentStatus.idle);
+    final dead = sessions.firstWhere((s) => s.pid == 102);
+    expect(dead.kind, MaidAgentKind.unknown);
+    expect(dead.status, MaidAgentStatus.exited);
+    expect(dead.managed, isTrue);
+    // A dead unmanaged pane is not an agent and stays invisible.
+    final onlyDead = buildMaidAgentSessionsFromHost(
+      tmuxOutput: 'work\t0\t3\t%3\tbash\t/srv/app\t103\t1\t2\t1\t$stale\tbash',
+      psOutput: '',
+      source: MaidAgentSource.ssh,
+      hostKey: 'server-7',
+      hostName: 'host',
+      serverId: 7,
+    );
+    expect(onlyDead, isEmpty);
+  });
+
+  test(
+    'status watcher notifies on transitions only while the user is away',
+    () async {
+      final notifications = <MaidAgentStatusChange>[];
+      MaidAgentSession session(String id, MaidAgentStatus status) =>
+          MaidAgentSession(
+            id: id,
+            remoteId: id,
+            kind: MaidAgentKind.omp,
+            title: 'Oh My Pi',
+            source: MaidAgentSource.local,
+            hostKey: 'local',
+            hostName: 'This device',
+            status: status,
+          );
+      final watcher = MaidAgentStatusWatcher(
+        scan: () async => MaidAgentScanResult(
+          sessions: [
+            session('a', MaidAgentStatus.running),
+            session('b', MaidAgentStatus.running),
+            session('c', MaidAgentStatus.running),
+          ],
+          hostErrors: const {},
+        ),
+        isUserAttending: () async => false,
+        notify: (change) async => notifications.add(change),
+        idleCooldown: const Duration(seconds: 0),
+      );
+      // First scan is a baseline: no notifications.
+      await watcher.diffForTest([
+        session('a', MaidAgentStatus.running),
+        session('b', MaidAgentStatus.running),
+      ]);
+      expect(notifications, isEmpty);
+      // Transitions into waiting/exited/idle notify.
+      await watcher.diffForTest([
+        session('a', MaidAgentStatus.waiting),
+        session('b', MaidAgentStatus.exited),
+      ]);
+      expect(notifications, hasLength(2));
+      expect(notifications[0].previous, MaidAgentStatus.running);
+      expect(notifications[0].current, MaidAgentStatus.waiting);
+      expect(notifications[1].current, MaidAgentStatus.exited);
+      // Unchanged statuses and vanished sessions stay quiet.
+      await watcher.diffForTest([
+        session('a', MaidAgentStatus.waiting),
+        session('d', MaidAgentStatus.running),
+      ]);
+      expect(notifications, hasLength(2));
+      // An attending user suppresses the notification (still records state).
+      final attended = MaidAgentStatusWatcher(
+        scan: () async =>
+            MaidAgentScanResult(sessions: const [], hostErrors: const {}),
+        isUserAttending: () async => true,
+        notify: (change) async => notifications.add(change),
+      );
+      await attended.diffForTest([session('a', MaidAgentStatus.running)]);
+      await attended.diffForTest([session('a', MaidAgentStatus.idle)]);
+      expect(notifications, hasLength(2));
+      // Idle re-notifies only after the cooldown elapses.
+      await watcher.diffForTest([session('a', MaidAgentStatus.running)]);
+      await watcher.diffForTest([session('a', MaidAgentStatus.idle)]);
+      expect(notifications, hasLength(3));
+      await watcher.diffForTest([session('a', MaidAgentStatus.running)]);
+      await watcher.diffForTest([session('a', MaidAgentStatus.idle)]);
+      expect(notifications, hasLength(4));
+    },
+  );
 }

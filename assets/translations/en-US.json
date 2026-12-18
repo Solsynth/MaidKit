@@ -2529,5 +2529,8 @@
   "agentHostImageFailed": "Could not display this image",
   "agentHostRemove": "Remove",
   "agentHostUploadTooLarge": "File exceeds 8 MiB.",
-  "agentHostDaemonDisabled": "Enable daemon.agent on this host's MaidCafe daemon, or connect over SSH."
+  "agentHostDaemonDisabled": "Enable daemon.agent on this host's MaidCafe daemon, or connect over SSH.",
+  "agentHostNotifyWaiting": "{agent} needs your input",
+  "agentHostNotifyIdle": "{agent} is waiting for you",
+  "agentHostNotifyExited": "{agent} has exited"
 }
