@@ -9,6 +9,7 @@ import 'package:maid_kit/shared/presentation/deploy_terminal.dart';
 import 'package:maid_kit/servers/ssh_connection_manager.dart';
 import 'package:solsynth_express/solsynth_express.dart';
 
+import 'maidcafe_config.dart';
 import 'maidcafe_priv.dart';
 import 'maidcafe_service.dart';
 import 'maidcafe_stream.dart';
@@ -911,7 +912,7 @@ printf '%s' '$encodedConfig' | base64 -d > "\$work_dir/config.toml"
 # `[daemon.files]` is a character class in a regular expression, and the escapes
 # needed to make it literal are the kind that fail silently when they survive
 # one layer too many.
-for unmodelled in daemon.files daemon.priv; do
+for unmodelled in daemon.files daemon.priv daemon.terminal daemon.terminal.relay daemon.agent daemon.autoUpdate daemon.modules daemon.compose; do
   header="[\$unmodelled]"
   nested="[[\$unmodelled."
   if ! grep -Fqx "\$header" "\$work_dir/config.toml" &&
@@ -1057,7 +1058,10 @@ String patchMaidCafeTomlTable(
     var replaced = false;
     for (final entry in values.entries) {
       if (RegExp(r'^\s*' + RegExp.escape(entry.key) + r'\s*=').hasMatch(line)) {
-        result.add('${entry.key} = ${entry.value}');
+        final comment = RegExp(r'^(?:[^#]|"(?:[^"\\]|\\.)*")*(#.*)$')
+            .firstMatch(line.trimLeft());
+        final suffix = comment == null ? '' : ' ${comment.group(1)}';
+        result.add('${entry.key} = ${entry.value}$suffix');
         missing.remove(entry.key);
         replaced = true;
         break;
@@ -1348,6 +1352,262 @@ printf '%s' '$encodedConfig' | base64 -d | install -o root -g $installGroup -m $
 ${buildMaidCafeActionScriptsScript(actions, stdio: transport == 'stdio', runAsUsers: runAsUsers)}
 ${buildMaidCafeAlarmFragmentsScript(alarms, stdio: transport == 'stdio')}
 $serviceReconcile''';
+}
+
+/// Patches every modeled field of [config] into [currentConfig], preserving
+/// every unmodeled line, table, comment and newer-daemon key.
+String patchMaidCafeConfigFromModel({
+  required String currentConfig,
+  required MaidCafeDaemonConfig config,
+  List<MaidCafeFileRoot>? fileRoots,
+}) {
+  final transport = config.transport == 'stdio' ? 'stdio' : 'http';
+  final roots = fileRoots ?? config.files.roots;
+  var patched = patchMaidCafeConfigText(
+    stripMaidCafeInlineActions(currentConfig),
+    {
+      if (config.id.trim().isNotEmpty) 'id': _tomlString(config.id.trim()),
+      if (config.version.trim().isNotEmpty)
+        'version': _tomlString(config.version.trim()),
+      'transport': _tomlString(transport),
+      if (transport != 'stdio')
+        'listen': _tomlString('${config.listenHost.trim()}:${config.port}'),
+      'metricsSecret': _tomlString(config.metricsSecret.trim()),
+      'cloudUrl': _tomlString(config.cloudUrl.trim()),
+      'cloudSecret': _tomlString(config.cloudSecret),
+      'cloudTransport': _tomlString(config.cloudTransport.trim()),
+      'cloudGrpcUrl': _tomlString(config.cloudGrpcUrl.trim()),
+      'cloudGrpcTls': '${config.cloudGrpcTls}',
+      'cloudGrpcCaFile': _tomlString(config.cloudGrpcCaFile.trim()),
+      'cloudGrpcServerName': _tomlString(config.cloudGrpcServerName.trim()),
+      'metricsHistoryPath': _tomlString(config.metricsHistoryPath.trim()),
+      'metricsRetentionDays': '${config.metricsRetentionDays}',
+      'auditPath': _tomlString(config.auditPath.trim()),
+      'actionsDir': _tomlString(config.actionsDir.trim()),
+      'alarmsDir': _tomlString(config.alarmsDir.trim()),
+      'jobsDir': _tomlString(config.jobsDir.trim()),
+      'logsDir': _tomlString(config.logsDir.trim()),
+      'logAlertsDir': _tomlString(config.logAlertsDir.trim()),
+      'metricsInterval': _tomlString(config.metricsInterval.trim()),
+      'streamInterval': _tomlString(config.streamInterval.trim()),
+      'containersInterval': _tomlString(config.containersInterval.trim()),
+      'imagesInterval': _tomlString(config.imagesInterval.trim()),
+      'processesInterval': _tomlString(config.processesInterval.trim()),
+      'systemdInterval': _tomlString(config.systemdInterval.trim()),
+      'runtimesInterval': _tomlString(config.runtimesInterval.trim()),
+      'databaseMetricsInterval': _tomlString(
+        config.databaseMetricsInterval.trim(),
+      ),
+      'logsInterval': _tomlString(config.logsInterval.trim()),
+      'updateCheckInterval': _tomlString(config.updateCheckInterval.trim()),
+      'processesLimit': '${config.processesLimit}',
+      'watchedProcessesFile': _tomlString(config.watchedProcessesFile.trim()),
+      'requestTimeout': _tomlString(config.requestTimeout.trim()),
+      'scriptTimeout': _tomlString(config.scriptTimeout.trim()),
+      'maxBodyBytes': '${config.maxBodyBytes}',
+      'maxConcurrentRuns': '${config.maxConcurrentRuns}',
+      'logsUploadEnabled': '${config.logsUploadEnabled}',
+      'logsUploadInterval': _tomlString(config.logsUploadInterval.trim()),
+      'logsUploadBatchLines': '${config.logsUploadBatchLines}',
+      'logsUploadMinLevel': _tomlString(config.logsUploadMinLevel.trim()),
+      'statusUploadEnabled': '${config.statusUploadEnabled}',
+      'runtimes': maidCafeTomlStringList(config.runtimes),
+      'watchedProcesses': maidCafeTomlStringList(config.watchedProcesses),
+      'managedContainers': maidCafeTomlStringList(config.managedContainers),
+      'managedComposes': maidCafeTomlStringList(config.managedComposes),
+    },
+  );
+
+  patched = patchMaidCafeTomlTable(patched, 'daemon.modules', {
+    'enabled': maidCafeTomlStringList(config.modules.enabled),
+    'disabled': maidCafeTomlStringList(config.modules.disabled),
+  });
+
+  final terminal = config.terminal;
+  final existingTerminal = parseMaidCafeTerminalConfig(currentConfig);
+  final origins = terminal.allowedOrigins.isNotEmpty
+      ? terminal.allowedOrigins
+      : (terminal.enabled && existingTerminal.allowedOrigins.isEmpty
+            ? maidCafeDefaultTerminalOrigins
+            : const <String>[]);
+  final enablesTerminal = terminal.enabled || terminal.relayEnabled;
+  final shells = terminal.shells.isNotEmpty
+      ? terminal.shells
+      : (enablesTerminal && existingTerminal.shells.isEmpty
+            ? maidCafeDefaultTerminalShells
+            : const <String>[]);
+  patched = patchMaidCafeTerminalConfigText(patched, {
+    'enabled': '${terminal.enabled}',
+    'secret': _tomlString(terminal.secret.trim()),
+    'shells': _listToml(shells),
+    'users': _listToml(terminal.users),
+    'cwd': _tomlString(terminal.cwd.trim()),
+    'env': _listToml(terminal.env),
+    'allowedOrigins': _listToml(origins),
+    'allowRemote': '${terminal.allowRemote}',
+    'maxSessions': '${terminal.maxSessions}',
+    'idleTimeout': _tomlString(terminal.idleTimeout.trim()),
+    'maxLifetime': _tomlString(terminal.maxLifetime.trim()),
+  });
+  patched = patchMaidCafeTerminalRelayConfigText(patched, {
+    'enabled': '${terminal.relayEnabled}',
+    'users': _listToml(terminal.relayUsers),
+    'pollWait': _tomlString(terminal.relayPollWait.trim()),
+  });
+
+  patched = patchMaidCafeFilesConfigText(patched, roots);
+  patched = patchMaidCafeTomlTable(patched, 'daemon.files', {
+    'enabled': '${config.files.enabled}',
+    'secret': _tomlString(config.files.secret.trim()),
+    'allowWrite': '${config.files.allowWrite}',
+    'maxReadBytes': '${config.files.maxReadBytes}',
+    'maxWriteBytes': '${config.files.maxWriteBytes}',
+    'maxListEntries': '${config.files.maxListEntries}',
+  });
+
+  patched = patchMaidCafeTomlTable(patched, 'daemon.priv', {
+    'helper': _tomlString(config.priv.helper.trim()),
+    'systemd': '${config.priv.systemd}',
+    'packages': '${config.priv.packages}',
+    'firewall': '${config.priv.firewall}',
+  });
+
+  patched = patchMaidCafeTomlTable(patched, 'daemon.agent', {
+    'enabled': '${config.agent.enabled}',
+    'secret': _tomlString(config.agent.secret.trim()),
+    'user': _tomlString(config.agent.user.trim()),
+    'cwd': _tomlString(config.agent.cwd.trim()),
+    'allowedAgents': _listToml(config.agent.allowedAgents),
+    'maxSessions': '${config.agent.maxSessions}',
+    'captureInterval': _tomlString(config.agent.captureInterval.trim()),
+    'historyDir': _tomlString(config.agent.historyDir.trim()),
+  });
+
+  patched = patchMaidCafeTomlTable(patched, 'daemon.compose', {
+    'stacksPath': _tomlString(config.compose.stacksPath.trim()),
+    'scanRoots': _listToml(config.compose.scanRoots),
+    'scanDepth': '${config.compose.scanDepth}',
+  });
+
+  patched = patchMaidCafeTomlTable(patched, 'daemon.autoUpdate', {
+    'enabled': '${config.autoUpdate.enabled}',
+    'channel': _tomlString(config.autoUpdate.channel.trim()),
+    'interval': _tomlString(config.autoUpdate.interval.trim()),
+    'distributionApi': _tomlString(config.autoUpdate.distributionApi.trim()),
+    'productId': _tomlString(config.autoUpdate.productId.trim()),
+    'profile': _tomlString(config.autoUpdate.profile.trim()),
+    'binaryPath': _tomlString(config.autoUpdate.binaryPath.trim()),
+    'stateFile': _tomlString(config.autoUpdate.stateFile.trim()),
+  });
+  return patched;
+}
+
+String _listToml(List<String> values) =>
+    '[${[for (final value in values) _tomlString(value)].join(', ')}]';
+
+/// Builds a root-owned script that writes the complete modeled configuration
+/// (preserving unknown keys) and reconciles the daemon service, action
+/// fragments and alarm fragments. Used by the structured config editor; the
+/// raw editor uses [buildMaidCafeRawConfigScript] instead.
+String buildMaidCafeConfigFromModelScript({
+  required String currentConfig,
+  required MaidCafeDaemonConfig config,
+  List<MaidCafeActionDefinition> actions = const [],
+  List<MaidCafeAlarmDefinition> alarms = const [],
+  List<MaidCafeFileRoot>? fileRoots,
+  String? privHelperBase64,
+  MaidCafePackageGrant? packages,
+  MaidCafeFirewallGrant? firewall,
+}) {
+  final transport = config.transport == 'stdio' ? 'stdio' : 'http';
+  final listenHost = config.listenHost.trim();
+  final port = config.port;
+  if (transport != 'stdio' && (port < maidCafeMinimumPort || port > 65535)) {
+    throw ArgumentError.value(
+      port,
+      'port',
+      'must be between $maidCafeMinimumPort and 65535',
+    );
+  }
+  _validateMaidCafeConfigFields(
+    listenHost: listenHost,
+    maxBodyBytes: config.maxBodyBytes,
+    maxConcurrentRuns: config.maxConcurrentRuns,
+    actions: actions,
+    alarms: alarms,
+  );
+  final roots = fileRoots ?? config.files.roots;
+  for (final root in roots) {
+    if (!root.isValid) {
+      throw ArgumentError.value(
+        root.path,
+        'fileRoots',
+        'must be an absolute path, and a privileged one needs a profile name '
+            'and a permitted mode',
+      );
+    }
+  }
+  final runAsUsers = maidCafeActionRunAsUsers(actions);
+  final configPath = transport == 'stdio'
+      ? '/etc/maidcafe/config.stdio.toml'
+      : '/etc/maidcafe/config.toml';
+  final installMode = transport == 'stdio' ? '0644' : '0660';
+  final installGroup = transport == 'stdio' ? 'root' : 'maidcafe';
+  final serviceReconcile = transport == 'stdio'
+      ? ''
+      : '''
+unit_tmp="\$(mktemp "\${TMPDIR:-/tmp}/maidcafe-daemon.service.XXXXXX")"
+cat > "\$unit_tmp" <<'EOF'
+${_maidCafeSystemdUnit(runAsUsers)}
+EOF
+install -o root -g root -m 0644 "\$unit_tmp" /etc/systemd/system/maidcafe-daemon.service
+rm -f "\$unit_tmp"
+systemctl daemon-reload
+systemctl restart maidcafe-daemon
+''';
+  final patched = patchMaidCafeConfigFromModel(
+    currentConfig: currentConfig,
+    config: config,
+    fileRoots: roots,
+  );
+  final privScript = buildMaidCafePrivScript(
+    roots,
+    stdio: transport == 'stdio',
+    helperBase64: privHelperBase64,
+    packages: packages,
+    firewall: firewall,
+  );
+  final encodedConfig = base64Encode(utf8.encode(patched));
+  return '''set -eu
+install -d -o root -g root -m 0755 /etc/maidcafe
+$privScript
+printf '%s' '$encodedConfig' | base64 -d | install -o root -g $installGroup -m $installMode /dev/stdin $configPath
+${buildMaidCafeActionScriptsScript(actions, stdio: transport == 'stdio', runAsUsers: runAsUsers)}
+${buildMaidCafeAlarmFragmentsScript(alarms, stdio: transport == 'stdio')}
+$serviceReconcile''';
+}
+
+/// Builds a root-owned script that writes [content] verbatim to the daemon's
+/// config file, preserving its ownership/mode, and optionally restarts or
+/// reloads the service. Used by the raw TOML editor.
+String buildMaidCafeRawConfigScript({
+  required String content,
+  bool stdio = false,
+  bool restart = true,
+}) {
+  final encoded = base64Encode(utf8.encode(content));
+  final configPath = stdio
+      ? '/etc/maidcafe/config.stdio.toml'
+      : '/etc/maidcafe/config.toml';
+  final mode = stdio ? '0644' : '0660';
+  final group = stdio ? 'root' : 'maidcafe';
+  final apply = !restart || stdio
+      ? ''
+      : 'systemctl reload maidcafe-daemon 2>/dev/null || systemctl restart maidcafe-daemon\n';
+  return '''set -eu
+install -d -o root -g root -m 0755 /etc/maidcafe
+printf '%s' '$encoded' | base64 -d | install -o root -g $group -m $mode /dev/stdin $configPath
+$apply''';
 }
 
 void _validateMaidCafeConfigFields({

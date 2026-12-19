@@ -198,7 +198,12 @@ String mergeMaidCafeFilesConfig(String currentConfig, String generated) {
     if (inSection) {
       if (!inTable) continue;
       final separator = trimmed.indexOf('=');
-      if (separator <= 0) continue;
+      if (separator <= 0) {
+        // Keep comments inside the table; blank lines would multiply on every
+        // patch because the generated body carries its own spacing.
+        if (trimmed.startsWith('#')) kept.add(line);
+        continue;
+      }
       final key = trimmed.substring(0, separator).trim().toLowerCase();
       if (maidCafeGeneratedFilesKeys.contains(key)) continue;
       kept.add(line);
@@ -645,9 +650,11 @@ void _commitBareRoots(String raw, List<MaidCafeFileRoot> roots) {
 }
 
 String _filesTomlString(String raw) => _tomlUnquote(raw);
-List<String> _filesTomlStringList(String raw) => RegExp(
-  r'"((?:[^"\\]|\\.)*)"',
-).allMatches(raw).map((match) => match.group(1)!).toList();
+List<String> _filesTomlStringList(String raw) =>
+    RegExp(r'"((?:[^"\\]|\\.)*)"')
+        .allMatches(raw)
+        .map((match) => match.group(1)!)
+        .toList();
 bool? _filesTomlBool(String raw) => switch (_tomlUnquote(raw).toLowerCase()) {
   'true' => true,
   'false' => false,
@@ -679,34 +686,68 @@ String patchMaidCafeFilesConfigText(
   List<MaidCafeFileRoot>? roots,
 ) {
   if (roots == null) return currentConfig;
+  final body = maidCafeFilesConfig(roots);
+  if (body.isNotEmpty) {
+    // Replacing the roots still preserves every unmodelled key in the table
+    // (secret, limits, future switches), which is what keeps an older app from
+    // erasing settings a newer daemon understands.
+    return mergeMaidCafeFilesConfig(currentConfig, body);
+  }
+  // An explicit empty set removes the generated keys and every root entry,
+  // while keeping any unmodelled keys in an existing [daemon.files] table.
   final lines = currentConfig.split('\n');
-  final kept = <String>[];
+  final before = <String>[];
+  final after = <String>[];
+  final retained = <String>[];
+  final pendingComments = <String>[];
   var inFiles = false;
+  var inTable = false;
+  var seenSection = false;
   for (final line in lines) {
     final trimmed = line.trimLeft();
     if (trimmed.startsWith('[')) {
-      // The section and everything belonging to it: the table itself and each
-      // of its roots entries.
-      inFiles =
+      final isFiles =
           trimmed == '[daemon.files]' ||
           trimmed.startsWith('[[daemon.files.roots]]') ||
           trimmed.startsWith('[[daemon.files.');
-      if (inFiles) continue;
+      if (isFiles) {
+        inFiles = true;
+        inTable = trimmed == '[daemon.files]';
+        seenSection = true;
+        continue;
+      }
+      inFiles = false;
+      inTable = false;
     }
-    if (inFiles) continue;
-    kept.add(line);
+    if (inFiles) {
+      if (!inTable) continue;
+      final separator = trimmed.indexOf('=');
+      if (separator <= 0) {
+        if (trimmed.startsWith('#')) pendingComments.add(line);
+        continue;
+      }
+      final key = trimmed.substring(0, separator).trim().toLowerCase();
+      if (!maidCafeGeneratedFilesKeys.contains(key)) {
+        retained.addAll(pendingComments);
+        pendingComments.clear();
+        retained.add(line);
+      }
+      continue;
+    }
+    (seenSection ? after : before).add(line);
   }
-  final body = maidCafeFilesConfig(roots);
-  if (body.isEmpty) {
-    return _collapseBlankLines(kept.join('\n'));
+  final out = <String>[...before];
+  if (retained.isNotEmpty) {
+    while (out.isNotEmpty && out.last.trim().isEmpty) {
+      out.removeLast();
+    }
+    if (out.isNotEmpty) out.add('');
+    out.add('[daemon.files]');
+    out.addAll(retained);
+    if (after.isNotEmpty) out.add('');
   }
-  // The generated section is a table, so it cannot live inside another one: a
-  // `[daemon]` table that is still open when the file ends takes the appended
-  // headers as part of it. Appending after a trailing blank keeps the file
-  // readable either way.
-  final text = kept.join('\n');
-  final separator = text.endsWith('\n') ? '' : '\n';
-  return _collapseBlankLines('$text$separator\n$body');
+  out.addAll(after);
+  return _collapseBlankLines(out.join('\n'));
 }
 
 /// Drops runs of blank lines left behind by a removed section.

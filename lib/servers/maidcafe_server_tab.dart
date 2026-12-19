@@ -17,6 +17,8 @@ import 'package:skeletonizer/skeletonizer.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import 'maidcafe_config.dart';
+import 'maidcafe_config_editor.dart';
 import 'maidcafe_endpoint_section.dart';
 import 'maidcafe_health_section.dart';
 import 'maidcafe_install.dart';
@@ -181,7 +183,6 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
   /// settling — heals on its own; anything later is retried by hand.
   var _autoProbeSpent = false;
   Timer? _autoRetry;
-  var _portEdited = false;
   var _busy = false;
   var _transport = 'http';
   String? _message;
@@ -204,6 +205,8 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
   // Raw current /etc/maidcafe/config.toml text, for patch-based saves that
   // preserve everything the app does not model.
   String _serverConfigText = '';
+  MaidCafeDaemonConfig? _daemonConfig;
+  var _configGeneration = 0;
   final Map<String, Map<String, dynamic>> _actionResults = {};
   List<MaidCafeAuditEntry> _auditEntries = const [];
   var _auditLoading = false;
@@ -351,13 +354,6 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
   }
 
   Future<int> _resolveMaidCafePort({bool refreshRemote = false}) async {
-    final configured = _configuredPort();
-    if (_portEdited) {
-      if (configured == null) {
-        throw StateError('maidCafePortInvalid'.tr());
-      }
-      return configured;
-    }
     final cached = _cachedMaidCafePort(widget.server);
     if (!refreshRemote && cached != null) return cached;
     final remote = await readMaidCafeListenPort(
@@ -365,8 +361,8 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
       server: widget.server,
       sudoPassword: await _sudoPassword(),
     ).catchError((_) => null);
-    final port = remote ?? cached ?? maidCafeDefaultPort;
-    if (!_portEdited && mounted) _portController.text = '$port';
+    final port = remote ?? cached ?? _configuredPort() ?? maidCafeDefaultPort;
+    if (mounted) _portController.text = '$port';
     if (remote != null && mounted) {
       await ref
           .read(serverRepositoryProvider)
@@ -444,6 +440,32 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
     _savedActions = List.unmodifiable(config.actions);
     _actionResults.clear();
     _serverConfigText = config.configText;
+    _daemonConfig =
+        config.daemonConfig ??
+        MaidCafeDaemonConfig.fromAccessValues(
+          id: config.id ?? '',
+          version: config.version,
+          transport: config.transport,
+          listenHost: config.listenHost,
+          port: config.port,
+          apiSecret: config.apiSecret,
+          cloudUrl: config.cloudUrl,
+          cloudSecret: config.cloudSecret,
+          metricsInterval: config.metricsInterval,
+          logsInterval: config.logsInterval,
+          requestTimeout: config.requestTimeout,
+          scriptTimeout: config.scriptTimeout,
+          maxBodyBytes: config.maxBodyBytes,
+          maxConcurrentRuns: config.maxConcurrentRuns,
+          terminalSecret: config.terminalSecret,
+          terminalOrigins: config.terminalAllowedOrigins,
+          terminalUsers: config.terminalUsers,
+          terminalEnabled: config.terminalEnabled,
+          terminalRelayEnabled: config.terminalRelayEnabled,
+          fileRoots: config.fileRoots,
+          priv: config.priv,
+        );
+    _configGeneration++;
     _alarms = List.unmodifiable(config.alarms);
   }
 
@@ -876,9 +898,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
 
   Future<void> _install({bool updating = false}) async {
     if (_busy || !widget.connected) return;
-    // The install sheet previews the exact script, which embeds the port;
-    // reject an invalid edited port before opening it.
-    if (_portEdited && _configuredPort() == null) {
+    if (_portController.text.trim().isNotEmpty && _configuredPort() == null) {
       setState(() => _message = 'maidCafePortInvalid'.tr());
       return;
     }
@@ -1116,6 +1136,11 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
           );
       final opened = await _openStream(port: port, force: true);
       if (!opened) return;
+      try {
+        await _loadDaemonConfig();
+      } catch (_) {
+        // Keep the working session even if the read-back is transiently busy.
+      }
       if (mounted) {
         setState(() => _message = 'maidCafeRotateApiSecretSuccess'.tr());
       }
@@ -1245,6 +1270,12 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
       _savedFileRoots = _fileRoots;
       final opened = await _openStream(port: port, force: true);
       if (!opened) return;
+      try {
+        await _loadDaemonConfig();
+      } catch (_) {
+        // The run already succeeded; a read-back failure must not mark the
+        // daemon unavailable or leave the editor with stale raw text.
+      }
       if (mounted) {
         setState(
           () => _message =
@@ -1899,6 +1930,12 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
         sudoPassword: sudoPassword,
       ),
     );
+    _serverConfigText = patchMaidCafeConfigText(
+      _serverConfigText,
+      maidCafeUploadsPatchTomlValues(patch),
+    );
+    _daemonConfig = MaidCafeDaemonConfig.parse(_serverConfigText);
+    if (mounted) setState(() {});
   }
 
   Widget _actionsTab(BuildContext context) {
@@ -2692,243 +2729,202 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
     );
   }
 
-  /// Lays out config fields in 1/2/3 columns depending on available width.
-  Widget _configFieldGrid(BuildContext context, List<Widget> fields) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        final columns = width >= 720 ? 3 : (width >= 460 ? 2 : 1);
-        final rows = <Widget>[];
-        for (var start = 0; start < fields.length; start += columns) {
-          final count = math.min(columns, fields.length - start);
-          rows.add(
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (var i = 0; i < columns; i++) ...[
-                    if (i > 0) const SizedBox(width: 12),
-                    Expanded(
-                      child: i < count
-                          ? fields[start + i]
-                          : const SizedBox.shrink(),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          );
-        }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: rows,
+  Widget _configEditor(BuildContext context) {
+    final config =
+        _daemonConfig ??
+        MaidCafeDaemonConfig.fromAccessValues(
+          id: 'maidkit-${widget.server.id}',
+          port: _configuredPort() ?? maidCafeDefaultPort,
+          listenHost: _listenHostController.text.trim(),
+          transport: _transport,
         );
-      },
+    return MaidCafeConfigEditor(
+      key: ValueKey('maidcafe-config-editor-$_configGeneration'),
+      config: config,
+      busy: _busy,
+      onSave: _saveConfigDraft,
+      onEditRaw: _openRawConfigEditor,
+      extraSection: MaidCafeEndpointOverrideSection(
+        server: widget.server,
+        port: _configuredPort() ?? maidCafeDefaultPort,
+        busy: _busy,
+        onSave: (endpoint) async {
+          await ref
+              .read(serverRepositoryProvider)
+              .setMaidCafeEndpointOverride(widget.server, endpoint);
+          _sessionRegistry.invalidate(widget.server);
+        },
+        onChanged: () => ref.invalidate(serversProvider),
+      ),
     );
   }
 
-  Widget _configEditor(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Expanded(
-        child: ListView(
-          padding: const EdgeInsets.all(MaidKitSpace.lg),
-          children: [
-            _configGroup(
-              title: 'maidCafeGroupIdentity'.tr(),
-              first: true,
-              fields: [
-                _configTextField(
-                  readOnly: true,
-                  controller: _daemonIdController,
-                  label: 'maidCafeDaemonId'.tr(),
-                ),
-                DropdownButtonFormField<String>(
-                  key: ValueKey(_transport),
-                  initialValue: _transport,
-                  decoration: InputDecoration(
-                    labelText: 'maidCafeTransport'.tr(),
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'http', child: Text('HTTP')),
-                    DropdownMenuItem(value: 'stdio', child: Text('stdio')),
-                  ],
-                  onChanged: _busy
-                      ? null
-                      : (value) {
-                          if (value != null) setState(() => _transport = value);
-                        },
-                ),
-                _configTextField(
-                  readOnly: true,
-                  controller: _versionController,
-                  label: 'maidCafeVersion'.tr(),
-                ),
-              ],
-            ),
-            _configGroup(
-              title: 'maidCafeGroupNetwork'.tr(),
-              fields: [
-                _configTextField(
-                  controller: _listenHostController,
-                  label: 'maidCafeListenHost'.tr(),
-                ),
-                _configTextField(
-                  controller: _portController,
-                  label: 'maidCafePort'.tr(),
-                  keyboardType: TextInputType.number,
-                  onChanged: (_) => _portEdited = true,
-                ),
-                _configTextField(
-                  controller: _cloudUrlController,
-                  label: 'maidCafeCloudUrl'.tr(),
-                ),
-              ],
-            ),
-            _configGroup(
-              title: 'maidCafeGroupSecrets'.tr(),
-              fields: [
-                _configTextField(
-                  controller: _cloudSecretController,
-                  label: 'maidCafeCloudSecret'.tr(),
-                  obscureText: true,
-                ),
-                _configTextField(
-                  controller: _metricsSecretController,
-                  label: 'maidCafeMetricsSecret'.tr(),
-                  obscureText: true,
-                ),
-              ],
-            ),
-            _configGroup(
-              title: 'maidCafeGroupRuntime'.tr(),
-              fields: [
-                _configTextField(
-                  controller: _metricsIntervalController,
-                  label: 'maidCafeMetricsInterval'.tr(),
-                ),
-                _configTextField(
-                  controller: _logsIntervalController,
-                  label: 'maidCafeLogsInterval'.tr(),
-                  helperText: 'maidCafeLogsIntervalHint'.tr(),
-                ),
-                _configTextField(
-                  controller: _requestTimeoutController,
-                  label: 'maidCafeRequestTimeout'.tr(),
-                ),
-                _configTextField(
-                  controller: _scriptTimeoutController,
-                  label: 'maidCafeScriptTimeout'.tr(),
-                ),
-                _configTextField(
-                  controller: _maxBodyBytesController,
-                  label: 'maidCafeMaxBodyBytes'.tr(),
-                  keyboardType: TextInputType.number,
-                ),
-                _configTextField(
-                  controller: _maxConcurrentRunsController,
-                  label: 'maidCafeMaxConcurrentRuns'.tr(),
-                  keyboardType: TextInputType.number,
-                ),
-              ],
-            ),
-            MaidKitSectionLabel('maidCafeGroupEndpoint'.tr()),
-            MaidKitTonalSurface(
-              padding: const EdgeInsets.fromLTRB(
-                MaidKitSpace.lg,
-                MaidKitSpace.lg,
-                MaidKitSpace.lg,
-                0,
-              ),
-              child: MaidCafeEndpointOverrideSection(
-                server: widget.server,
-                port: _configInt(_portController, maidCafeDefaultPort),
-                busy: _busy,
-                showTitle: false,
-                onSave: (endpoint) async {
-                  await ref
-                      .read(serverRepositoryProvider)
-                      .setMaidCafeEndpointOverride(widget.server, endpoint);
-                  // The shared session was dialing the old address.
-                  _sessionRegistry.invalidate(widget.server);
-                },
-                onChanged: () => ref.invalidate(serversProvider),
-              ),
-            ),
-            MaidKitSectionLabel('maidCafeGroupTerminal'.tr()),
-            MaidKitSegmentedList(
-              children: [
-                SwitchListTile(
-                  value: _terminalEnabled,
-                  title: Text('maidCafeTerminalEnabled'.tr()),
-                  subtitle: Text('maidCafeTerminalEnabledHint'.tr()),
-                  onChanged: _busy
-                      ? null
-                      : (value) => setState(() {
-                          _terminalEnabled = value;
-                          _terminalEnabledKnown = true;
-                        }),
-                ),
-                SwitchListTile(
-                  value: _terminalRelayEnabled,
-                  title: Text('maidCafeTerminalRelay'.tr()),
-                  subtitle: Text('maidCafeTerminalRelayHint'.tr()),
-                  onChanged: _busy
-                      ? null
-                      : (value) => setState(() {
-                          _terminalRelayEnabled = value;
-                          _terminalRelayEnabledKnown = true;
-                        }),
-                ),
-              ],
-            ),
-            const SizedBox(height: MaidKitSpace.md),
-            MaidKitTonalSurface(
-              padding: const EdgeInsets.fromLTRB(
-                MaidKitSpace.lg,
-                MaidKitSpace.lg,
-                MaidKitSpace.lg,
-                MaidKitSpace.xs,
-              ),
-              child: _configFieldGrid(context, [
-                _configTextField(
-                  controller: _terminalSecretController,
-                  label: 'maidCafeTerminalSecret'.tr(),
-                  helperText: 'maidCafeTerminalSecretHint'.tr(),
-                  obscureText: true,
-                ),
-                _configTextField(
-                  controller: _terminalOriginsController,
-                  label: 'maidCafeTerminalOrigins'.tr(),
-                  helperText: 'maidCafeTerminalOriginsHint'.tr(),
-                  maxLines: 3,
-                ),
-                _configTextField(
-                  controller: _terminalUsersController,
-                  label: 'maidCafeTerminalUsers'.tr(),
-                  helperText: 'maidCafeTerminalUsersHint'.tr(),
-                  maxLines: 3,
-                ),
-              ]),
-            ),
-            const SizedBox(height: MaidKitSpace.md),
-          ],
-        ),
-      ),
-      _stickyFooter(
-        context,
-        leading: const SizedBox.shrink(),
-        actions: [
-          FilledButton.icon(
-            onPressed: _busy ? null : _syncConfiguration,
-            icon: const Icon(Symbols.save, size: 18),
-            label: Text('maidCafeSaveConfigButton'.tr()),
+  Future<void> _saveConfigDraft(MaidCafeDaemonConfig draft) async {
+    if (_busy || _stream == null || _state != _MaidCafeState.running) return;
+    setState(() {
+      _busy = true;
+      _message = null;
+    });
+    final stream = _stream;
+    final apiSecret = draft.metricsSecret.trim().isEmpty
+        ? stream?.apiSecret ?? generateMaidCafeApiSecret()
+        : draft.metricsSecret.trim();
+    draft.metricsSecret = apiSecret;
+    if (draft.id.trim().isEmpty) draft.id = 'maidkit-${widget.server.id}';
+    if (draft.listenHost.trim().isEmpty) draft.listenHost = '127.0.0.1';
+    final previousRelay = _daemonConfig?.terminal.relayEnabled;
+    _stream = null;
+    _sessionRegistry.invalidate(widget.server);
+    try {
+      final credential = await ref
+          .read(serverRepositoryProvider)
+          .credentialFor(widget.server);
+      final sudoPassword = credential.type == CredentialType.password
+          ? credential.password
+          : null;
+      final manager = ref.read(connectionManagerProvider);
+      final roots = _fileRootsForSave;
+      if (roots != null) draft.files.roots = List.of(roots);
+      // Keep the legacy controllers/state used by the install and endpoint
+      // paths in sync with the structured editor.
+      _transport = draft.transport;
+      _portController.text = '${draft.port}';
+      _listenHostController.text = draft.listenHost;
+      _daemonIdController.text = draft.id;
+      _versionController.text = draft.version;
+      _cloudUrlController.text = draft.cloudUrl;
+      _cloudSecretController.text = draft.cloudSecret;
+      _metricsSecretController.text = apiSecret;
+      _metricsIntervalController.text = draft.metricsInterval;
+      _logsIntervalController.text = draft.logsInterval;
+      _requestTimeoutController.text = draft.requestTimeout;
+      _scriptTimeoutController.text = draft.scriptTimeout;
+      _maxBodyBytesController.text = '${draft.maxBodyBytes}';
+      _maxConcurrentRunsController.text = '${draft.maxConcurrentRuns}';
+      _terminalSecretController.text = draft.terminal.secret;
+      _terminalOriginsController.text = draft.terminal.allowedOrigins.join(
+        '\n',
+      );
+      _terminalUsersController.text = draft.terminal.users.join('\n');
+      _terminalEnabled = draft.terminal.enabled;
+      _terminalEnabledKnown = true;
+      _terminalRelayEnabled = draft.terminal.relayEnabled;
+      _terminalRelayEnabledKnown = true;
+
+      await runWithDeployTerminal(
+        ref: ref,
+        title: 'maidCafeSaveConfiguration'.tr(),
+        subtitle: widget.server.name,
+        command: 'write MaidCafe configuration · restart systemd service',
+        run: (onOutput) => manager.runPrivilegedScriptSnippet(
+          widget.server.id,
+          script: buildMaidCafeConfigFromModelScript(
+            currentConfig: _serverConfigText,
+            config: draft,
+            actions: List.unmodifiable(_actions),
+            alarms: List.unmodifiable(_alarms),
+            fileRoots: roots,
           ),
-        ],
-      ),
-    ],
-  );
+          onOutput: onOutput,
+          sshUserIsRoot: widget.server.username == 'root',
+          sudoPassword: sudoPassword,
+        ),
+      );
+      _serverConfigText = patchMaidCafeConfigFromModel(
+        currentConfig: _serverConfigText,
+        config: draft,
+        fileRoots: roots,
+      );
+      _daemonConfig = draft.clone();
+      await _cacheMaidCafePort(draft.port);
+      await ref
+          .read(serverRepositoryProvider)
+          .updateMaidCafeConfig(
+            widget.server,
+            daemonUrl: 'http://127.0.0.1:${draft.port}',
+            metricsSecret: apiSecret,
+          );
+      await ref
+          .read(serverRepositoryProvider)
+          .setMaidCafeTerminalEnabled(widget.server, draft.terminal.enabled);
+      await ref
+          .read(serverRepositoryProvider)
+          .setMaidCafeTerminalUsers(widget.server, draft.terminal.users);
+      if (previousRelay != draft.terminal.relayEnabled ||
+          _terminalRelayEnabledKnown) {
+        await _syncRelayOptIn();
+      }
+      _savedActions = List.unmodifiable(_actions);
+      _savedFileRoots = _fileRoots;
+      final opened = await _openStream(port: draft.port, force: true);
+      if (!opened) return;
+      if (mounted) {
+        setState(() {
+          _configGeneration++;
+          _message = 'maidCafeSaveConfigurationSuccess'.tr();
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _state = _MaidCafeState.unavailable;
+          _message = error.toString();
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openRawConfigEditor() async {
+    if (_busy || _state != _MaidCafeState.running || _stream == null) return;
+    var changed = false;
+    await showMaidCafeRawConfigEditor(
+      context: context,
+      location: _transport == 'stdio'
+          ? '/etc/maidcafe/config.stdio.toml'
+          : '/etc/maidcafe/config.toml',
+      load: () async => _serverConfigText,
+      apply: (content, restart) async {
+        final credential = await ref
+            .read(serverRepositoryProvider)
+            .credentialFor(widget.server);
+        final sudoPassword = credential.type == CredentialType.password
+            ? credential.password
+            : null;
+        final manager = ref.read(connectionManagerProvider);
+        final stdio = _transport == 'stdio';
+        await runWithDeployTerminal(
+          ref: ref,
+          title: 'maidCafeRawConfigTitle'.tr(),
+          subtitle: widget.server.name,
+          command: restart
+              ? 'write MaidCafe configuration · restart systemd service'
+              : 'write MaidCafe configuration',
+          run: (onOutput) => manager.runPrivilegedScriptSnippet(
+            widget.server.id,
+            script: buildMaidCafeRawConfigScript(
+              content: content,
+              stdio: stdio,
+              restart: restart,
+            ),
+            onOutput: onOutput,
+            sshUserIsRoot: widget.server.username == 'root',
+            sudoPassword: sudoPassword,
+          ),
+        );
+        _serverConfigText = content;
+        _daemonConfig = MaidCafeDaemonConfig.parse(content);
+        changed = true;
+        if (restart && !stdio) {
+          _closeStream();
+        }
+      },
+    );
+    if (changed && mounted) {
+      await _probeInstallation();
+    }
+  }
 
   /// Alarm thresholds are edited here, in the daemon's own config: the
   /// daemon evaluates each metric sample locally and reports `daemon.alarm.*`
@@ -3118,62 +3114,6 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
       );
     });
   }
-
-  Widget _configGroup({
-    required String title,
-    required List<Widget> fields,
-    bool first = false,
-  }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        MaidKitSectionLabel(
-          title,
-          padding: EdgeInsets.fromLTRB(
-            MaidKitSpace.xs,
-            first ? 0 : MaidKitSpace.lg,
-            MaidKitSpace.xs,
-            MaidKitSpace.sm,
-          ),
-        ),
-        MaidKitTonalSurface(
-          padding: const EdgeInsets.fromLTRB(
-            MaidKitSpace.lg,
-            MaidKitSpace.lg,
-            MaidKitSpace.lg,
-            MaidKitSpace.xs,
-          ),
-          child: _configFieldGrid(context, fields),
-        ),
-      ],
-    );
-  }
-
-  Widget _configTextField({
-    required TextEditingController controller,
-    required String label,
-    String? helperText,
-    bool readOnly = false,
-    bool obscureText = false,
-    int? maxLines,
-    TextInputType? keyboardType,
-    ValueChanged<String>? onChanged,
-  }) => TextField(
-    controller: controller,
-    enabled: !_busy,
-    obscureText: obscureText,
-    readOnly: readOnly,
-    maxLines: obscureText ? 1 : maxLines,
-    keyboardType: keyboardType,
-    style: readOnly
-        ? TextStyle(
-            color: Theme.of(context).colorScheme.onSurface
-                .withValues(alpha: 0.5),
-          )
-        : null,
-    onChanged: onChanged,
-    decoration: InputDecoration(labelText: label, helperText: helperText),
-  );
 }
 
 /// Install/update sheet: channel selection, script explanation, and the exact

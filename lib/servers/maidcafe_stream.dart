@@ -9,6 +9,7 @@ import 'package:maid_kit/shared/services/user_agent.dart';
 import 'package:maid_kit/servers/port_forwarding_models.dart';
 import 'package:maid_kit/servers/ssh_connection_manager.dart';
 
+import 'maidcafe_config.dart';
 import 'maidcafe_install.dart';
 import 'maidcafe_priv.dart';
 import 'maidcafe_debug.dart';
@@ -429,6 +430,7 @@ class MaidCafeDaemonAccess {
     this.fileRoots = const [],
     this.priv,
     this.configText = '',
+    this.daemonConfig,
   });
   final int? port;
   final String? apiSecret;
@@ -483,6 +485,10 @@ class MaidCafeDaemonAccess {
   /// The raw `/etc/maidcafe/config.toml` text, for patch-based updates that
   /// preserve everything the model does not parse.
   final String configText;
+
+  /// Parsed full daemon configuration for the structured editor. Unknown keys
+  /// stay in [configText] and are preserved by patch-based saves.
+  final MaidCafeDaemonConfig? daemonConfig;
 }
 
 /// Reads the daemon's HTTP endpoint, API secret, and action scripts over SSH.
@@ -719,6 +725,7 @@ Future<MaidCafeDaemonAccess> readMaidCafeConfig({
     ],
     fileRoots: parseMaidCafeFileRoots(fullConfig),
     priv: parseMaidCafePrivConfig(fullConfig),
+    daemonConfig: MaidCafeDaemonConfig.parse(fullConfig),
   );
 });
 
