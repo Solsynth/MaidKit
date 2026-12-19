@@ -914,9 +914,11 @@ String _unquoteTomlValue(String raw) {
 }
 
 /// The quoted items of a TOML string array.
-List<String> _parseTomlStringList(String raw) => RegExp(
-  r'"((?:[^"\\]|\\.)*)"',
-).allMatches(raw).map((match) => match.group(1)!).toList();
+List<String> _parseTomlStringList(String raw) =>
+    RegExp(r'"((?:[^"\\]|\\.)*)"')
+        .allMatches(raw)
+        .map((match) => match.group(1)!)
+        .toList();
 
 bool _configBool(String config, String key, {bool fallback = false}) =>
     switch (_configValue(config, key)?.toLowerCase()) {
@@ -1857,9 +1859,8 @@ class MaidCafeStreamSession {
   /// daemon's retained tail when [since] is omitted.
   Future<MaidCafeTask> taskStatus(String id, {int? since}) {
     final query = since == null ? '' : '?since=$since';
-    return _get(
-      '/api/v1/tasks/${Uri.encodeComponent(id)}$query',
-    ).then(MaidCafeTask.parse);
+    return _get('/api/v1/tasks/${Uri.encodeComponent(id)}$query')
+        .then(MaidCafeTask.parse);
   }
 
   /// The daemon's recent tasks, newest first: how a client that lost a task's
