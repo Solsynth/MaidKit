@@ -242,6 +242,155 @@ abstract interface class TerminalSessionAdapter {
   Future<void> dispose();
 }
 
+/// Rewrites screen/tmux window-title escapes into the standard OSC 2 form.
+///
+/// Screen and tmux terminfo describe a window title with
+/// `ESC k <title> ESC \`, and shell themes such as oh-my-zsh emit that form
+/// whenever `$TERM` is `screen-*` or `tmux-*`. Renderers that only know OSC
+/// treat `ESC k` as a two-byte escape and print the title payload as text, so
+/// a command name bleeds into the output line (`whoami` + `littlesheep`).
+/// Routing the payload through OSC 2 preserves the title and keeps the grid
+/// clean in both renderers.
+///
+/// The stream is byte-oriented because transport chunks split sequences
+/// anywhere; incomplete sequences are held until the next chunk.
+class TerminalScreenTitleRewriter {
+  static const _escape = 0x1b;
+  static const _bel = 0x07;
+  static const _closeString = 0x5c;
+  static const _screenTitle = 0x6b; // 'k'
+  static const _stringIntroducers = <int>{
+    0x5d, // ESC ] — OSC
+    0x50, // ESC P — DCS
+    0x5f, // ESC _ — APC
+    0x5e, // ESC ^ — PM
+    0x58, // ESC X — SOS
+  };
+  static const _maxTitleBytes = 8 * 1024;
+
+  final _out = BytesBuilder(copy: false);
+  final _title = BytesBuilder(copy: false);
+  var _state = _ScreenTitleState.ground;
+  var _stringIsOsc = false;
+
+  /// Feeds one output chunk and returns the bytes the renderer should parse.
+  Uint8List rewrite(Uint8List chunk) {
+    for (final byte in chunk) {
+      _step(byte);
+    }
+    return _out.takeBytes();
+  }
+
+  void _step(int byte) {
+    switch (_state) {
+      case _ScreenTitleState.ground:
+        if (byte == _escape) {
+          _state = _ScreenTitleState.escape;
+        } else {
+          _out.addByte(byte);
+        }
+
+      case _ScreenTitleState.escape:
+        if (byte == _screenTitle) {
+          _title.clear();
+          _state = _ScreenTitleState.title;
+          return;
+        }
+        if (byte == _escape) {
+          // Keep one ESC pending: the second one may still introduce `k`.
+          _out.addByte(_escape);
+          return;
+        }
+        _out.addByte(_escape);
+        _out.addByte(byte);
+        if (_stringIntroducers.contains(byte)) {
+          _stringIsOsc = byte == 0x5d;
+          _state = _ScreenTitleState.controlString;
+        } else {
+          _state = _ScreenTitleState.ground;
+        }
+
+      case _ScreenTitleState.controlString:
+        _out.addByte(byte);
+        if ((_stringIsOsc && byte == _bel) || byte == 0x18 || byte == 0x1a) {
+          _state = _ScreenTitleState.ground;
+        } else if (byte == _escape) {
+          _state = _ScreenTitleState.controlStringEscape;
+        }
+
+      case _ScreenTitleState.controlStringEscape:
+        _out.addByte(byte);
+        if (byte == _closeString) {
+          _state = _ScreenTitleState.ground;
+        } else if (byte != _escape) {
+          _state = _ScreenTitleState.controlString;
+        }
+
+      case _ScreenTitleState.title:
+        if (byte == _escape) {
+          _state = _ScreenTitleState.titleEscape;
+          return;
+        }
+        if (byte == _bel) {
+          _emitTitle(terminator: _bel);
+          return;
+        }
+        if (byte == 0x18 || byte == 0x1a) {
+          _flushTitleVerbatim(byte);
+          return;
+        }
+        _title.addByte(byte);
+        if (_title.length > _maxTitleBytes) _flushTitleVerbatim();
+
+      case _ScreenTitleState.titleEscape:
+        if (byte == _closeString) {
+          _emitTitle(terminator: _closeString);
+          return;
+        }
+        if (byte == _escape) return;
+        _title.addByte(_escape);
+        _title.addByte(byte);
+        _state = _ScreenTitleState.title;
+        if (_title.length > _maxTitleBytes) _flushTitleVerbatim();
+    }
+  }
+
+  /// Emits the buffered payload as OSC 2, keeping the original terminator.
+  void _emitTitle({required int terminator}) {
+    final payload = _title.takeBytes();
+    _out.addByte(_escape);
+    _out.addByte(0x5d);
+    _out.addByte(0x32);
+    _out.addByte(0x3b);
+    _out.add(payload);
+    if (terminator == _bel) {
+      _out.addByte(_bel);
+    } else {
+      _out.addByte(_escape);
+      _out.addByte(_closeString);
+    }
+    _state = _ScreenTitleState.ground;
+  }
+
+  /// Degrades malformed or oversized titles back to the raw sequence.
+  void _flushTitleVerbatim([int? trailing]) {
+    _out.addByte(_escape);
+    _out.addByte(_screenTitle);
+    _out.add(_title.takeBytes());
+    if (trailing != null) _out.addByte(trailing);
+    _state = _ScreenTitleState.ground;
+  }
+}
+
+enum _ScreenTitleState {
+  ground,
+  escape,
+  controlString,
+  controlStringEscape,
+  title,
+  titleEscape,
+}
+
 /// Bridges OSC 52 clipboard requests from terminal applications to the host.
 ///
 /// TUI applications cannot access the host clipboard directly. They use OSC

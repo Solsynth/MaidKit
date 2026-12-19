@@ -134,6 +134,7 @@ class Xterm3SessionAdapter implements TerminalSessionAdapter {
   final _outgoingBytes = StreamController<Uint8List>.broadcast();
   final _resizeEvents = StreamController<TerminalResize>.broadcast();
   final _activity = TerminalActivityTracker();
+  final _screenTitles = TerminalScreenTitleRewriter();
   final _decoder = _Utf8ByteDecoder();
 
   /// The focus node the renderer's view is attached to.
@@ -225,10 +226,12 @@ class Xterm3SessionAdapter implements TerminalSessionAdapter {
   @override
   void write(Uint8List bytes) {
     if (_disposed || bytes.isEmpty) return;
-    _activity.receivedOutput(bytes);
+    final normalized = _screenTitles.rewrite(bytes);
+    if (normalized.isEmpty) return;
+    _activity.receivedOutput(normalized);
     // OSC 52 clipboard requests are answered by `TerminalView` itself, which
     // installs host clipboard handlers while it is mounted.
-    _terminal.write(_decoder.add(bytes));
+    _terminal.write(_decoder.add(normalized));
   }
 
   @override

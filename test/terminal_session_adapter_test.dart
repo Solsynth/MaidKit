@@ -719,6 +719,52 @@ void main() {
     await adapter.dispose();
   });
 
+  test('legacy screen title strings become OSC 2 without leaking text', () {
+    final rewriter = TerminalScreenTitleRewriter();
+    const input =
+        '\x1b]2;which omp\x1b\\\x1bkwhich\x1b\\/opt/homebrew/bin/omp\r\n';
+    const expected =
+        '\x1b]2;which omp\x1b\\\x1b]2;which\x1b\\/opt/homebrew/bin/omp\r\n';
+    final bytes = Uint8List.fromList(utf8.encode(input));
+
+    for (var split = 1; split < bytes.length; split++) {
+      final splitRewriter = TerminalScreenTitleRewriter();
+      final output = <int>[
+        ...splitRewriter.rewrite(bytes.sublist(0, split)),
+        ...splitRewriter.rewrite(bytes.sublist(split)),
+      ];
+      expect(utf8.decode(output), expected, reason: 'split at $split');
+    }
+    expect(utf8.decode(rewriter.rewrite(bytes)), expected);
+  });
+
+  test('screen title translation leaves control strings intact', () {
+    final rewriter = TerminalScreenTitleRewriter();
+    const input = '\x1b]0;literal \x1bk text\x07';
+    expect(
+      utf8.decode(rewriter.rewrite(Uint8List.fromList(utf8.encode(input)))),
+      input,
+    );
+  });
+
+  test('terminal renders screen title escapes without repeating commands', () {
+    final adapter = MaidTermSessionAdapter();
+    addTearDown(adapter.dispose);
+
+    adapter.write(
+      Uint8List.fromList(
+        utf8.encode(
+          '\x1b]2;which omp\x1b\\\x1bkwhich\x1b\\/opt/homebrew/bin/omp\r\n',
+        ),
+      ),
+    );
+
+    final history = adapter.dumpHistory();
+    expect(history, isNotNull);
+    expect(history, contains('/opt/homebrew/bin/omp'));
+    expect(history, isNot(contains('which/opt/homebrew/bin/omp')));
+  });
+
   test('OSC 52 synchronizes split TUI clipboard sequences', () async {
     String? clipboard;
     final responses = <String>[];

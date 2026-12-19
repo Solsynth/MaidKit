@@ -141,6 +141,7 @@ class MaidTermSessionAdapter implements TerminalSessionAdapter {
   final maidterm.TerminalScrollController _scrollController =
       maidterm.TerminalScrollController();
   final _outgoingBytes = StreamController<Uint8List>.broadcast();
+  final _screenTitles = TerminalScreenTitleRewriter();
   final _resizeEvents = StreamController<TerminalResize>.broadcast();
   final _matches = <_MaidTermMatch>[];
   final _activity = TerminalActivityTracker();
@@ -238,11 +239,12 @@ class MaidTermSessionAdapter implements TerminalSessionAdapter {
 
   @override
   void write(Uint8List bytes) {
-    if (!_disposed) {
-      _clipboard.add(bytes);
-      _activity.receivedOutput(bytes);
-      _controller.write(bytes);
-    }
+    if (_disposed) return;
+    final normalized = _screenTitles.rewrite(bytes);
+    if (normalized.isEmpty) return;
+    _clipboard.add(normalized);
+    _activity.receivedOutput(normalized);
+    _controller.write(normalized);
   }
 
   @override
