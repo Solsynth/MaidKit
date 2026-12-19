@@ -16,6 +16,7 @@ import 'package:maid_kit/agent/maidagent/maidagent_git_review.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_view.dart';
 import 'package:maid_kit/containers/projects_page.dart';
 import 'package:maid_kit/shared/presentation/app_scaffold.dart';
+import 'package:maid_kit/shared/presentation/background_tasks_button.dart';
 import 'package:maid_kit/shared/presentation/panel.dart';
 import 'package:maid_kit/shared/presentation/tab_navigator.dart';
 import 'package:maid_kit/shared/presentation/window_chrome.dart';
@@ -37,7 +38,6 @@ import 'cloud_account_button.dart';
 import 'pane_launcher.dart';
 import 'file_editor_tab.dart';
 import 'file_management_tab.dart';
-import 'notifications_modal.dart';
 import 'server_models.dart';
 import 'server_providers.dart';
 import 'sessions_page.dart';
@@ -1136,9 +1136,9 @@ class _WorkspaceTabBar extends ConsumerWidget {
                       ),
                     // Pane splitting lives in the command palette (Shift+Tab,
                     // or this button), which leaves the strip one scanning row
-                    // of tabs plus the workspace's own notifications and
-                    // account controls.
-                    const NotificationsBellButton(),
+                    // of tabs plus the workspace's own background-work and
+                    // merged account/notifications controls.
+                    const BackgroundTasksButton(),
                     const CloudAccountButton(),
                     IconButton(
                       tooltip: 'sessionsSessionActions'.tr(),

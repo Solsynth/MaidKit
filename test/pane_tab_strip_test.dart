@@ -19,11 +19,12 @@ import 'package:maid_kit/servers/cloud_account_button.dart';
 import 'package:maid_kit/servers/cloud_sync_service.dart';
 import 'package:maid_kit/servers/maidcafe_cloud_page.dart';
 import 'package:maid_kit/servers/maidcafe_metoer.dart';
-import 'package:maid_kit/servers/notifications_modal.dart';
+import 'package:maid_kit/servers/notification_feed.dart';
 import 'package:maid_kit/servers/server_providers.dart';
 import 'package:maid_kit/servers/tabs_screen.dart';
 import 'package:maid_kit/servers/terminal_tabs_provider.dart';
 import 'package:maid_kit/snippets/snippet_repository.dart';
+import 'package:maid_kit/shared/presentation/background_tasks_button.dart';
 import 'package:maid_kit/shared/presentation/panel.dart';
 import 'package:maid_kit/theme.dart';
 
@@ -195,35 +196,40 @@ void main() {
     expect(midFlight, lessThan(expanded));
   });
 
-  testWidgets('the strip offers notifications and no split buttons', (
+  testWidgets(
+    'the strip offers background tasks and the merged account control, and no split buttons',
+    (tester) async {
+      await pumpWorkspace(tester, const Size(900, 800));
+
+      expect(find.byType(BackgroundTasksButton), findsOneWidget);
+      expect(find.byType(CloudAccountButton), findsOneWidget);
+      // Notifications are merged into the account control, so the strip no
+      // longer carries a separate bell.
+      expect(find.byTooltip('maidCafeNotifications'.tr()), findsNothing);
+
+      // Splitting is the command palette's job now, so the strip no longer
+      // carries the two split buttons beside the actions button.
+      expect(find.byTooltip('sessionsSplitRight'.tr()), findsNothing);
+      expect(find.byTooltip('sessionsSplitDown'.tr()), findsNothing);
+      expect(find.byTooltip('sessionsSessionActions'.tr()), findsOneWidget);
+    },
+  );
+
+  testWidgets('the account button opens the merged notification feed', (
     tester,
   ) async {
     await pumpWorkspace(tester, const Size(900, 800));
+    expect(find.byType(NotificationTile), findsNothing);
 
-    expect(find.byType(NotificationsBellButton), findsOneWidget);
-    expect(find.byTooltip('maidCafeNotifications'.tr()), findsOneWidget);
-
-    // Splitting is the command palette's job now, so the strip no longer
-    // carries the two split buttons beside the actions button.
-    expect(find.byTooltip('sessionsSplitRight'.tr()), findsNothing);
-    expect(find.byTooltip('sessionsSplitDown'.tr()), findsNothing);
-    expect(find.byTooltip('sessionsSessionActions'.tr()), findsOneWidget);
-  });
-
-  testWidgets('the bell opens the notification feed as an attention modal', (
-    tester,
-  ) async {
-    await pumpWorkspace(tester, const Size(900, 800));
-    expect(find.byType(NotificationModal), findsNothing);
-
-    await tester.tap(find.byType(NotificationsBellButton));
+    await tester.tap(find.byType(CloudAccountButton));
     await tester.pumpAndSettle();
 
-    expect(find.byType(NotificationModal), findsOneWidget);
+    expect(find.byType(NotificationTile), findsOneWidget);
     expect(find.text('Disk almost full'), findsOneWidget);
+    expect(find.text('maidCafeNotifications'.tr()), findsOneWidget);
   });
 
-  testWidgets('the account button names the user and opens the cloud console', (
+  testWidgets('the account panel names the user and opens the cloud console', (
     tester,
   ) async {
     await pumpWorkspace(
@@ -241,6 +247,11 @@ void main() {
     );
 
     await tester.tap(find.byType(CloudAccountButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Ada Lovelace'), findsOneWidget);
+    expect(find.text('ada'), findsOneWidget);
+
+    await tester.tap(find.text('Ada Lovelace'));
     await tester.pumpAndSettle();
 
     expect(find.byType(MaidCafeCloudPage), findsOneWidget);

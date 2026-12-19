@@ -5,8 +5,9 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:maid_kit/servers/cloud_account_button.dart';
 import 'package:maid_kit/servers/maidcafe_metoer.dart';
-import 'package:maid_kit/servers/notifications_modal.dart';
+import 'package:maid_kit/servers/notification_feed.dart';
 import 'package:maid_kit/servers/server_providers.dart';
 import 'package:maid_kit/theme.dart';
 
@@ -18,10 +19,10 @@ void main() {
     EasyLocalization.logger.enableBuildModes = [];
   });
 
-  Future<void> pumpModal(
+  Future<void> pumpFeed(
     WidgetTester tester, {
     required Future<List<MaidCafeMetoerNotification>> Function() load,
-    int unread = 0,
+    void Function(MaidCafeMetoerNotification)? onOpen,
   }) async {
     await tester.pumpWidget(
       EasyLocalization(
@@ -32,13 +33,10 @@ void main() {
         child: ProviderScope(
           overrides: [
             maidCafeMetoerNotificationsProvider.overrideWith((ref) => load()),
-            maidCafeMetoerUnreadCountProvider.overrideWith(
-              (ref) async => unread,
-            ),
           ],
           child: MaterialApp(
             theme: createMaidKitTheme(Brightness.light),
-            home: Scaffold(body: NotificationModal(onDismiss: () {})),
+            home: Scaffold(body: NotificationFeed(onOpen: onOpen ?? (_) {})),
           ),
         ),
       ),
@@ -46,7 +44,10 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> pumpBell(WidgetTester tester, {required int unread}) async {
+  Future<void> pumpAccountButton(
+    WidgetTester tester, {
+    required int unread,
+  }) async {
     await tester.pumpWidget(
       EasyLocalization(
         supportedLocales: const [Locale('en', 'US')],
@@ -55,13 +56,17 @@ void main() {
         useFallbackTranslations: true,
         child: ProviderScope(
           overrides: [
+            cloudUserProvider.overrideWith((ref) async => null),
+            maidCafeMetoerNotificationsProvider.overrideWith(
+              (ref) async => const <MaidCafeMetoerNotification>[],
+            ),
             maidCafeMetoerUnreadCountProvider.overrideWith(
               (ref) async => unread,
             ),
           ],
           child: MaterialApp(
             theme: createMaidKitTheme(Brightness.light),
-            home: const Scaffold(body: NotificationsBellButton()),
+            home: const Scaffold(body: CloudAccountButton()),
           ),
         ),
       ),
@@ -92,7 +97,7 @@ void main() {
   testWidgets('the feed lists one row per notification with its age', (
     tester,
   ) async {
-    await pumpModal(
+    await pumpFeed(
       tester,
       load: () async => [
         notification(
@@ -129,7 +134,7 @@ void main() {
   testWidgets('an empty feed says so instead of showing an error', (
     tester,
   ) async {
-    await pumpModal(tester, load: () async => const []);
+    await pumpFeed(tester, load: () async => const []);
 
     expect(find.text('maidCafeNoNotifications'.tr()), findsOneWidget);
     expect(find.text('maidCafeRetry'.tr()), findsNothing);
@@ -139,7 +144,7 @@ void main() {
     tester,
   ) async {
     var attempts = 0;
-    await pumpModal(
+    await pumpFeed(
       tester,
       load: () async {
         attempts++;
@@ -154,30 +159,22 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(attempts, greaterThan(before));
-    expect(
-      find.text('Could not reach Metoer.'),
-      findsOneWidget,
-      reason: 'the retry failed too, so the modal keeps reporting it',
-    );
+    expect(find.text('Could not reach Metoer.'), findsOneWidget);
   });
 
-  testWidgets('the bell carries the unread count', (tester) async {
-    await pumpBell(tester, unread: 3);
+  testWidgets('the account button carries the unread count', (tester) async {
+    await pumpAccountButton(tester, unread: 3);
 
-    expect(
-      find.byTooltip('maidCafeUnreadCount'.tr(args: ['3'])),
-      findsOneWidget,
-    );
     expect(find.text('3'), findsOneWidget);
+    expect(tester.widget<Badge>(find.byType(Badge)).isLabelVisible, isTrue);
   });
 
-  testWidgets('the bell hides its badge when nothing is unread', (
+  testWidgets('the account button hides its badge when nothing is unread', (
     tester,
   ) async {
-    await pumpBell(tester, unread: 0);
+    await pumpAccountButton(tester, unread: 0);
 
-    expect(find.byTooltip('maidCafeNotifications'.tr()), findsOneWidget);
-    expect(find.byType(Badge), findsOneWidget);
+    expect(find.byTooltip('settingsCloudSignIn'.tr()), findsOneWidget);
     expect(tester.widget<Badge>(find.byType(Badge)).isLabelVisible, isFalse);
   });
 }

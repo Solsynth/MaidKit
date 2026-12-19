@@ -1,23 +1,12 @@
-import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
-
-// ignore: implementation_imports
-import 'package:easy_localization/src/localization.dart' as ez;
-// ignore: implementation_imports
-import 'package:easy_localization/src/translations.dart' as ez_tr;
 import 'package:flutter/material.dart' as flutter;
 import 'package:flutter_localizations/flutter_localizations.dart'
     as flutter_localizations;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:island_ui_foundation/island_ui_foundation.dart';
 import 'package:maid_kit/shared/presentation/maidkit_window_scaffold.dart';
 import 'package:maid_kit/servers/vault_gate.dart';
 import 'package:maid_kit/shared/presentation/window_chrome.dart';
-import 'package:maid_kit/shared/presentation/task_progress.dart';
 import 'package:maid_kit/theme.dart';
-import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
@@ -146,83 +135,6 @@ void main() {
     expect(find.byKey(const ValueKey('localizations_loaded')), findsOneWidget);
   });
 
-  testWidgets('task progress sheet uses SheetScaffold chrome', (tester) async {
-    // Prime translations so the sheet title resolves; the asset loader never
-    // completes under FakeAsync.
-    final enMap = jsonDecode(
-      File('assets/translations/en-US.json').readAsStringSync(),
-    ) as Map<String, dynamic>;
-    ez.Localization.load(
-      const Locale('en', 'US'),
-      translations: ez_tr.Translations(enMap),
-      ignorePluralRules: false,
-    );
-
-    final container = ProviderContainer(
-      overrides: [desktopWindowProvider.overrideWithValue(false)],
-    );
-    // The action stays pending so the task is still active while the sheet is
-    // open; the teardown releases it so the container disposes cleanly.
-    final gate = Completer<void>();
-    addTearDown(() {
-      if (!gate.isCompleted) gate.complete();
-      container.dispose();
-    });
-    container
-        .read(taskProgressProvider.notifier)
-        .run(
-          AppTaskRequest(
-            title: 'Upload build.tar.gz',
-            totalBytes: 10 * 1024 * 1024,
-            action: (control, report) async {
-              report(1024 * 1024);
-              await gate.future;
-            },
-          ),
-        );
-
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: MaterialApp(
-          theme: createMaidKitTheme(Brightness.light),
-          home: const MaidKitWindowScaffold(
-            child: SizedBox(key: ValueKey('workspace-body')),
-          ),
-        ),
-      ),
-    );
-    final sizeBefore = tester.getSize(
-      find.byKey(const ValueKey('workspace-body')),
-    );
-    // Let the floating lane rise and the capsule unfold its label.
-    await tester.pump(const Duration(milliseconds: 600));
-    await tester.pumpAndSettle();
-
-    expect(
-      tester.getSize(find.byKey(const ValueKey('workspace-body'))),
-      sizeBefore,
-      reason: 'floating task overlay must not resize the workspace behind it',
-    );
-
-    await tester.tap(find.text('Upload build.tar.gz'));
-    await tester.pumpAndSettle();
-
-    final scaffold = tester.widget<SheetScaffold>(find.byType(SheetScaffold));
-    expect(scaffold.leading, isNull, reason: 'no icon beside the title');
-    expect(scaffold.titleText, '1 active transfers');
-
-    await tester.tap(
-      find
-          .descendant(
-            of: find.byType(SheetScaffold),
-            matching: find.byIcon(Symbols.close),
-          )
-          .first,
-    );
-    await tester.pumpAndSettle();
-    expect(find.byType(SheetScaffold), findsNothing);
-  });
   testWidgets('scales the window subtree and its logical viewport', (
     tester,
   ) async {

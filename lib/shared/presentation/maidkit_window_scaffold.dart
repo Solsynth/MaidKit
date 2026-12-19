@@ -14,7 +14,6 @@ import 'package:maid_kit/servers/terminal_tabs_provider.dart';
 import 'package:maid_kit/servers/workspace_shortcuts.dart';
 import 'package:maid_kit/theme.dart';
 
-import 'task_progress.dart';
 import 'window_chrome.dart';
 
 /// Scales the complete window subtree while keeping the native window bounds
@@ -168,25 +167,13 @@ class MaidKitWindowScaffold extends ConsumerWidget {
             type: flutter.MaterialType.transparency,
             child: ColoredBox(
               color: Theme.of(context).colorScheme.surfaceContainerLowest,
-              child: Stack(
+              child: Column(
                 children: [
-                  Column(
-                    children: [
-                      // The band owns the window drag; the workspace's tabs
-                      // live below it so a tab drag never moves the window.
-                      if (isDesktop)
-                        MaidKitTitleBar(title: Text(title ?? 'MaidKit')),
-                      Expanded(child: child),
-                    ],
-                  ),
-                  // Floats over the bottom edge like a Live Activity so a
-                  // running transfer never resizes the workspace or terminals.
-                  const Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: TaskProgressOverlay(),
-                  ),
+                  // The band owns the window drag; the workspace's tabs live
+                  // below it so a tab drag never moves the window.
+                  if (isDesktop)
+                    MaidKitTitleBar(title: Text(title ?? 'MaidKit')),
+                  Expanded(child: child),
                 ],
               ),
             ),

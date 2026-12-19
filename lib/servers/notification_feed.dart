@@ -1,162 +1,112 @@
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:island_ui_foundation/island_ui_foundation.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher_string.dart';
 
-import 'package:maid_kit/shared/presentation/empty_state.dart';
-import 'package:maid_kit/shared/presentation/maidkit_alert.dart';
 import 'package:maid_kit/theme.dart';
 
 import 'maidcafe_metoer.dart';
 import 'maidcafe_service.dart';
 import 'server_providers.dart';
 
-/// Attention-modal id for the account notification feed, so asking for it
-/// twice replaces the open modal instead of stacking another one.
-const kNotificationsAttentionModalId = 'notifications';
-
-/// Opens the signed-in account's MaidCafe notifications as an app-wide modal.
-///
-/// The feed is the one Metoer delivers push messages for, so the modal, the
-/// unread badge, and a system notification all describe the same list.
-Future<void> showNotificationsAttentionModal() {
-  return showAttentionModal(
-    id: kNotificationsAttentionModalId,
-    replaceIfExists: true,
-    barrierDismissible: true,
-    builder: (context, dismiss) => NotificationModal(onDismiss: dismiss),
-  );
-}
-
-/// The notification feed, rendered inside [AttentionModalScaffold].
-class NotificationModal extends HookConsumerWidget {
-  const NotificationModal({super.key, required this.onDismiss});
-
-  final VoidCallback onDismiss;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    // Fetching the feed marks the page viewed on the server, so both the list
-    // and the badge have to be re-read on open rather than served from cache.
-    useEffect(() {
-      Future.microtask(() => _refreshFeeds(ref));
-      return null;
-    }, const []);
-
-    final isMarkingAll = useState(false);
-    final list = ref.watch(maidCafeMetoerNotificationsProvider);
-    final scheme = Theme.of(context).colorScheme;
-
-    Future<void> markAllRead() async {
-      isMarkingAll.value = true;
-      try {
-        await ref.read(maidCafeMetoerClientProvider).markAllRead();
-        _refreshFeeds(ref);
-      } catch (error) {
-        if (context.mounted) showMaidKitErrorAlert(error);
-      } finally {
-        if (context.mounted) isMarkingAll.value = false;
-      }
-    }
-
-    Future<void> open(MaidCafeMetoerNotification notification) async {
-      final uri = notification.meta['action_uri']?.toString() ?? '';
-      if (!uri.startsWith('http://') && !uri.startsWith('https://')) return;
-      await launchUrlString(uri);
-      if (context.mounted) {
-        dismissAttentionModal(kNotificationsAttentionModalId);
-      }
-    }
-
-    return AttentionModalScaffold(
-      titleText: 'maidCafeNotifications'.tr(),
-      onDismiss: onDismiss,
-      maxWidth: 560,
-      actions: [
-        IconButton(
-          tooltip: 'maidCafeMarkAllRead'.tr(),
-          onPressed: isMarkingAll.value ? null : markAllRead,
-          icon: isMarkingAll.value
-              ? SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: scheme.primary,
-                  ),
-                )
-              : const Icon(Symbols.done_all),
-        ),
-        IconButton(
-          tooltip: 'maidCafeRefresh'.tr(),
-          onPressed: () => _refreshFeeds(ref),
-          icon: const Icon(Symbols.refresh),
-        ),
-      ],
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (isMarkingAll.value)
-            LinearProgressIndicator(minHeight: 2, color: scheme.primary),
-          Expanded(
-            child: list.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (error, _) => MaidKitEmptyState(
-                icon: Symbols.error,
-                iconColor: Theme.of(
-                  context,
-                ).colorScheme.error.withValues(alpha: 0.7),
-                title: _errorMessage(error),
-                action: FilledButton.tonal(
-                  onPressed: () => _refreshFeeds(ref),
-                  child: Text('maidCafeRetry'.tr()),
-                ),
-              ),
-              data: (items) => items.isEmpty
-                  ? MaidKitEmptyState(
-                      icon: Symbols.notifications_none,
-                      title: 'maidCafeNoNotifications'.tr(),
-                      compact: true,
-                    )
-                  : RefreshIndicator(
-                      onRefresh: () async {
-                        _refreshFeeds(ref);
-                        await ref.read(
-                          maidCafeMetoerNotificationsProvider.future,
-                        );
-                      },
-                      child: ListView.builder(
-                        padding: EdgeInsets.zero,
-                        itemCount: items.length,
-                        itemBuilder: (context, index) {
-                          final notification = items[index];
-                          return NotificationTile(
-                            notification: notification,
-                            onTap: () => open(notification),
-                          );
-                        },
-                      ),
-                    ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Re-reads the feed and the badge together: they are two views of one list,
-/// and every mutation (open, refresh, mark all read) changes both.
-void _refreshFeeds(WidgetRef ref) {
+/// Re-reads the feed and the unread badge together: they are two views of one
+/// list, and every mutation (open, refresh, mark all read) changes both.
+void refreshMaidCafeNotificationFeeds(WidgetRef ref) {
   ref.invalidate(maidCafeMetoerNotificationsProvider);
   ref.invalidate(maidCafeMetoerUnreadCountProvider);
 }
 
+/// The message a failed fetch shows, unwrapped from the transport exception
+/// that carries it.
+String maidCafeNotificationErrorMessage(Object error) => switch (error) {
+  MaidCafeException(:final message) => message,
+  MaidCafeMetoerException(:final message) => message,
+  _ => error.toString(),
+};
+
+/// The signed-in account's MaidCafe notification feed.
+///
+/// Rendered inside the account panel, which owns the header's mark-all-read
+/// and refresh actions; this widget owns the loading, empty, error and list
+/// states so the feed itself is reusable.
+class NotificationFeed extends ConsumerWidget {
+  const NotificationFeed({super.key, required this.onOpen});
+
+  final ValueChanged<MaidCafeMetoerNotification> onOpen;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final list = ref.watch(maidCafeMetoerNotificationsProvider);
+
+    return list.when(
+      loading: () => const Padding(
+        padding: EdgeInsets.symmetric(vertical: 28),
+        child: Center(
+          child: SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      ),
+      error: (error, _) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Symbols.error,
+              size: 26,
+              color: scheme.error.withValues(alpha: 0.7),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              maidCafeNotificationErrorMessage(error),
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 4),
+            TextButton(
+              onPressed: () => refreshMaidCafeNotificationFeeds(ref),
+              child: Text('maidCafeRetry'.tr()),
+            ),
+          ],
+        ),
+      ),
+      data: (items) => items.isEmpty
+          ? Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+              child: Center(
+                child: Text(
+                  'maidCafeNoNotifications'.tr(),
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            )
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final notification in items)
+                  NotificationTile(
+                    key: ValueKey(notification.id),
+                    notification: notification,
+                    onTap: () => onOpen(notification),
+                  ),
+              ],
+            ),
+    );
+  }
+}
+
 /// One row of the feed. An unread row carries its dot and a stronger title so
-/// the modal still reads as an inbox after the server has been marked read.
+/// the panel reads as an inbox after the server has been marked read.
 class NotificationTile extends StatelessWidget {
   const NotificationTile({
     super.key,
@@ -178,13 +128,13 @@ class NotificationTile extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Container(
-              width: 36,
-              height: 36,
+              width: 34,
+              height: 34,
               decoration: BoxDecoration(
                 color: unread
                     ? colors.primaryContainer
@@ -193,13 +143,13 @@ class NotificationTile extends StatelessWidget {
               ),
               child: Icon(
                 _notificationIcon(notification.topic),
-                size: 20,
+                size: 19,
                 color: unread
                     ? colors.onPrimaryContainer
                     : colors.onSurfaceVariant,
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -219,15 +169,15 @@ class NotificationTile extends StatelessWidget {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 10),
                       Tooltip(
-                        message: DateFormat(
-                          'yyyy-MM-dd HH:mm',
-                        ).format(createdAt),
+                        message: DateFormat('yyyy-MM-dd HH:mm')
+                            .format(createdAt),
                         child: Text(
                           _relativeTime(createdAt),
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: colors.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
                       ),
@@ -261,7 +211,7 @@ class NotificationTile extends StatelessWidget {
                     const SizedBox(height: 3),
                     Text(
                       notification.body.trim(),
-                      maxLines: 3,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: colors.onSurfaceVariant,
@@ -272,7 +222,7 @@ class NotificationTile extends StatelessWidget {
               ),
             ),
             if (unread) ...[
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Container(
@@ -286,37 +236,6 @@ class NotificationTile extends StatelessWidget {
               ),
             ],
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// The workspace's bell: the signed-in account's unread count, opening the
-/// feed as an attention modal. Sized to sit beside the pane tab strip's other
-/// icon buttons.
-class NotificationsBellButton extends ConsumerWidget {
-  const NotificationsBellButton({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final unread = ref.watch(maidCafeMetoerUnreadCountProvider).value ?? 0;
-    final label = unread > 99 ? '99+' : '$unread';
-
-    return IconButton(
-      tooltip: unread > 0
-          ? 'maidCafeUnreadCount'.tr(args: [label])
-          : 'maidCafeNotifications'.tr(),
-      visualDensity: VisualDensity.compact,
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-      onPressed: showNotificationsAttentionModal,
-      icon: Badge(
-        isLabelVisible: unread > 0,
-        label: Text(label),
-        child: Icon(
-          unread > 0 ? Symbols.notifications_unread : Symbols.notifications,
-          size: 20,
         ),
       ),
     );
@@ -372,11 +291,3 @@ String _relativeTime(DateTime time) {
   }
   return DateFormat('yyyy-MM-dd').format(local);
 }
-
-/// The message a failed fetch shows, unwrapped from the transport exception
-/// that carries it.
-String _errorMessage(Object error) => switch (error) {
-  MaidCafeException(:final message) => message,
-  MaidCafeMetoerException(:final message) => message,
-  _ => error.toString(),
-};

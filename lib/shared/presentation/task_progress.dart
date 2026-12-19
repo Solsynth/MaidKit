@@ -2,13 +2,10 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:easy_localization/easy_localization.dart';
-import 'package:island_ui_foundation/island_ui_foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
-import 'package:maid_kit/routing/app_router.dart';
-import 'package:maid_kit/shared/presentation/window_chrome.dart';
 import 'package:maid_kit/theme.dart';
 
 enum TaskProgressStatus {
@@ -220,6 +217,10 @@ class TaskProgressNotifier extends Notifier<List<AppTaskProgress>> {
       for (final handler in _handlers.values.toList()) {
         handler.onCancel?.call();
       }
+      for (final timer in _pendingRemovalTimers.values) {
+        timer.cancel();
+      }
+      _pendingRemovalTimers.clear();
     });
     return const [];
   }
@@ -565,383 +566,6 @@ class _TaskProgressSample {
   final DateTime timestamp;
 }
 
-/// The capsule's own height: the 36px status ring plus the 6px padding that
-/// wraps it.
-const double _taskPillHeight = 48;
-
-/// Clear space the capsule keeps from the window's bottom edge, so it never
-/// sits flush against it.
-const double _taskOverlayBottomMargin = 16;
-
-/// Height of the lane the task pill floats in, above the system bottom inset.
-const double taskOverlayHeight = _taskPillHeight + _taskOverlayBottomMargin * 2;
-
-/// Floating Live-Activity-style task progress overlay.
-///
-/// Sits in a bottom-anchored lane inside a [Stack] so appearing/disappearing
-/// never resizes the workspace or terminals behind it. The centered capsule
-/// rises from the bottom edge as a progress ring, unfolds its title, speed and
-/// controls beside that ring once landed, and retracts back into the ring as
-/// the lane closes.
-class TaskProgressOverlay extends ConsumerStatefulWidget {
-  const TaskProgressOverlay({super.key});
-
-  @override
-  ConsumerState<TaskProgressOverlay> createState() =>
-      _TaskProgressOverlayState();
-}
-
-class _TaskProgressOverlayState extends ConsumerState<TaskProgressOverlay>
-    with SingleTickerProviderStateMixin {
-  static const Duration _laneDuration = Duration(milliseconds: 320);
-
-  late final AnimationController _lane = AnimationController(
-    vsync: this,
-    duration: _laneDuration,
-    reverseDuration: const Duration(milliseconds: 260),
-  );
-  late final CurvedAnimation _laneCurve = CurvedAnimation(
-    parent: _lane,
-    curve: Curves.easeOutCubic,
-    reverseCurve: Curves.easeInCubic,
-  );
-
-  AppTaskProgress? _retainedPrimary;
-  int _retainedOtherCount = 0;
-
-  @override
-  void dispose() {
-    _lane.dispose();
-    _laneCurve.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final tasks = ref.watch(taskProgressProvider);
-    final activeTasks = tasks.where((task) => task.isActive).toList();
-    final visibleTasks = activeTasks.isEmpty ? tasks : activeTasks;
-    final primaryTask = visibleTasks.isEmpty
-        ? null
-        : visibleTasks.where((task) => !task.isQueued).firstOrNull ??
-              visibleTasks.first;
-    final isVisible = primaryTask != null;
-    if (isVisible) {
-      _retainedPrimary = primaryTask;
-      _retainedOtherCount = visibleTasks.length - 1;
-    }
-
-    final shownTask = primaryTask ?? _retainedPrimary;
-    final otherCount = isVisible
-        ? visibleTasks.length - 1
-        : _retainedOtherCount;
-    final laneHeight = taskOverlayHeight + MediaQuery.paddingOf(context).bottom;
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final isDesktop = ref.watch(desktopWindowProvider);
-
-    if (!reduceMotion) {
-      if (isVisible) {
-        if (!_lane.isAnimating && !_lane.isCompleted) _lane.forward();
-      } else if (!_lane.isDismissed) {
-        _lane.reverse();
-      }
-    }
-
-    final shut = reduceMotion ? !isVisible : _lane.isDismissed;
-    if (!isVisible && shut) return const SizedBox.shrink();
-    if (shownTask == null) return const SizedBox.shrink();
-
-    return AnimatedBuilder(
-      animation: _laneCurve,
-      builder: (context, child) {
-        final t = reduceMotion ? (isVisible ? 1.0 : 0.0) : _laneCurve.value;
-        return SizedBox(
-          height: laneHeight * t,
-          child: ClipRect(
-            child: OverflowBox(
-              alignment: Alignment.bottomCenter,
-              minHeight: laneHeight,
-              maxHeight: laneHeight,
-              child: Opacity(opacity: t, child: child),
-            ),
-          ),
-        );
-      },
-      child: SizedBox(
-        height: laneHeight,
-        child: _TaskOverlayPillHost(
-          task: shownTask,
-          otherCount: otherCount,
-          isVisible: isVisible,
-          isDesktop: isDesktop,
-        ),
-      ),
-    );
-  }
-}
-
-class _TaskOverlayPillHost extends StatefulWidget {
-  const _TaskOverlayPillHost({
-    required this.task,
-    required this.otherCount,
-    required this.isVisible,
-    required this.isDesktop,
-  });
-
-  final AppTaskProgress task;
-  final int otherCount;
-  final bool isVisible;
-  final bool isDesktop;
-
-  @override
-  State<_TaskOverlayPillHost> createState() => _TaskOverlayPillHostState();
-}
-
-class _TaskOverlayPillHostState extends State<_TaskOverlayPillHost>
-    with SingleTickerProviderStateMixin {
-  static const Duration _unfoldDelay = Duration(milliseconds: 200);
-  static const Duration _unfoldDuration = Duration(milliseconds: 300);
-  static const Duration _retractDuration = Duration(milliseconds: 160);
-
-  late final AnimationController _unfold = AnimationController(
-    vsync: this,
-    duration: _unfoldDuration,
-    reverseDuration: _retractDuration,
-  );
-  late final CurvedAnimation _unfoldCurve = CurvedAnimation(
-    parent: _unfold,
-    curve: Curves.easeOutCubic,
-    reverseCurve: Curves.easeInCubic,
-  );
-  Timer? _unfoldTimer;
-  var _initialized = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    _unfold.duration = reduceMotion ? Duration.zero : _unfoldDuration;
-    _unfold.reverseDuration = reduceMotion ? Duration.zero : _retractDuration;
-    if (!_initialized) {
-      _initialized = true;
-      if (reduceMotion) {
-        _unfold.value = widget.isVisible ? 1.0 : 0.0;
-      } else if (widget.isVisible) {
-        _scheduleUnfold();
-      }
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _TaskOverlayPillHost oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.isVisible == oldWidget.isVisible) return;
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    if (reduceMotion) {
-      _unfoldTimer?.cancel();
-      _unfold.value = widget.isVisible ? 1.0 : 0.0;
-      return;
-    }
-    if (widget.isVisible) {
-      _scheduleUnfold();
-    } else {
-      _unfoldTimer?.cancel();
-      _unfold.reverse();
-    }
-  }
-
-  void _scheduleUnfold() {
-    _unfoldTimer?.cancel();
-    _unfoldTimer = Timer(_unfoldDelay, () {
-      if (!mounted) return;
-      if (_unfold.status == AnimationStatus.dismissed) {
-        _unfold.forward();
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _unfoldTimer?.cancel();
-    _unfold.dispose();
-    _unfoldCurve.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Align(
-      alignment: Alignment.bottomCenter,
-      child: Padding(
-        padding: EdgeInsets.only(
-          bottom:
-              _taskOverlayBottomMargin + MediaQuery.paddingOf(context).bottom,
-        ),
-        child: _TaskOverlayPill(
-          task: widget.task,
-          otherCount: widget.otherCount,
-          unfold: _unfoldCurve,
-          isDesktop: widget.isDesktop,
-        ),
-      ),
-    );
-  }
-}
-
-/// Slides a pill's payload out of its leading progress ring so the capsule
-/// unfolds horizontally after landing and retracts into the bare ring on exit.
-class _UnfoldReveal extends StatelessWidget {
-  const _UnfoldReveal({
-    required this.animation,
-    required this.child,
-    this.inset = 0,
-  });
-
-  final Animation<double> animation;
-  final Widget child;
-  final double inset;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: animation,
-      builder: (context, child) {
-        final t = animation.value.clamp(0.0, 1.0);
-        return ClipRect(
-          child: Align(
-            alignment: Alignment.centerLeft,
-            widthFactor: t,
-            heightFactor: 1,
-            child: Opacity(opacity: t, child: child),
-          ),
-        );
-      },
-      child: Padding(
-        padding: EdgeInsets.only(left: inset),
-        child: child,
-      ),
-    );
-  }
-}
-
-class _TaskOverlayPill extends StatelessWidget {
-  const _TaskOverlayPill({
-    required this.task,
-    required this.otherCount,
-    required this.unfold,
-    required this.isDesktop,
-  });
-
-  final AppTaskProgress task;
-  final int otherCount;
-  final Animation<double> unfold;
-  final bool isDesktop;
-
-  static const double _ringSize = 36;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final label = _taskLabel(task);
-    final subtitle = _pillSubtitle(task, otherCount);
-    final statusColor = _taskColor(task, colorScheme);
-    final progress = task.progress;
-    final ringProgress = _ringProgress(task);
-    final fill = Color.alphaBlend(
-      statusColor.withValues(
-        alpha: theme.brightness == Brightness.dark ? 0.20 : 0.12,
-      ),
-      colorScheme.surfaceContainerHigh,
-    );
-
-    return Material(
-      color: fill,
-      elevation: 4,
-      shadowColor: colorScheme.shadow.withValues(alpha: 0.22),
-      surfaceTintColor: Colors.transparent,
-      shape: const StadiumBorder(),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => _showTaskProgressSheet(context),
-        customBorder: const StadiumBorder(),
-        child: Padding(
-          padding: const EdgeInsets.all(6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _TaskRing(
-                task: task,
-                progress: ringProgress,
-                color: statusColor,
-                size: _ringSize,
-              ),
-              _UnfoldReveal(
-                animation: unfold,
-                inset: 10,
-                child: Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: isDesktop ? 260 : 190,
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelLarge?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: colorScheme.onSurface,
-                              ),
-                            ),
-                            Text(
-                              subtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (progress != null) ...[
-                        const SizedBox(width: 10),
-                        Text(
-                          '${(progress * 100).round()}%',
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            color: statusColor,
-                            fontWeight: FontWeight.w800,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ],
-                      _TaskProgressActions(task: task),
-                      const SizedBox(width: 2),
-                      Icon(
-                        Symbols.expand_less_rounded,
-                        size: 18,
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Progress ring with the status glyph centered in its hole.
 class _TaskRing extends StatelessWidget {
   const _TaskRing({
@@ -1045,45 +669,10 @@ class _TaskProgressActions extends ConsumerWidget {
   }
 }
 
-class _TaskProgressSheet extends ConsumerWidget {
-  const _TaskProgressSheet();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final tasks = ref.watch(taskProgressProvider);
-    final activeCount = tasks.where((task) => task.isActive).length;
-    final title = activeCount == 0
-        ? 'taskProgressTransfers'.tr()
-        : 'taskProgressTransfersCount'.tr(args: ['$activeCount']);
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return SheetScaffold(
-      titleText: title,
-      heightFactor: 0.56,
-      child: tasks.isEmpty
-          ? Center(
-              child: Text(
-                'taskProgressNoTransfers'.tr(),
-                style: Theme.of(context).textTheme.bodyMedium
-                    ?.copyWith(color: colorScheme.onSurfaceVariant),
-              ),
-            )
-          : ListView.separated(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 20),
-              itemCount: tasks.length,
-              separatorBuilder: (_, _) =>
-                  const SizedBox(height: MaidKitSpace.xs),
-              itemBuilder: (context, index) => _TaskProgressListTile(
-                key: ValueKey(tasks[index].id),
-                task: tasks[index],
-              ),
-            ),
-    );
-  }
-}
-
-class _TaskProgressListTile extends StatelessWidget {
-  const _TaskProgressListTile({super.key, required this.task});
+/// One transfer task's row: status ring, title, progress details, speed and
+/// the pause/cancel controls. Used by the background tasks panel.
+class TaskProgressListTile extends StatelessWidget {
+  const TaskProgressListTile({super.key, required this.task});
 
   final AppTaskProgress task;
 
@@ -1184,23 +773,6 @@ class _TaskProgressListTile extends StatelessWidget {
   }
 }
 
-void _showTaskProgressSheet(BuildContext context) {
-  // TaskProgressOverlay lives in MaidKitWindowScaffold (outside the router
-  // Navigator), so prefer the app navigator key when available.
-  final navigatorContext =
-      maidKitNavigatorKey.currentContext ??
-      (Navigator.maybeOf(context) != null ? context : null);
-  if (navigatorContext == null) return;
-
-  showModalBottomSheet<void>(
-    context: navigatorContext,
-    showDragHandle: false,
-    useSafeArea: true,
-    isScrollControlled: true,
-    builder: (_) => const _TaskProgressSheet(),
-  );
-}
-
 double? _ringProgress(AppTaskProgress task) {
   return switch (task.status) {
     TaskProgressStatus.completed => 1.0,
@@ -1208,28 +780,6 @@ double? _ringProgress(AppTaskProgress task) {
     TaskProgressStatus.canceled => task.progress ?? 1.0,
     TaskProgressStatus.queued => 0.0,
     TaskProgressStatus.inProgress || TaskProgressStatus.paused => task.progress,
-  };
-}
-
-String _pillSubtitle(AppTaskProgress task, int otherCount) {
-  final details = _transferDetails(task);
-  final base = details ?? _taskStatusText(task);
-  if (otherCount <= 0) return base;
-  return '$base · +$otherCount';
-}
-
-String _taskLabel(AppTaskProgress task) {
-  return switch (task.status) {
-    TaskProgressStatus.queued => 'taskProgressQueued'.tr(args: [task.title]),
-    TaskProgressStatus.inProgress => task.title,
-    TaskProgressStatus.paused => 'taskProgressPaused'.tr(args: [task.title]),
-    TaskProgressStatus.completed => 'taskProgressComplete'.tr(
-      args: [task.title],
-    ),
-    TaskProgressStatus.failed => 'taskProgressFailed'.tr(args: [task.title]),
-    TaskProgressStatus.canceled => 'taskProgressCanceled'.tr(
-      args: [task.title],
-    ),
   };
 }
 

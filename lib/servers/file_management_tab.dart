@@ -2520,8 +2520,8 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
   ///
   /// The one-at-a-time drain, the 250 ms progress throttle, speed sampling and
   /// the pause/cancel control all live in [TaskProgressNotifier], so a file
-  /// copy is just an [AppTaskRequest] there — the same machinery the window's
-  /// progress bar and sheet already render.
+  /// copy is just an [AppTaskRequest] there — the same machinery the top bar's
+  /// background tasks panel renders.
   void _runTransfer({
     required String title,
     required int? totalBytes,
