@@ -356,7 +356,7 @@ class MaidCafeStatsCollector {
   /// the server's own loopback.
   String? endpointFor(Server server) {
     if (!server.collectStats) return null;
-    final override = server.maidCafeEndpointOverride;
+    final override = server.maidCafeDirectEndpoint;
     if (override != null) return override;
     if (kIsWeb || _manager.clientFor(server.id) == null) {
       return server.maidCafeBrowserTerminalUrl;
@@ -374,7 +374,7 @@ class MaidCafeStatsCollector {
   /// stored.
   bool forwardsFor(Server server) {
     if (!server.collectStats || kIsWeb) return false;
-    if (server.maidCafeEndpointOverride != null) return false;
+    if (server.maidCafeDirectEndpoint != null) return false;
     return _manager.clientFor(server.id) != null;
   }
 

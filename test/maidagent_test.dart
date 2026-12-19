@@ -13,7 +13,6 @@ import 'package:maid_kit/agent/maidagent/maidagent_completion.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_composer.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_conversation_store.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_models.dart';
-import 'package:maid_kit/agent/maidagent/maidagent_local_daemon.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_protocol.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_runner.dart';
 import 'package:maid_kit/agent/maidagent/maidagent_service.dart';
@@ -85,8 +84,6 @@ void main() {
       final sessions = buildMaidAgentSessionsFromHost(
         tmuxOutput: paneRows,
         psOutput: procRows,
-        source: MaidAgentSource.ssh,
-        hostKey: 'server-7',
         hostName: 'build host',
         serverId: 7,
       );
@@ -246,83 +243,6 @@ void main() {
     expect(session.managed, isTrue);
   });
 
-  test('parses local daemon session JSON without a server row', () {
-    final session = MaidAgentSession.fromDaemonJson(
-      {
-        'id': 'local-session',
-        'agent': 'antigravity',
-        'title': 'Fix tests',
-        'cwd': '/Users/me/app',
-        'status': 'running',
-        'managed': true,
-      },
-      hostName: 'This device',
-      hostKey: 'local',
-    );
-    expect(session.id, 'local:local-session');
-    expect(session.remoteId, 'local-session');
-    expect(session.hostKey, 'local');
-    expect(session.hostName, 'This device');
-    expect(session.serverId, isNull);
-    expect(session.kind, MaidAgentKind.antigravity);
-    expect(session.source, MaidAgentSource.daemon);
-    expect(session.isInteractive, isTrue);
-    expect(session.isReadOnly, isFalse);
-  });
-
-  group('local MaidCafe daemon config', () {
-    test('parses loopback listen, wildcard bind and secret precedence', () {
-      final config = parseMaidAgentLocalDaemonConfigToml('''
-[daemon]
-listen = "127.0.0.1:9001"
-metricsSecret = "metrics-secret"
-
-[daemon.agent]
-enabled = true
-''');
-      expect(config, isNotNull);
-      expect(config!.url, 'http://127.0.0.1:9001');
-      expect(config.secret, 'metrics-secret');
-
-      final wildcard = parseMaidAgentLocalDaemonConfigToml('''
-[daemon]
-listen = "0.0.0.0:8747"
-metricsSecret = "metrics-secret"
-
-[daemon.agent]
-secret = "agent-secret"
-''');
-      expect(wildcard!.url, 'http://127.0.0.1:8747');
-      expect(wildcard.secret, 'agent-secret');
-    });
-
-    test('discovers a config file when no URL is saved', () async {
-      SharedPreferencesAsyncPlatform.instance =
-          InMemorySharedPreferencesAsync.empty();
-      final temp = await Directory.systemTemp.createTemp(
-        'maidagent_local_daemon_test',
-      );
-      addTearDown(() async {
-        if (await temp.exists()) await temp.delete(recursive: true);
-      });
-      final file = File('${temp.path}/config.local.toml');
-      await file.writeAsString('''
-[daemon]
-listen = "127.0.0.1:8747"
-metricsSecret = "found-secret"
-''');
-      final store = MaidAgentLocalDaemonStore(
-        discoverLocalConfig: true,
-        configCandidates: [file.path],
-      );
-      final config = await store.load();
-      expect(config.url, 'http://127.0.0.1:8747');
-      expect(config.secret, 'found-secret');
-      expect(config.sourcePath, file.path);
-      expect(config.isAutoDiscovered, isTrue);
-    });
-  });
-
   test('status inference from tmux pane rows', () {
     final now = DateTime.now();
     final fresh = (now.millisecondsSinceEpoch ~/ 1000).toString();
@@ -375,8 +295,6 @@ metricsSecret = "found-secret"
         'work\t0\t3\t%3\tomp\t/srv/app\t103\t1\t2\t0\t$stale\tOh My Pi',
       ].join('\n'),
       psOutput: '  101 1 omp omp /opt/oh-my-pi/dist/cli.js\n',
-      source: MaidAgentSource.ssh,
-      hostKey: 'server-7',
       hostName: 'host',
       serverId: 7,
     );
@@ -391,8 +309,6 @@ metricsSecret = "found-secret"
     final onlyDead = buildMaidAgentSessionsFromHost(
       tmuxOutput: 'work\t0\t3\t%3\tbash\t/srv/app\t103\t1\t2\t1\t$stale\tbash',
       psOutput: '',
-      source: MaidAgentSource.ssh,
-      hostKey: 'server-7',
       hostName: 'host',
       serverId: 7,
     );
@@ -409,9 +325,10 @@ metricsSecret = "found-secret"
             remoteId: id,
             kind: MaidAgentKind.omp,
             title: 'Oh My Pi',
-            source: MaidAgentSource.local,
-            hostKey: 'local',
-            hostName: 'This device',
+            source: MaidAgentSource.ssh,
+            hostKey: 'server-1',
+            hostName: 'host',
+            serverId: 1,
             status: status,
           );
       final watcher = MaidAgentStatusWatcher(
@@ -632,12 +549,12 @@ R  old/path.dart -> new/path.dart
       expect(await store.load(), isEmpty);
 
       await store.record('server-2');
-      await store.record('local');
+      await store.record('server-1');
       await store.record('server-2');
 
       final usage = await store.load();
       expect(usage['server-2'], 2);
-      expect(usage['local'], 1);
+      expect(usage['server-1'], 1);
     },
   );
 
@@ -652,13 +569,14 @@ R  old/path.dart -> new/path.dart
       });
       final store = MaidAgentConversationStore(directory: temp);
       final session = MaidAgentSession(
-        id: 'local:structured:claude:abc',
+        id: 'server-3:structured:claude:abc',
         remoteId: 'structured:claude:abc',
         kind: MaidAgentKind.claude,
         title: 'Fix login bug',
-        source: MaidAgentSource.local,
-        hostKey: 'local',
-        hostName: 'This device',
+        source: MaidAgentSource.ssh,
+        hostKey: 'server-3',
+        hostName: 'build host',
+        serverId: 3,
         cwd: '/srv/app',
         status: MaidAgentStatus.running,
         managed: true,
@@ -739,9 +657,8 @@ R  old/path.dart -> new/path.dart
       final created = runtime.createSession(
         kind: MaidAgentKind.codex,
         cwd: '/srv/app',
-        source: MaidAgentSource.local,
-        hostKey: 'local',
-        hostName: 'This device',
+        hostName: 'build host',
+        serverId: 3,
         title: 'Ship the fix',
         model: 'gpt-5.3-codex',
       );
@@ -792,7 +709,7 @@ R  old/path.dart -> new/path.dart
     // Sending the first message retargets the same workspace tab to the session.
     notifier.updateMaidAgentConversationTab(
       tab.id,
-      conversationId: 'local:structured:claude:abc',
+      conversationId: 'server-3:structured:claude:abc',
       title: 'Fix login',
       isDraft: false,
       working: true,
@@ -802,7 +719,7 @@ R  old/path.dart -> new/path.dart
         .allTabs
         .whereType<MaidAgentConversationTab>()
         .single;
-    expect(updated.conversationId, 'local:structured:claude:abc');
+    expect(updated.conversationId, 'server-3:structured:claude:abc');
     expect(updated.title, 'Fix login');
     expect(updated.isDraft, isFalse);
     expect(updated.working, isTrue);
@@ -819,7 +736,10 @@ R  old/path.dart -> new/path.dart
         .map((p) => p.tab)
         .whereType<MaidAgentConversationTab>()
         .single;
-    expect(restoredConversation.conversationId, 'local:structured:claude:abc');
+    expect(
+      restoredConversation.conversationId,
+      'server-3:structured:claude:abc',
+    );
     expect(restoredConversation.title, 'Fix login');
   });
 
@@ -859,7 +779,7 @@ R  old/path.dart -> new/path.dart
       expect(preference.lastUsed, MaidAgentKind.claude);
       expect(preference.counts[MaidAgentKind.claude], 2);
       expect(preference.counts[MaidAgentKind.codex], 1);
-      expect(loaded['local'], isNull);
+      expect(loaded['server-9'], isNull);
 
       final catalog = [for (final def in maidAgentDefinitions) def.kind];
       expect(preference.ordered(catalog).take(2), [
@@ -902,13 +822,14 @@ R  old/path.dart -> new/path.dart
       });
       final store = MaidAgentConversationStore(directory: temp);
       final session = MaidAgentSession(
-        id: 'local:structured:omp:abc',
+        id: 'server-4:structured:omp:abc',
         remoteId: 'structured:omp:abc',
         kind: MaidAgentKind.omp,
         title: 'omp chat',
-        source: MaidAgentSource.local,
-        hostKey: 'local',
-        hostName: 'This device',
+        source: MaidAgentSource.ssh,
+        hostKey: 'server-4',
+        hostName: 'build host',
+        serverId: 4,
         cwd: '/tmp',
         backend: MaidAgentBackend.structured,
         managed: true,
@@ -1102,8 +1023,9 @@ R  old/path.dart -> new/path.dart
 
     final draft = MaidAgentDraft(
       id: 'draft-1',
-      hostKey: 'local',
-      hostName: 'This device',
+      hostKey: 'server-1',
+      hostName: 'build host',
+      serverId: 1,
       cwd: scratch,
       isScratchpad: true,
       createdAt: DateTime(2026),

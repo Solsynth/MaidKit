@@ -91,6 +91,7 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
 
   void _openQuickChat(String hostKey) {
     final draft = _controller.createDraft(hostKey: hostKey);
+    if (draft == null) return;
     ref
         .read(terminalTabsProvider.notifier)
         .openMaidAgentConversation(
@@ -117,6 +118,7 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
       hostKey: workspace.hostKey,
       workspace: workspace,
     );
+    if (draft == null) return;
     ref
         .read(terminalTabsProvider.notifier)
         .openMaidAgentConversation(
@@ -130,9 +132,10 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
     String hostKey,
     List<Server> servers,
   ) async {
-    final server = hostKey.startsWith('server-')
-        ? servers.where((s) => 'server-${s.id}' == hostKey).firstOrNull
-        : null;
+    final server = servers
+        .where((s) => 'server-${s.id}' == hostKey)
+        .firstOrNull;
+    if (server == null) return;
     final picked = await showMaidAgentFolderPickerDialog(
       context,
       server: server,
@@ -200,16 +203,6 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
     }
 
     final machines = <_MaidAgentMachine>[
-      _MaidAgentMachine(
-        hostKey: 'local',
-        name: 'agentHostThisDevice'.tr(),
-        subtitle: 'agentHostThisDeviceHint'.tr(),
-        icon: Symbols.computer,
-        connected: true,
-        sessions: sessionsByHost['local'] ?? const [],
-        useCount: usage['local'] ?? 0,
-        usedAgents: rememberedFor('local'),
-      ),
       for (final server in servers)
         if (server.connectionType != ServerConnectionType.serial.name)
           _MaidAgentMachine(
@@ -230,8 +223,6 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
       if (byUse != 0) return byUse;
       final bySessions = b.sessions.length.compareTo(a.sessions.length);
       if (bySessions != 0) return bySessions;
-      if (a.hostKey == 'local' && b.hostKey != 'local') return -1;
-      if (b.hostKey == 'local' && a.hostKey != 'local') return 1;
       return a.name.toLowerCase().compareTo(b.name.toLowerCase());
     });
     return machines;
@@ -579,9 +570,7 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
                                   ?.name ??
                               unpinnedByHost[hostKey]?.firstOrNull?.hostName ??
                               hostKey,
-                          hostIcon: hostKey == 'local'
-                              ? Symbols.computer
-                              : Symbols.dns,
+                          hostIcon: Symbols.dns,
                           sessions: unpinnedByHost[hostKey] ?? const [],
                           workspaces: workspacesByHost[hostKey] ?? const [],
                           servers: servers,

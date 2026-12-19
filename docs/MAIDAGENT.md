@@ -18,10 +18,11 @@ inspiration from Paseo (`paseo.sh`):
   `opencode`, `pi` and `omp`, MaidKit can drive the CLI directly in native
   headless JSONL streaming mode (`claude -p --output-format stream-json`,
   `codex exec --json`, `opencode run --format json`, `pi/omp --mode json`)
-  over local processes or SSH—rendering structured messages, collapsible
-  thinking blocks, live expandable tool-call cards, todos and turn token/cost
-  metrics while preserving native session/thread ids for `--resume` and real
-  `SIGINT` interruption.
+  over SSH—rendering structured messages, collapsible thinking blocks, live
+  expandable tool-call cards, todos and turn token/cost metrics while
+  preserving native session/thread ids for `--resume` and real `SIGINT`
+  interruption. Servers with a MaidCafe daemon route let the daemon own the
+  agent process instead.
 * **Periodic streaming with persistence.** For `omp` and `pi`, MaidAgent keeps
   a long-lived `--mode rpc` process per conversation instead of spawning a
   fresh `--mode json -p` process each message. That preserves in-process context,
@@ -34,18 +35,12 @@ inspiration from Paseo (`paseo.sh`):
   MaidAgent are saved per session under
   `<application support>/maidagent_conversations/` (session metadata, model,
   permission mode, provider session id and timeline events). The next app run
-  loads them before discovery, normalizes an interrupted `running` turn to
-  `idle`, skips duplicate Claude/Codex history discoveries of the same provider
-  session, and resumes the native CLI with its saved provider id. Closing a
-  session removes its stored file; native tmux sessions keep living on the host
-  as before.
-* **Resumable history discovery.** On this device, discovery also surfaces
-  recent Claude Code (`~/.claude/projects/*/*.jsonl`) and Codex
-  (`~/.codex/sessions/*/*/*/rollout-*.jsonl`) sessions so you can inspect
-  their structured transcript and resume them directly.
+  loads them, normalizes an interrupted `running` turn to `idle`, and resumes
+  the native CLI with its saved provider id. Closing a session removes its
+  stored file; native tmux sessions keep living on the host as before.
 * **Agents home canvas.** The Agents home has no page header or conversation
-  sidebar: it opens straight on machine quick-start cards (this device plus
-  every non-serial server), ordered by how often a chat was started from each
+  sidebar: it opens straight on server quick-start cards (every non-serial
+  server), ordered by how often a chat was started from each
   (`MaidAgentMachineUsageStore`, persisted in `SharedPreferencesAsync`). Each
   machine remembers the agents used there
   (`MaidAgentMachineAgentsStore`): a new draft preselects the last used agent
@@ -83,8 +78,8 @@ The module recognises `codex`, `claude` (Claude Code), `antigravity`,
 pane's process tree and the pane title. Detection is terminal-first, so every
 TUI agent works even without a structured event protocol.
 
-* **Discovery.** Local hosts scan `tmux list-panes` plus one process table
-  snapshot; SSH hosts do the same in one remote command; daemons answer
+* **Discovery.** SSH hosts scan `tmux list-panes` plus one process table
+  snapshot in one remote command; daemons answer
   `GET /api/v1/agent/sessions`. Agents running outside tmux are listed
   read-only.
 * **Status.** A session's status is inferred from the pane row: `exited` when
@@ -97,8 +92,8 @@ TUI agent works even without a structured event protocol.
   a dead managed tmux session stays visible as exited.
 * **Live output.** A daemon watches a selected tmux pane at
   `daemon.agent.captureInterval` (300 ms default) and serves changes over a
-  long-poll; SSH/local selections capture the pane every 450 ms. Only the
-  selected session is watched.
+  long-poll; SSH selections capture the pane every 450 ms. Only the selected
+  session is watched.
 * **Input and keys.** Text is pasted through `tmux load-buffer`/`paste-buffer`
   (immune to shell quoting), followed by Enter; the key deck sends whitelisted
   tmux key names (`Escape`, `Tab`, arrows, `C-c`, …).
@@ -135,27 +130,24 @@ session API over persistent JSON-RPC (`omp`/`pi`), one-shot structured JSONL
 (`claude`/`codex`/`opencode`), ACP (`antigravity`/`agy`, optional `opencode`),
 direct PTY attach and tmux drivers. It serves:
 
-### Local device daemon
+### Running the daemon on this machine
 
-On this device MaidAgent routes sessions through the local MaidCafe daemon
-(default `http://127.0.0.1:8747`) instead of spawning agent CLIs directly.
-Settings → Agent → **Local MaidCafe daemon** stores the URL and API secret, or
-imports a MaidCafe config file. When nothing is saved yet, MaidKit looks for
-`$MAIDCAFE_CONFIG`, `~/.config/maidcafe/config{.local,}.toml`,
-`/etc/maidcafe/config.toml`, and a sibling `../MaidCafe/config.local.toml`
-(checkout layout), reading `daemon.listen` and the same secret fallback order.
-A local daemon `config.local.toml` with `[daemon.agent] enabled = true` and a
-`metricsSecret` is enough to pick local sessions up on the next scan. Folder
+MaidAgent has no dedicated local host: every session belongs to a saved
+server. To work on the machine running MaidKit, run the MaidCafe daemon locally
+and add it as a normal **MaidCafe daemon** server with the loopback endpoint
+(for example `http://127.0.0.1:8747`) and its API secret
+(`daemon.agent.secret`, then `daemon.terminal.secret`, then
+`daemon.metricsSecret` from its config). A `maidcafe` server row has no SSH
+transport, so its endpoint is dialed directly even when it is loopback. Folder
 browsing, `@` path completion, file lists, previews, uploads and Git status all
-go through the daemon as well; the local device no longer shells out to list
-directories when the daemon is reachable.
+go through that daemon route or the server's SSH connection.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/v1/agent/health` | Module version, tmux availability, backends, agent catalog |
 | GET | `/api/v1/agent/capabilities` | Live models/defaults for one agent (`agent`, `cwd`, `refresh`) or all |
 | GET | `/api/v1/agent/sessions` | Managed sessions persisted by the daemon |
-| POST | `/api/v1/agent/sessions` | Start a session (`agent`, `cwd`, optional `title`/`backend`/`model`/`reasoning_effort`/`permission_mode`; unknown ids need explicit `pty`/`tmux` backend) |
+| POST | `/api/v1/agent/sessions` | Start a session (`agent`, `cwd`, optional `title`/`backend`/`model`/`reasoning_effort`/`permission_mode`/`create_directory_if_missing`; unknown ids need explicit `pty`/`tmux` backend) |
 | GET | `/api/v1/agent/sessions/:id` | Session snapshot including model, provider session id and commands |
 | GET | `/api/v1/agent/sessions/:id/events` | Buffered events + long-poll (`since`, `wait`); includes session state, commands and HUD |
 | GET | `/api/v1/agent/sessions/:id/stream` | SSE stream of those event pages (`since`); one `events` frame per change, `hello` first |
@@ -164,7 +156,7 @@ directories when the daemon is reachable.
 | POST | `/api/v1/agent/sessions/:id/abort` | Abort the active turn (RPC protocol `abort`, structured SIGINT, tmux C-c) |
 | PATCH | `/api/v1/agent/sessions/:id/config` | Update `model`, `reasoning_effort`, `permission_mode`, `title`; RPC processes apply live |
 | GET | `/api/v1/agent/sessions/:id/commands` | Live slash-command catalog (omp/pi RPC, persisted with the session) |
-| GET | `/api/v1/agent/fs/list` | List one absolute directory for the local folder picker (`path`, `limit`) |
+| GET | `/api/v1/agent/fs/list` | List one absolute directory for the server folder picker (`path`, `limit`) |
 | GET | `/api/v1/agent/fs/complete` | Complete a path prefix against an absolute cwd before a session exists (`cwd`, `path`, `limit`) |
 | GET | `/api/v1/agent/sessions/:id/complete` | Path completion inside the session cwd |
 | GET | `/api/v1/agent/sessions/:id/preview` | Bounded text/image/binary preview |
@@ -188,5 +180,5 @@ Session snapshots include a `hud` object with context usage
 (`context_used`/`context_window`/`context_ratio`), structured todos, queued
 message count and token rate; todo changes also emit a stable `todo:hud` event.
 
-Without a daemon route, the same UI falls back to SSH (live connection) and
-this device; with no route at all, the host is reported with a short reason.
+Without a daemon route, the same UI falls back to the server's SSH connection;
+with no route at all, the host is reported with a short reason.

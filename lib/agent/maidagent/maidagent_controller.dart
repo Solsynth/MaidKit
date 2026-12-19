@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
@@ -263,20 +262,21 @@ class MaidAgentWorkspaceController extends Notifier<MaidAgentWorkspaceState> {
   }
 
   String hostDisplayName(String hostKey) {
-    if (hostKey == 'local') return 'agentHostThisDevice'.tr();
     final servers = ref.read(serversProvider).asData?.value ?? const <Server>[];
     return _serverForHostKey(hostKey, servers)?.name ?? hostKey;
   }
 
   /// Creates an unrecorded draft conversation on [hostKey] (or in [workspace]).
-  /// The caller opens it as a conversation tab.
-  MaidAgentDraft createDraft({String? hostKey, MaidAgentWorkspace? workspace}) {
+  /// Returns null when the host is no longer a saved server. The caller opens
+  /// it as a conversation tab.
+  MaidAgentDraft? createDraft({
+    required String hostKey,
+    MaidAgentWorkspace? workspace,
+  }) {
     final servers = ref.read(serversProvider).asData?.value ?? const <Server>[];
-    final key = hostKey ?? workspace?.hostKey ?? 'local';
-    final server = _serverForHostKey(key, servers);
-    final hostName = key == 'local'
-        ? 'agentHostThisDevice'.tr()
-        : (server?.name ?? key);
+    final server = _serverForHostKey(hostKey, servers);
+    if (server == null) return null;
+    final key = 'server-${server.id}';
     final targetWorkspace = workspace != null && workspace.hostKey == key
         ? workspace
         : null;
@@ -284,8 +284,8 @@ class MaidAgentWorkspaceController extends Notifier<MaidAgentWorkspaceState> {
     final draft = MaidAgentDraft(
       id: 'draft-${++_draftSeq}-${DateTime.now().microsecondsSinceEpoch}',
       hostKey: key,
-      hostName: hostName,
-      serverId: server?.id,
+      hostName: server.name,
+      serverId: server.id,
       workspaceId: targetWorkspace?.id,
       cwd: targetWorkspace?.path ?? generateScratchpadPath(),
       isScratchpad: targetWorkspace == null,
@@ -298,7 +298,7 @@ class MaidAgentWorkspaceController extends Notifier<MaidAgentWorkspaceState> {
       unawaited(
         wakeCapabilities(
           hostKey: key,
-          serverId: server?.id,
+          serverId: server.id,
           kind: rememberedKind,
           cwd: draft.cwd,
         ),
@@ -345,7 +345,7 @@ class MaidAgentWorkspaceController extends Notifier<MaidAgentWorkspaceState> {
 
   Future<void> wakeCapabilities({
     required String hostKey,
-    required int? serverId,
+    required int serverId,
     required MaidAgentKind kind,
     String? cwd,
     bool forceRefresh = false,
@@ -477,41 +477,29 @@ class MaidAgentWorkspaceController extends Notifier<MaidAgentWorkspaceState> {
           session.hostKey != draft.hostKey) {
         continue;
       }
-      if (await _sameDraftDirectory(draft, session)) return session;
+      if (_sameDraftDirectory(draft, session)) return session;
     }
     return null;
   }
 
-  Future<bool> _sameDraftDirectory(
-    MaidAgentDraft draft,
-    MaidAgentSession session,
-  ) async {
+  bool _sameDraftDirectory(MaidAgentDraft draft, MaidAgentSession session) {
     final sessionCwd = session.cwd;
     if (sessionCwd == null || sessionCwd.isEmpty) return true;
-    if (draft.cwd == sessionCwd) return true;
-    // On macOS tmux canonicalises `/tmp` to `/private/tmp`, so the pane path
-    // no longer looks like the scratchpad path the draft was created with.
-    final left = await _canonicalDirectory(draft.cwd);
-    final right = await _canonicalDirectory(sessionCwd);
-    return left == right;
+    return _normalizePath(draft.cwd) == _normalizePath(sessionCwd);
   }
 
-  Future<String> _canonicalDirectory(String path) async {
+  String _normalizePath(String path) {
     var normalized = path.trim();
     while (normalized.length > 1 && normalized.endsWith('/')) {
       normalized = normalized.substring(0, normalized.length - 1);
     }
+    // macOS tmux canonicalises `/tmp` to `/private/tmp`.
     if (normalized == '/private/tmp' ||
         normalized.startsWith('/private/tmp/')) {
       normalized = normalized.substring('/private'.length);
     } else if (normalized == '/private/var' ||
         normalized.startsWith('/private/var/')) {
       normalized = normalized.substring('/private'.length);
-    }
-    if (!kIsWeb && normalized.startsWith('/')) {
-      try {
-        return await Directory(normalized).resolveSymbolicLinks();
-      } catch (_) {}
     }
     return normalized;
   }

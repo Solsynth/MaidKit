@@ -1,9 +1,6 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart';
-import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -13,18 +10,17 @@ import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/servers/remote_file_client_resolver.dart';
 import 'package:maid_kit/servers/remote_file_system.dart';
 import 'package:maid_kit/servers/server_providers.dart';
-import 'package:maid_kit/agent/maidagent/maidagent_providers.dart';
 import 'package:maid_kit/shared/presentation/empty_state.dart';
 import 'package:maid_kit/theme.dart';
 
-/// Opens a folder picker dialog for [server] (or this local device when
-/// [server] is null) with live path autocomplete and interactive directory
-/// browsing powered by MaidKit's [RemoteFileClient] (SFTP / MaidCafe daemon).
+/// Opens a folder picker dialog for [server] with live path autocomplete and
+/// interactive directory browsing powered by MaidKit's [RemoteFileClient]
+/// (SFTP / MaidCafe daemon).
 ///
 /// Returns the selected absolute folder path, or null if cancelled.
 Future<String?> showMaidAgentFolderPickerDialog(
   BuildContext context, {
-  Server? server,
+  required Server server,
 }) {
   return showDialog<String>(
     context: context,
@@ -33,9 +29,9 @@ Future<String?> showMaidAgentFolderPickerDialog(
 }
 
 class _MaidAgentFolderPickerDialog extends ConsumerStatefulWidget {
-  const _MaidAgentFolderPickerDialog({this.server});
+  const _MaidAgentFolderPickerDialog({required this.server});
 
-  final Server? server;
+  final Server server;
 
   @override
   ConsumerState<_MaidAgentFolderPickerDialog> createState() =>
@@ -55,8 +51,6 @@ class _MaidAgentFolderPickerDialogState
   String? _error;
   Timer? _debounce;
   int _loadGen = 0;
-
-  bool get _isLocal => widget.server == null;
 
   @override
   void initState() {
@@ -78,29 +72,11 @@ class _MaidAgentFolderPickerDialogState
   }
 
   Future<void> _init() async {
-    if (_isLocal) {
-      if (kIsWeb) {
-        if (!mounted) return;
-        setState(() {
-          _loading = false;
-          _error = 'Local browsing is unavailable on web.';
-        });
-        return;
-      }
-      final home =
-          Platform.environment['HOME'] ??
-          Platform.environment['USERPROFILE'] ??
-          '/';
-      _setPathText(home);
-      await _listDirectory(home);
-      return;
-    }
-
     try {
       final client = await resolveRemoteFileClient(
         manager: ref.read(connectionManagerProvider),
         registry: ref.read(maidCafeSessionRegistryProvider),
-        server: widget.server!,
+        server: widget.server,
         daemonAllowed: true,
       );
       if (!mounted) {
@@ -146,25 +122,16 @@ class _MaidAgentFolderPickerDialogState
 
     try {
       final names = <String>[];
-      if (_isLocal) {
-        final entries = await ref
-            .read(maidAgentServiceProvider)
-            .listLocalDirectory(normalized, limit: 500);
-        for (final entry in entries) {
-          if (entry.isDir && entry.name.isNotEmpty) names.add(entry.name);
-        }
-      } else {
-        final client = _remoteClient;
-        if (client == null) {
-          throw StateError('Not connected to host.');
-        }
-        final entries = await client.listdir(normalized);
-        for (final entry in entries) {
-          final name = entry.filename;
-          if (name == '.' || name == '..') continue;
-          if (entry.attr.isDirectory) {
-            names.add(name);
-          }
+      final client = _remoteClient;
+      if (client == null) {
+        throw StateError('Not connected to host.');
+      }
+      final entries = await client.listdir(normalized);
+      for (final entry in entries) {
+        final name = entry.filename;
+        if (name == '.' || name == '..') continue;
+        if (entry.attr.isDirectory) {
+          names.add(name);
         }
       }
 
@@ -261,15 +228,6 @@ class _MaidAgentFolderPickerDialogState
     return KeyEventResult.ignored;
   }
 
-  Future<void> _pickNativeFolder() async {
-    final uri = await FilePicker.pickDirectory();
-    if (uri == null || !mounted) return;
-    final picked = uri.scheme == 'file' ? uri.toFilePath() : uri.path;
-    if (picked.isEmpty) return;
-    _setPathText(picked);
-    await _listDirectory(picked);
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -316,14 +274,6 @@ class _MaidAgentFolderPickerDialogState
                     ),
                   ),
                 ),
-                if (_isLocal && !kIsWeb) ...[
-                  const SizedBox(width: MaidKitSpace.xs),
-                  IconButton.filledTonal(
-                    tooltip: 'agentHostBrowseFolder'.tr(),
-                    onPressed: () => unawaited(_pickNativeFolder()),
-                    icon: const Icon(Symbols.folder_open, size: 18),
-                  ),
-                ],
               ],
             ),
             const SizedBox(height: MaidKitSpace.sm),

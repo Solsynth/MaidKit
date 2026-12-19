@@ -318,6 +318,25 @@ extension ServerMaidCafeRoute on Server {
     return stored;
   }
 
+  /// The daemon endpoint this client dials directly, or null when the route
+  /// is an SSH forward or absent.
+  ///
+  /// A [ServerConnectionType.maidcafe] row has no SSH transport, so its stored
+  /// endpoint is dialed as-is even when it is loopback — a MaidCafe daemon
+  /// running on this machine, added like any other daemon server. Every other
+  /// row follows [maidCafeEndpointOverride]: a loopback address there is the
+  /// tunnel port this client forwards over its SSH session.
+  String? get maidCafeDirectEndpoint => switch (connectionType) {
+    'maidcafe' => () {
+      final stored = maidCafeTerminalUrl?.trim();
+      if (stored == null || stored.isEmpty) return null;
+      final uri = Uri.tryParse(stored);
+      if (uri == null || uri.host.isEmpty) return null;
+      return stored;
+    }(),
+    _ => maidCafeEndpointOverride,
+  };
+
   /// The accounts a daemon terminal may open as: the daemon's
   /// `daemon.terminal.users` allowlist as last read from its configuration.
   /// Empty means the daemon names none, so its own account is the only account

@@ -1168,9 +1168,10 @@ class MaidCafeStreamSession {
     String? apiSecret,
     String? sudoPassword,
   }) async {
-    // An override endpoint is tried first: it is the address the user chose for
-    // this server, and it is the only route that works without SSH.
-    final override = server.maidCafeEndpointOverride;
+    // A directly dialable endpoint is tried first: it is the address the user
+    // chose for this server (or the loopback daemon of a maidcafe row), and it
+    // is the only route that works without SSH.
+    final override = server.maidCafeDirectEndpoint;
     // Every fact the decision is made from, on one line: "an SSH forward was
     // opened although the daemon is published" is only answerable with these.
     maidCafeLog(

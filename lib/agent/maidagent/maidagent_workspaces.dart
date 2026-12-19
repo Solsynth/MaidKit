@@ -6,7 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'maidagent_models.dart';
 
-/// A user-tracked project folder on a specific host (`local` or `server-<id>`).
+/// A user-tracked project folder on a saved server (`server-<id>`).
 @immutable
 class MaidAgentWorkspace {
   const MaidAgentWorkspace({
@@ -32,7 +32,7 @@ class MaidAgentWorkspace {
     final path = json['path']?.toString() ?? '';
     return MaidAgentWorkspace(
       id: json['id']?.toString() ?? '',
-      hostKey: json['hostKey']?.toString() ?? 'local',
+      hostKey: json['hostKey']?.toString() ?? '',
       path: path,
       name: json['name']?.toString() ?? _folderBasename(path),
     );
@@ -55,12 +55,16 @@ class MaidAgentWorkspaceStore {
       final decoded = jsonDecode(raw);
       if (decoded is! List) return const [];
       return [
-        for (final item in decoded)
-          if (item is Map)
-            MaidAgentWorkspace.fromJson(
-              item.map((k, v) => MapEntry(k.toString(), v)),
-            ),
-      ].where((w) => w.id.isNotEmpty && w.path.isNotEmpty).toList();
+            for (final item in decoded)
+              if (item is Map)
+                MaidAgentWorkspace.fromJson(
+                  item.map((k, v) => MapEntry(k.toString(), v)),
+                ),
+          ]
+          .where(
+            (w) => w.id.isNotEmpty && w.path.isNotEmpty && w.hostKey != 'local',
+          )
+          .toList();
     } catch (_) {
       return const [];
     }
@@ -275,7 +279,7 @@ class MaidAgentDraft {
     required this.id,
     required this.hostKey,
     required this.hostName,
-    this.serverId,
+    required this.serverId,
     this.workspaceId,
     required this.cwd,
     this.isScratchpad = false,
@@ -291,7 +295,7 @@ class MaidAgentDraft {
   final String id;
   final String hostKey;
   final String hostName;
-  final int? serverId;
+  final int serverId;
 
   /// Null when opened as a quick `/tmp/{random}` scratchpad conversation.
   final String? workspaceId;

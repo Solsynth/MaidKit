@@ -154,16 +154,14 @@ class MaidAgentDaemonClient {
   Future<Map<String, dynamic>> healthDetails() => _get('/api/v1/agent/health');
 
   Future<List<MaidAgentSession>> sessions({
-    int? serverId,
+    required int serverId,
     required String hostName,
-    String? hostKey,
   }) async {
     final payload = await _get('/api/v1/agent/sessions');
     return parseMaidAgentDaemonSessions(
       payload,
       serverId: serverId,
       hostName: hostName,
-      hostKey: hostKey,
     );
   }
 
@@ -308,11 +306,11 @@ class MaidAgentDaemonClient {
   Future<MaidAgentSession> start({
     required MaidAgentKind kind,
     required String cwd,
-    int? serverId,
+    required int serverId,
     required String hostName,
-    String? hostKey,
     String? title,
     String? backend,
+    bool createDirectoryIfMissing = false,
     String? model,
     String? reasoningEffort,
     String? permissionMode,
@@ -324,6 +322,7 @@ class MaidAgentDaemonClient {
         'cwd': cwd,
         if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
         if (backend != null && backend.trim().isNotEmpty) 'backend': backend,
+        if (createDirectoryIfMissing) 'create_directory_if_missing': true,
         if (model != null &&
             model.trim().isNotEmpty &&
             model.trim() != 'default')
@@ -342,15 +341,13 @@ class MaidAgentDaemonClient {
       Map<String, dynamic>.from(raw),
       serverId: serverId,
       hostName: hostName,
-      hostKey: hostKey,
     );
   }
 
   Future<MaidAgentSession> updateConfig(
     String id, {
-    int? serverId,
+    required int serverId,
     required String hostName,
-    String? hostKey,
     String? model,
     bool clearModel = false,
     String? reasoningEffort,
@@ -378,7 +375,6 @@ class MaidAgentDaemonClient {
       Map<String, dynamic>.from(raw),
       serverId: serverId,
       hostName: hostName,
-      hostKey: hostKey,
     );
   }
 

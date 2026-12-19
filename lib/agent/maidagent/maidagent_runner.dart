@@ -1,10 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math';
 
 import 'package:dartssh2/dartssh2.dart';
-import 'package:flutter/foundation.dart';
 
 import 'maidagent_agents.dart';
 import 'maidagent_conversation_store.dart';
@@ -22,13 +20,10 @@ class _StructuredSessionEntry {
   MaidAgentSession session;
   final MaidAgentProtocolDecoder decoder;
   final List<MaidAgentEvent> timeline = [];
-  bool transcriptLoaded = false;
 
   /// Whether this conversation belongs in app history. Sessions started or
-  /// resumed in MaidAgent are stored; read-only discoveries from native CLI
-  /// history are not copied until the user actually messages them.
+  /// resumed in MaidAgent are stored.
   bool persist = false;
-  Process? activeProcess;
   SSHSession? activeSsh;
   bool interrupted = false;
 
@@ -61,9 +56,10 @@ class _RpcConnection {
   }
 }
 
-/// Manages structured native CLI coding-agent sessions (local `Process.start`
-/// and remote `SSHClient.execute`), streaming JSONL events into a unified
-/// Paseo-style timeline and preserving native session ids for `--resume`.
+/// Manages structured native CLI coding-agent sessions over `SSHClient`, which
+/// also executes the daemon's host commands, streaming JSONL events into a
+/// unified Paseo-style timeline and preserving native session ids for
+/// `--resume`.
 ///
 /// Conversations created or resumed here are saved to [MaidAgentConversationStore]
 /// and loaded back by [ensureLoaded], so they survive the runtime or the app
@@ -108,9 +104,7 @@ class MaidAgentStructuredRuntime {
         final restored = session.status == MaidAgentStatus.running
             ? session.copyWith(status: MaidAgentStatus.idle)
             : session;
-        final entry = _StructuredSessionEntry(restored)
-          ..persist = true
-          ..transcriptLoaded = true;
+        final entry = _StructuredSessionEntry(restored)..persist = true;
         entry.timeline.addAll(conversation.events);
         entry.commands = List.unmodifiable(conversation.commands);
         if (restored.providerSessionId != null &&
@@ -173,27 +167,12 @@ class MaidAgentStructuredRuntime {
   List<MaidAgentSlashCommand> commandsFor(String sessionId) =>
       _entries[sessionId]?.commands ?? const [];
 
-  bool isTranscriptLoaded(String sessionId) =>
-      _entries[sessionId]?.transcriptLoaded ?? false;
-
-  void markTranscriptLoaded(String sessionId, List<MaidAgentEvent> events) {
-    final entry = _entries[sessionId];
-    if (entry == null) return;
-    entry.transcriptLoaded = true;
-    if (entry.timeline.isEmpty && events.isNotEmpty) {
-      entry.timeline.addAll(events);
-      _emit(sessionId);
-    }
-  }
-
   /// Creates and registers a new managed structured session.
   MaidAgentSession createSession({
     required MaidAgentKind kind,
     required String cwd,
-    required MaidAgentSource source,
-    required String hostKey,
+    required int serverId,
     required String hostName,
-    int? serverId,
     String? title,
     String? model,
     String? reasoningEffort,
@@ -201,6 +180,7 @@ class MaidAgentStructuredRuntime {
   }) {
     final token = _randomToken();
     final remoteId = 'structured:${kind.name}:$token';
+    final hostKey = 'server-$serverId';
     final id = '$hostKey:$remoteId';
     final definition = maidAgentDefinition(kind);
     final dirName = _dirBasename(cwd);
@@ -214,7 +194,7 @@ class MaidAgentStructuredRuntime {
       remoteId: remoteId,
       kind: kind,
       title: resolvedTitle,
-      source: source,
+      source: MaidAgentSource.ssh,
       hostKey: hostKey,
       hostName: hostName,
       cwd: cwd,
@@ -230,9 +210,7 @@ class MaidAgentStructuredRuntime {
           : reasoningEffort?.trim(),
       permissionMode: permissionMode,
     );
-    final entry = _StructuredSessionEntry(session)
-      ..transcriptLoaded = true
-      ..persist = true;
+    final entry = _StructuredSessionEntry(session)..persist = true;
     _entries[id] = entry;
     unawaited(_persistEntryNow(id));
     _emit(id);
@@ -320,41 +298,13 @@ class MaidAgentStructuredRuntime {
     }
   }
 
-  /// Registers a resumable session discovered from on-disk CLI history
-  /// (`~/.claude/projects/` or `~/.codex/sessions/`) without clobbering any
-  /// live in-memory session state.
-  MaidAgentSession registerDiscoveredSession(MaidAgentSession discovered) {
-    final existing = _entries[discovered.id];
-    if (existing != null) {
-      return existing.session;
-    }
-    // A saved MaidAgent conversation and a native transcript of the same
-    // provider session are the same chat; keep the saved one and skip the
-    // history discovery copy so the list has no duplicates.
-    final providerId = discovered.providerSessionId;
-    if (providerId != null && providerId.isNotEmpty) {
-      for (final entry in _entries.values) {
-        if (entry.session.providerSessionId == providerId &&
-            entry.session.hostKey == discovered.hostKey) {
-          return entry.session;
-        }
-      }
-    }
-    final entry = _StructuredSessionEntry(discovered);
-    if (discovered.providerSessionId != null) {
-      entry.decoder.providerSessionId = discovered.providerSessionId;
-    }
-    _entries[discovered.id] = entry;
-    return discovered;
-  }
-
   /// Executes one structured turn for [session] with [prompt], streaming live
   /// JSONL events into the session's timeline.
   Future<void> runTurn({
     required MaidAgentSession session,
     required String prompt,
     required String binary,
-    SSHClient? sshClient,
+    required SSHClient sshClient,
     Map<String, String>? environment,
   }) async {
     final entry =
@@ -365,11 +315,10 @@ class MaidAgentStructuredRuntime {
       if (entry.rpc?.activePromptId != null) {
         throw StateError('A turn is already running in this session.');
       }
-    } else if (entry.activeProcess != null || entry.activeSsh != null) {
+    } else if (entry.activeSsh != null) {
       throw StateError('A turn is already running in this session.');
     }
-    // Messaging a session — created here or resumed from discovery — makes it
-    // part of app history from now on.
+    // Messaging a session makes it part of app history from now on.
     entry.persist = true;
     final cwd = entry.session.cwd;
     if (cwd == null || cwd.isEmpty) {
@@ -428,32 +377,7 @@ class MaidAgentStructuredRuntime {
         rpc.turnCompleter = completion;
         await rpc.send({'type': 'prompt', 'message': prompt, 'id': promptId});
         await completion.future;
-      } else if (entry.session.source == MaidAgentSource.local) {
-        if (kIsWeb) {
-          throw UnsupportedError(
-            'Local CLI execution is unavailable in a browser build.',
-          );
-        }
-        final proc = await Process.start(
-          invocation!.binary,
-          invocation.args,
-          workingDirectory: cwd,
-          environment: environment,
-        );
-        entry.activeProcess = proc;
-        final stdoutDone = proc.stdout
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())
-            .forEach((line) => _handleLine(entry, line));
-        final stderrDone = proc.stderr
-            .transform(utf8.decoder)
-            .forEach(stderrBuf.write);
-        await Future.wait([stdoutDone, stderrDone]);
-        exitCode = await proc.exitCode;
       } else {
-        if (sshClient == null) {
-          throw StateError('SSH connection is not active for this host.');
-        }
         final remotePath = environment?['PATH'];
         final pathExport = (remotePath != null && remotePath.isNotEmpty)
             ? 'export PATH=${_shellQuote(remotePath)}; '
@@ -487,7 +411,6 @@ class MaidAgentStructuredRuntime {
         );
       }
     } finally {
-      entry.activeProcess = null;
       entry.activeSsh = null;
       final rpc = entry.rpc;
       if (useRpc && rpc != null) {
@@ -519,7 +442,7 @@ class MaidAgentStructuredRuntime {
   Future<_RpcConnection> _ensureRpc(
     _StructuredSessionEntry entry, {
     required String binary,
-    SSHClient? sshClient,
+    required SSHClient sshClient,
     Map<String, String>? environment,
   }) async {
     final existing = entry.rpc;
@@ -535,82 +458,40 @@ class MaidAgentStructuredRuntime {
     }
     final args = _buildRpcArgs(entry.session);
     late final _RpcConnection rpc;
-    if (entry.session.source == MaidAgentSource.local) {
-      if (kIsWeb) {
-        throw UnsupportedError(
-          'Local CLI execution is unavailable in a browser build.',
-        );
-      }
-      final proc = await Process.start(
-        binary,
-        args,
-        workingDirectory: cwd,
-        environment: environment,
-      );
-      rpc = _RpcConnection(
-        writeRaw: (line) async {
-          proc.stdin.writeln(line);
-          await proc.stdin.flush();
-        },
-        closeHandle: () async {
-          try {
-            await proc.stdin.close();
-          } catch (_) {}
-          proc.kill(ProcessSignal.sigterm);
-        },
-      );
-      entry.rpc = rpc;
-      unawaited(
-        proc.stderr.transform(utf8.decoder).forEach((text) {
-          rpc.lastStderr = '${rpc.lastStderr ?? ''}$text';
-        }),
-      );
-      unawaited(
-        proc.stdout
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())
-            .forEach((line) => _handleRpcLine(entry, rpc, line)),
-      );
-      unawaited(proc.exitCode.then((code) => _handleRpcExit(entry, rpc, code)));
-    } else {
-      if (sshClient == null) {
-        throw StateError('SSH connection is not active for this host.');
-      }
-      final remotePath = environment?['PATH'];
-      final pathExport = (remotePath != null && remotePath.isNotEmpty)
-          ? 'export PATH=${_shellQuote(remotePath)}; '
-          : '';
-      final cmd =
-          '${pathExport}cd ${_shellQuote(cwd)} && ${_shellQuote(binary)} '
-          '${args.map(_shellQuote).join(' ')}';
-      final ssh = await sshClient.execute(cmd);
-      rpc = _RpcConnection(
-        writeRaw: (line) async {
-          ssh.stdin.add(utf8.encode('$line\n'));
-        },
-        closeHandle: () async {
-          try {
-            await ssh.stdin.close();
-          } catch (_) {}
-          try {
-            ssh.close();
-          } catch (_) {}
-        },
-      );
-      entry.rpc = rpc;
-      unawaited(
-        utf8.decoder.bind(ssh.stderr).forEach((text) {
-          rpc.lastStderr = '${rpc.lastStderr ?? ''}$text';
-        }),
-      );
-      unawaited(
-        utf8.decoder
-            .bind(ssh.stdout)
-            .transform(const LineSplitter())
-            .forEach((line) => _handleRpcLine(entry, rpc, line)),
-      );
-      unawaited(ssh.done.then((_) => _handleRpcExit(entry, rpc, ssh.exitCode)));
-    }
+    final remotePath = environment?['PATH'];
+    final pathExport = (remotePath != null && remotePath.isNotEmpty)
+        ? 'export PATH=${_shellQuote(remotePath)}; '
+        : '';
+    final cmd =
+        '${pathExport}cd ${_shellQuote(cwd)} && ${_shellQuote(binary)} '
+        '${args.map(_shellQuote).join(' ')}';
+    final ssh = await sshClient.execute(cmd);
+    rpc = _RpcConnection(
+      writeRaw: (line) async {
+        ssh.stdin.add(utf8.encode('$line\n'));
+      },
+      closeHandle: () async {
+        try {
+          await ssh.stdin.close();
+        } catch (_) {}
+        try {
+          ssh.close();
+        } catch (_) {}
+      },
+    );
+    entry.rpc = rpc;
+    unawaited(
+      utf8.decoder.bind(ssh.stderr).forEach((text) {
+        rpc.lastStderr = '${rpc.lastStderr ?? ''}$text';
+      }),
+    );
+    unawaited(
+      utf8.decoder
+          .bind(ssh.stdout)
+          .transform(const LineSplitter())
+          .forEach((line) => _handleRpcLine(entry, rpc, line)),
+    );
+    unawaited(ssh.done.then((_) => _handleRpcExit(entry, rpc, ssh.exitCode)));
     try {
       await rpc.ready.future.timeout(const Duration(seconds: 20));
     } catch (error) {
@@ -1015,7 +896,7 @@ class MaidAgentStructuredRuntime {
     _persistEntrySoon(entry.session.id);
   }
 
-  /// Interrupts an in-flight turn (`SIGINT` on local process, close on SSH).
+  /// Interrupts an in-flight turn (close the SSH channel or send RPC abort).
   Future<void> interrupt(String sessionId) async {
     final entry = _entries[sessionId];
     if (entry == null) return;
@@ -1043,15 +924,6 @@ class MaidAgentStructuredRuntime {
       return;
     }
     entry.interrupted = true;
-    final proc = entry.activeProcess;
-    if (proc != null) {
-      proc.kill(ProcessSignal.sigint);
-      Future<void>.delayed(const Duration(seconds: 2), () {
-        if (entry.activeProcess == proc) {
-          proc.kill(ProcessSignal.sigkill);
-        }
-      });
-    }
     final ssh = entry.activeSsh;
     if (ssh != null) {
       try {
@@ -1121,7 +993,6 @@ class MaidAgentStructuredRuntime {
         if (completer != null && !completer.isCompleted) completer.complete();
         unawaited(rpc.closeHandle().catchError((_) {}));
       }
-      entry.activeProcess?.kill(ProcessSignal.sigterm);
       try {
         entry.activeSsh?.close();
       } catch (_) {}

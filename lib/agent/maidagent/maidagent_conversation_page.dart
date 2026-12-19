@@ -252,14 +252,10 @@ class _MaidAgentConversationPageState
       ),
     );
     if (session.isStructured) {
-      final initial = _agentService.structuredTimeline(session);
-      if (initial.isNotEmpty) {
-        setState(() {
-          _events = initial;
-          _detailLoading = false;
-        });
-      }
-      unawaited(_loadStructuredTranscript(session, generation));
+      setState(() {
+        _events = _agentService.structuredTimeline(session);
+        _detailLoading = false;
+      });
     } else if (session.source == MaidAgentSource.daemon) {
       unawaited(_streamDaemon(session, generation));
     } else {
@@ -269,27 +265,6 @@ class _MaidAgentConversationPageState
       unawaited(_captureTerminal(session, generation));
     }
     _syncTabMeta(session);
-  }
-
-  Future<void> _loadStructuredTranscript(
-    MaidAgentSession session,
-    int generation,
-  ) async {
-    try {
-      final events = await _agentService.loadStructuredTranscript(session);
-      if (!mounted || generation != _detailGeneration) return;
-      setState(() {
-        _events = events;
-        _detailLoading = false;
-        _detailError = null;
-      });
-    } catch (error) {
-      if (!mounted || generation != _detailGeneration) return;
-      setState(() {
-        _detailLoading = false;
-        _detailError = '$error';
-      });
-    }
   }
 
   Future<void> _loadGitStatus(MaidAgentSession session, int generation) async {
@@ -710,9 +685,8 @@ class _MaidAgentConversationPageState
 
   Future<void> _showAddWorkspaceDialog(MaidAgentDraft draft) async {
     final servers = ref.read(serversProvider).asData?.value ?? const <Server>[];
-    final server = draft.serverId == null
-        ? null
-        : servers.where((s) => s.id == draft.serverId).firstOrNull;
+    final server = servers.where((s) => s.id == draft.serverId).firstOrNull;
+    if (server == null) return;
     final pickedPath = await showMaidAgentFolderPickerDialog(
       context,
       server: server,
@@ -783,14 +757,16 @@ class _MaidAgentConversationPageState
   Future<List<MaidAgentFileEntry>> _completeForDraft(
     MaidAgentDraft draft,
     String prefix,
-  ) => _agentService.completePath(
-    source: draft.serverId == null
-        ? MaidAgentSource.local
-        : MaidAgentSource.ssh,
-    cwd: draft.cwd,
-    serverId: draft.serverId,
-    prefix: prefix,
-  );
+  ) async {
+    final servers = ref.read(serversProvider).asData?.value ?? const <Server>[];
+    final server = servers.where((s) => s.id == draft.serverId).firstOrNull;
+    if (server == null) return const [];
+    return _agentService.completeDraftPath(
+      server: server,
+      cwd: draft.cwd,
+      prefix: prefix,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -989,9 +965,7 @@ class _MaidAgentConversationPageState
   }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final server = session.serverId == null
-        ? null
-        : servers.where((s) => s.id == session.serverId).firstOrNull;
+    final server = servers.where((s) => s.id == session.serverId).firstOrNull;
     final definition = maidAgentDefinition(session.kind);
     final parsed = _terminalParsed;
     final terminalImages = parsed?.images ?? const <MaidAgentImage>[];

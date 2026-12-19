@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 
 enum MaidAgentKind { codex, claude, antigravity, opencode, pi, omp, unknown }
 
-enum MaidAgentSource { local, ssh, daemon }
+enum MaidAgentSource { ssh, daemon }
 
 enum MaidAgentStatus { running, idle, waiting, exited, unknown }
 
@@ -261,11 +261,11 @@ class MaidAgentHud {
   }
 }
 
-/// One coding-agent session, wherever it was discovered.
+/// One coding-agent session, discovered on a saved server.
 ///
 /// [remoteId] is the identifier the transport understands (the daemon's
-/// session id, or the `tmux:<base64>` / `proc:<pid>` id built over SSH or on
-/// this machine); [id] is unique across hosts so the UI can select one.
+/// session id, or the `tmux:<base64>` / `proc:<pid>` id built over SSH); [id]
+/// is unique across hosts so the UI can select one.
 @immutable
 class MaidAgentSession {
   const MaidAgentSession({
@@ -276,8 +276,8 @@ class MaidAgentSession {
     required this.source,
     required this.hostKey,
     required this.hostName,
+    required this.serverId,
     this.cwd,
-    this.serverId,
     this.status = MaidAgentStatus.running,
     this.tmuxSession,
     this.tmuxPane,
@@ -293,7 +293,6 @@ class MaidAgentSession {
     this.model,
     this.reasoningEffort,
     this.permissionMode = MaidAgentPermissionMode.standard,
-    this.transcriptPath,
     this.hud,
   });
 
@@ -303,11 +302,11 @@ class MaidAgentSession {
   final String title;
   final MaidAgentSource source;
 
-  /// Stable host identity: `local` or `server-<id>`.
+  /// Stable host identity: `server-<id>`.
   final String hostKey;
   final String hostName;
   final String? cwd;
-  final int? serverId;
+  final int serverId;
   final MaidAgentStatus status;
   final String? tmuxSession;
   final String? tmuxPane;
@@ -323,7 +322,6 @@ class MaidAgentSession {
   final String? model;
   final String? reasoningEffort;
   final MaidAgentPermissionMode permissionMode;
-  final String? transcriptPath;
   final MaidAgentHud? hud;
 
   MaidAgentBackend get effectiveBackend {
@@ -358,7 +356,6 @@ class MaidAgentSession {
     String? reasoningEffort,
     bool clearReasoningEffort = false,
     MaidAgentPermissionMode? permissionMode,
-    String? transcriptPath,
     MaidAgentHud? hud,
     bool clearHud = false,
   }) => MaidAgentSession(
@@ -388,7 +385,6 @@ class MaidAgentSession {
         ? null
         : (reasoningEffort ?? this.reasoningEffort),
     permissionMode: permissionMode ?? this.permissionMode,
-    transcriptPath: transcriptPath ?? this.transcriptPath,
     hud: clearHud ? null : (hud ?? this.hud),
   );
 
@@ -401,7 +397,7 @@ class MaidAgentSession {
     'hostKey': hostKey,
     'hostName': hostName,
     if (cwd != null) 'cwd': cwd,
-    if (serverId != null) 'serverId': serverId,
+    'serverId': serverId,
     'status': status.name,
     if (tmuxSession != null) 'tmuxSession': tmuxSession,
     if (tmuxPane != null) 'tmuxPane': tmuxPane,
@@ -417,7 +413,6 @@ class MaidAgentSession {
     if (model != null) 'model': model,
     if (reasoningEffort != null) 'reasoningEffort': reasoningEffort,
     'permissionMode': permissionMode.name,
-    if (transcriptPath != null) 'transcriptPath': transcriptPath,
     if (hud != null && hud!.hasAnything) 'hud': hud!.toJson(),
   };
 
@@ -427,7 +422,7 @@ class MaidAgentSession {
         MaidAgentKind.values.asNameMap()[json['kind']] ?? MaidAgentKind.unknown;
     final source =
         MaidAgentSource.values.asNameMap()[json['source']] ??
-        MaidAgentSource.local;
+        MaidAgentSource.ssh;
     final status =
         MaidAgentStatus.values.asNameMap()[json['status']] ??
         MaidAgentStatus.idle;
@@ -435,18 +430,22 @@ class MaidAgentSession {
     final permissionMode =
         MaidAgentPermissionMode.values.asNameMap()[json['permissionMode']] ??
         MaidAgentPermissionMode.standard;
+    final serverId = json['serverId'] is num
+        ? (json['serverId'] as num).toInt()
+        : null;
+    if (serverId == null) {
+      throw const FormatException('Agent session has no server.');
+    }
     return MaidAgentSession(
       id: json['id']?.toString() ?? '',
       remoteId: json['remoteId']?.toString() ?? '',
       kind: kind,
       title: json['title']?.toString() ?? '',
       source: source,
-      hostKey: json['hostKey']?.toString() ?? 'local',
+      hostKey: json['hostKey']?.toString() ?? 'server-$serverId',
       hostName: json['hostName']?.toString() ?? '',
       cwd: _optionalString(json['cwd']),
-      serverId: json['serverId'] is num
-          ? (json['serverId'] as num).toInt()
-          : null,
+      serverId: serverId,
       status: status,
       tmuxSession: _optionalString(json['tmuxSession']),
       tmuxPane: _optionalString(json['tmuxPane']),
@@ -462,20 +461,17 @@ class MaidAgentSession {
       model: _optionalString(json['model']),
       reasoningEffort: _optionalString(json['reasoningEffort']),
       permissionMode: permissionMode,
-      transcriptPath: _optionalString(json['transcriptPath']),
       hud: _optionalHud(json['hud']),
     );
   }
 
   factory MaidAgentSession.fromDaemonJson(
     Map<String, dynamic> json, {
-    int? serverId,
+    required int serverId,
     required String hostName,
-    String? hostKey,
   }) {
     final remoteId = json['id']?.toString() ?? '';
-    final resolvedHostKey =
-        hostKey ?? (serverId == null ? 'local' : 'server-$serverId');
+    final hostKey = 'server-$serverId';
     final kind = switch (json['agent']?.toString().trim().toLowerCase()) {
       'codex' => MaidAgentKind.codex,
       'claude' || 'claude-code' => MaidAgentKind.claude,
@@ -486,12 +482,12 @@ class MaidAgentSession {
       _ => MaidAgentKind.unknown,
     };
     return MaidAgentSession(
-      id: '$resolvedHostKey:$remoteId',
+      id: '$hostKey:$remoteId',
       remoteId: remoteId,
       kind: kind,
       title: json['title']?.toString() ?? '',
       source: MaidAgentSource.daemon,
-      hostKey: resolvedHostKey,
+      hostKey: hostKey,
       hostName: hostName,
       cwd: _optionalString(json['cwd']),
       serverId: serverId,

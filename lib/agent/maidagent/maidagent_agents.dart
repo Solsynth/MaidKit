@@ -222,7 +222,7 @@ class MaidAgentTmuxPane {
   final int? activity;
 }
 
-/// The exact format string both the daemon and the SSH/local scanner pass to
+/// The exact format string both the daemon and the SSH scanner pass to
 /// `tmux list-panes -a -F`.
 const maidAgentTmuxPaneFormat =
     '#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_id}\t'
@@ -360,11 +360,10 @@ String maidAgentTmuxId(String session, String paneId) {
 List<MaidAgentSession> buildMaidAgentSessionsFromHost({
   required String tmuxOutput,
   required String psOutput,
-  required MaidAgentSource source,
-  required String hostKey,
+  required int serverId,
   required String hostName,
-  int? serverId,
 }) {
+  final hostKey = 'server-$serverId';
   final panes = parseMaidAgentTmuxPanes(tmuxOutput);
   final processes = parseMaidAgentProcessRows(psOutput);
   final now = DateTime.now();
@@ -386,7 +385,7 @@ List<MaidAgentSession> buildMaidAgentSessionsFromHost({
         remoteId: remoteId,
         kind: kind,
         title: title,
-        source: source,
+        source: MaidAgentSource.ssh,
         hostKey: hostKey,
         hostName: hostName,
         cwd: pane.path.isEmpty ? null : pane.path,
@@ -414,9 +413,8 @@ List<MaidAgentSession> buildMaidAgentSessionsFromHost({
 /// Parses a daemon session list payload into client sessions.
 List<MaidAgentSession> parseMaidAgentDaemonSessions(
   Map<String, dynamic> payload, {
-  int? serverId,
+  required int serverId,
   required String hostName,
-  String? hostKey,
 }) {
   final raw = payload['sessions'];
   if (raw is! List) return const [];
@@ -427,7 +425,6 @@ List<MaidAgentSession> parseMaidAgentDaemonSessions(
           Map<String, dynamic>.from(item),
           serverId: serverId,
           hostName: hostName,
-          hostKey: hostKey,
         ),
   ];
 }

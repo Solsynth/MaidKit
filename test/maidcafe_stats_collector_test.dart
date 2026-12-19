@@ -188,6 +188,24 @@ void main() {
     },
   );
 
+  test('a maidcafe row dials its loopback endpoint directly', () async {
+    final server = await repository.create(
+      ServerDraft(
+        name: 'local daemon',
+        host: '127.0.0.1',
+        port: 8747,
+        username: '',
+        connectionType: ServerConnectionType.maidcafe,
+        maidCafeTerminalUrl: 'http://127.0.0.1:8747',
+        maidCafeTerminalSecret: 'test-terminal-secret',
+      ),
+    );
+
+    expect(collector.endpointFor(server), 'http://127.0.0.1:8747');
+    expect(collector.forwardsFor(server), isFalse);
+    expect(await collector.blockerFor(server), isNull);
+  });
+
   routeCacheTests();
 }
 

@@ -303,4 +303,47 @@ void main() {
     );
     registry.close();
   });
+
+  test(
+    'a maidcafe row dials a loopback endpoint directly with its stored secret',
+    () async {
+      final directory = Directory.systemTemp.createTempSync('route-local');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final database = AppDatabase(filePath: '${directory.path}/test.sqlite');
+      addTearDown(database.close);
+      final vault = VaultService(database, secureStorage: _MemoryStorage());
+      await vault.create('password');
+      final repository = ServerRepository(database, vault);
+      await repository.create(
+        ServerDraft(
+          name: 'local daemon',
+          host: '127.0.0.1',
+          port: 8747,
+          username: '',
+          connectionType: ServerConnectionType.maidcafe,
+          maidCafeTerminalUrl: 'http://127.0.0.1:8747',
+          maidCafeTerminalSecret: 'daemon-secret',
+        ),
+      );
+      final row = (await repository.all()).single;
+      expect(row.maidCafeDirectEndpoint, 'http://127.0.0.1:8747');
+
+      final manager = _NoSshManager();
+      final registry = MaidCafeSessionRegistry(
+        manager: manager,
+        serverRepository: repository,
+      );
+      registry.retain(row);
+      final session = await registry.sessionFor(row);
+      addTearDown(() => session?.close());
+      expect(session, isNotNull);
+      expect(session!.apiSecret, 'daemon-secret');
+      expect(manager.forwards, 0);
+      expect(
+        (HttpOverrides.current as _FakeHttpOverrides).urls.single.toString(),
+        'http://127.0.0.1:8747/health',
+      );
+      registry.close();
+    },
+  );
 }

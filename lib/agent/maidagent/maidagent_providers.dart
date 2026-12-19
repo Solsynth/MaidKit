@@ -22,8 +22,8 @@ final maidAgentServiceProvider = Provider<MaidAgentService>((ref) {
 
 /// App-wide agent status watcher, alive while any agent pane is mounted (the
 /// workspace keeps tabs mounted, so it keeps watching while the user is on
-/// another tab). Reuses the scan fallback chain — local, daemon snapshots and
-/// only already-connected SSH hosts — so it opens no new connections. Notifies
+/// another tab). Reuses the scan fallback chain — daemon snapshots and only
+/// already-connected SSH hosts — so it opens no new connections. Notifies
 /// through the system-notification path only while the user has left the app.
 final maidAgentStatusWatcherProvider =
     Provider.autoDispose<MaidAgentStatusWatcher>((ref) {

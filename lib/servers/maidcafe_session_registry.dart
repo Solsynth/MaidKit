@@ -124,7 +124,12 @@ class MaidCafeSessionRegistry {
     final sudoPassword = credential.type == CredentialType.password
         ? credential.password
         : null;
-    final apiSecret = await _serverRepository.maidCafeMetricsSecretFor(current);
+    // The daemon accepts its dedicated terminal secret before the metrics
+    // secret, and a manually added maidcafe server stores the credential in
+    // the terminal field, so both resolve the same way.
+    final apiSecret =
+        await _serverRepository.maidCafeTerminalSecretFor(current) ??
+        await _serverRepository.maidCafeMetricsSecretFor(current);
     return MaidCafeStreamSession.open(
       manager: _manager,
       server: current,
