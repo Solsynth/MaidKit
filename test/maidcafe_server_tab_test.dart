@@ -705,14 +705,11 @@ void main() {
     await pumpRunningPayloadTab(tester, mode: MaidCafeTabMode.installation);
 
     final openPayloadButton = find.widgetWithText(
-      OutlinedButton,
+      ListTile,
       'maidCafeOpenPayloadTab'.tr(),
     );
     expect(openPayloadButton, findsOneWidget);
-    expect(
-      tester.widget<OutlinedButton>(openPayloadButton).onPressed,
-      isNotNull,
-    );
+    expect(tester.widget<ListTile>(openPayloadButton).onTap, isNotNull);
     await tester.tap(openPayloadButton);
     await tester.pump();
 

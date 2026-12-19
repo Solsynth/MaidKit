@@ -22,6 +22,7 @@ class MaidCafeEndpointOverrideSection extends StatefulWidget {
     required this.busy,
     required this.onSave,
     required this.onChanged,
+    this.showTitle = true,
     super.key,
   });
 
@@ -30,6 +31,9 @@ class MaidCafeEndpointOverrideSection extends StatefulWidget {
   /// The daemon's own port, for the proxy recipe.
   final int port;
   final bool busy;
+
+  /// Whether to render the section heading inside this widget.
+  final bool showTitle;
 
   /// Persists the override, or clears it when [endpoint] is null. Throwing
   /// reports the validation message back to the user.
@@ -155,17 +159,19 @@ server {
     return Material(
       type: MaterialType.transparency,
       child: Padding(
-        padding: const EdgeInsets.only(bottom: 20),
+        padding: EdgeInsets.only(bottom: widget.showTitle ? 20 : 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'maidCafeGroupEndpoint'.tr(),
-              style: theme.textTheme.titleSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+            if (widget.showTitle) ...[
+              Text(
+                'maidCafeGroupEndpoint'.tr(),
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
+              const SizedBox(height: 8),
+            ],
             TextField(
               controller: _controller,
               enabled: !disabled,

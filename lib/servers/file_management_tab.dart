@@ -66,19 +66,19 @@ Widget _paneIconButton({
       visualDensity: VisualDensity.compact,
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-      style: active
-          ? IconButton.styleFrom(
-              backgroundColor: scheme.secondaryContainer.withValues(alpha: 0.7),
-              foregroundColor: scheme.onSecondaryContainer,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(MaidKitRadius.xs),
-              ),
-            )
-          : IconButton.styleFrom(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(MaidKitRadius.xs),
-              ),
-            ),
+      style: IconButton.styleFrom(
+        minimumSize: const Size(30, 30),
+        fixedSize: const Size(30, 30),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: EdgeInsets.zero,
+        backgroundColor: active
+            ? scheme.secondaryContainer.withValues(alpha: 0.7)
+            : null,
+        foregroundColor: active ? scheme.onSecondaryContainer : null,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+        ),
+      ),
       icon: Icon(icon, size: 17),
     );
   },
@@ -1143,20 +1143,6 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       icon: Symbols.search,
       active: open,
       onPressed: () => _toggleSearch(side),
-    );
-  }
-
-  Widget _hiddenFilesToggle(_FileSide side) {
-    final showHidden = side == _FileSide.left
-        ? _showHiddenLeft
-        : _showHiddenRemote;
-    return _paneIconButton(
-      tooltip: showHidden
-          ? 'fileManagerHideHidden'.tr()
-          : 'fileManagerShowHidden'.tr(),
-      icon: showHidden ? Symbols.visibility : Symbols.visibility_off,
-      active: showHidden,
-      onPressed: () => _toggleHiddenFiles(side),
     );
   }
 
@@ -3394,10 +3380,15 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       onGoUp: _goUpRemote,
       onSwitchServer: _chooseLeftServer,
       totalItems: _remoteEntries.length,
+      showHidden: _showHiddenRemote,
       hiddenCount: _showHiddenRemote || rightQuery.isNotEmpty
           ? 0
           : _hiddenRemoteCount,
       onToggleHidden: () => _toggleHiddenFiles(_FileSide.remote),
+      isFavorite: _favoritePaths.contains(_remotePath),
+      onToggleFavorite: () => _toggleFavoritePath(_remotePath),
+      canCreateFolder: !_busy,
+      onCreateFolder: () => _createFolder(_FileSide.remote),
       selectedCount: _selectedRemotePaths.length,
       selectedBytes: remoteSelectedBytes,
       searchQuery: rightQuery,
@@ -3439,16 +3430,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
         }
       },
       onAcceptDrop: (data) => _handleInternalDrop(data, _FileSide.remote),
-      headerActions: [
-        _searchToggle(_FileSide.remote),
-        _hiddenFilesToggle(_FileSide.remote),
-        _favoriteToggleButton(),
-        _paneIconButton(
-          tooltip: 'fileManagerCreateFolder'.tr(),
-          icon: Symbols.create_new_folder,
-          onPressed: _busy ? null : () => _createFolder(_FileSide.remote),
-        ),
-      ],
+      headerActions: [_searchToggle(_FileSide.remote)],
       onPointerDown: (event) => _handlePanePointerDown(event, _FileSide.remote),
       child: _RemoteFileList(
         entries: displayedRemote,
@@ -3668,10 +3650,13 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       },
       onSwitchServer: _chooseLeftServer,
       totalItems: _leftRemoteEntries.length,
+      showHidden: _showHiddenLeft,
       hiddenCount: _showHiddenLeft || leftQuery.isNotEmpty
           ? 0
           : _hiddenLeftCount,
       onToggleHidden: () => _toggleHiddenFiles(_FileSide.left),
+      canCreateFolder: !_busy,
+      onCreateFolder: () => _createFolder(_FileSide.left),
       selectedCount: _selectedLeftPaths.length,
       selectedBytes: leftSelectedBytes,
       searchQuery: leftQuery,
@@ -3710,15 +3695,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
         }
       },
       onAcceptDrop: (data) => _handleInternalDrop(data, _FileSide.left),
-      headerActions: [
-        _searchToggle(_FileSide.left),
-        _hiddenFilesToggle(_FileSide.left),
-        _paneIconButton(
-          tooltip: 'fileManagerCreateFolder'.tr(),
-          icon: Symbols.create_new_folder,
-          onPressed: _busy ? null : () => _createFolder(_FileSide.left),
-        ),
-      ],
+      headerActions: [_searchToggle(_FileSide.left)],
       onPointerDown: (event) => _handlePanePointerDown(event, _FileSide.left),
       child: _RemoteFileList(
         entries: displayedLeft,
@@ -3929,18 +3906,6 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       ),
     );
   }
-
-  Widget _favoriteToggleButton() {
-    final favorite = _favoritePaths.contains(_remotePath);
-    return _paneIconButton(
-      tooltip: favorite
-          ? 'fileManagerRemoveFavorite'.tr()
-          : 'fileManagerAddFavorite'.tr(),
-      icon: favorite ? Symbols.star : Symbols.star_border,
-      active: favorite,
-      onPressed: () => _toggleFavoritePath(_remotePath),
-    );
-  }
 }
 
 Future<String?> _showFileNameSheet(
@@ -4113,11 +4078,18 @@ class _FilePaneDivider extends StatelessWidget {
   }
 }
 
-enum _FilePaneAction { copyPath, openTerminal, switchServer }
+enum _FilePaneAction {
+  createFolder,
+  toggleHidden,
+  toggleFavorite,
+  copyPath,
+  openTerminal,
+  switchServer,
+}
 
 /// Interactive breadcrumb bar that switches inline to a monospace path input
 /// when clicked or focused via Cmd/Ctrl+L.
-class _BreadcrumbPathBar extends StatelessWidget {
+class _BreadcrumbPathBar extends StatefulWidget {
   const _BreadcrumbPathBar({
     required this.path,
     required this.editing,
@@ -4138,8 +4110,46 @@ class _BreadcrumbPathBar extends StatelessWidget {
   final VoidCallback onCancelEdit;
   final Future<void> Function(String path) onNavigate;
 
+  @override
+  State<_BreadcrumbPathBar> createState() => _BreadcrumbPathBarState();
+}
+
+class _BreadcrumbPathBarState extends State<_BreadcrumbPathBar> {
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollToEndIfOverflowing();
+  }
+
+  @override
+  void didUpdateWidget(covariant _BreadcrumbPathBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.path != oldWidget.path ||
+        (!widget.editing && oldWidget.editing)) {
+      _scrollToEndIfOverflowing();
+    }
+  }
+
+  void _scrollToEndIfOverflowing() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final maxExtent = _scrollController.position.maxScrollExtent;
+      if (maxExtent > 0) {
+        _scrollController.jumpTo(maxExtent);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
   List<({String label, String fullPath})> _segments() {
-    final trimmed = path.trim();
+    final trimmed = widget.path.trim();
     if (trimmed.isEmpty || trimmed == '.') {
       return [(label: trimmed.isEmpty ? '/' : trimmed, fullPath: trimmed)];
     }
@@ -4163,12 +4173,12 @@ class _BreadcrumbPathBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    if (editing) {
+    if (widget.editing) {
       return Focus(
         onKeyEvent: (_, event) {
           if (event is KeyDownEvent &&
               event.logicalKey == LogicalKeyboardKey.escape) {
-            onCancelEdit();
+            widget.onCancelEdit();
             return KeyEventResult.handled;
           }
           return KeyEventResult.ignored;
@@ -4176,12 +4186,12 @@ class _BreadcrumbPathBar extends StatelessWidget {
         child: SizedBox(
           height: 28,
           child: TextField(
-            controller: controller,
-            focusNode: focusNode,
-            style: textStyle,
+            controller: widget.controller,
+            focusNode: widget.focusNode,
+            style: widget.textStyle,
             maxLines: 1,
             textInputAction: TextInputAction.go,
-            onSubmitted: (value) => unawaited(onNavigate(value)),
+            onSubmitted: (value) => unawaited(widget.onNavigate(value)),
             decoration: InputDecoration(
               hintText: 'fileManagerRemotePath'.tr(),
               isDense: true,
@@ -4219,33 +4229,40 @@ class _BreadcrumbPathBar extends StatelessWidget {
           Expanded(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: onBeginEdit,
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                reverse: true,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: MaidKitSpace.xs,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (var i = 0; i < segments.length; i++) ...[
-                      if (i > 0)
-                        Icon(
-                          Symbols.chevron_right,
-                          size: 14,
-                          color: scheme.onSurfaceVariant.withValues(alpha: 0.5),
+              onTap: widget.onBeginEdit,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: SingleChildScrollView(
+                  controller: _scrollController,
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: MaidKitSpace.xs,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (var i = 0; i < segments.length; i++) ...[
+                        if (i > 0)
+                          Icon(
+                            Symbols.chevron_right,
+                            size: 14,
+                            color: scheme.onSurfaceVariant.withValues(
+                              alpha: 0.5,
+                            ),
+                          ),
+                        _BreadcrumbSegmentButton(
+                          label: segments[i].label,
+                          isCurrent: i == segments.length - 1,
+                          textStyle: widget.textStyle,
+                          onTap: i == segments.length - 1
+                              ? widget.onBeginEdit
+                              : () => unawaited(
+                                  widget.onNavigate(segments[i].fullPath),
+                                ),
                         ),
-                      _BreadcrumbSegmentButton(
-                        label: segments[i].label,
-                        isCurrent: i == segments.length - 1,
-                        textStyle: textStyle,
-                        onTap: i == segments.length - 1
-                            ? onBeginEdit
-                            : () => unawaited(onNavigate(segments[i].fullPath)),
-                      ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -4254,7 +4271,7 @@ class _BreadcrumbPathBar extends StatelessWidget {
             message: 'fileManagerEditPath'.tr(),
             child: InkWell(
               borderRadius: BorderRadius.circular(MaidKitRadius.xs),
-              onTap: onBeginEdit,
+              onTap: widget.onBeginEdit,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                 child: Icon(
@@ -4352,8 +4369,13 @@ class _FilePane extends StatelessWidget {
     this.onGoForward,
     this.onSwitchServer,
     this.totalItems = 0,
+    this.showHidden = false,
     this.hiddenCount = 0,
     this.onToggleHidden,
+    this.isFavorite = false,
+    this.onToggleFavorite,
+    this.canCreateFolder = true,
+    this.onCreateFolder,
     this.selectedCount = 0,
     this.selectedBytes = 0,
     this.searchQuery = '',
@@ -4395,8 +4417,13 @@ class _FilePane extends StatelessWidget {
   final Future<void> Function(_FileDragData data) onAcceptDrop;
   final Widget child;
   final int totalItems;
+  final bool showHidden;
   final int hiddenCount;
   final VoidCallback? onToggleHidden;
+  final bool isFavorite;
+  final VoidCallback? onToggleFavorite;
+  final bool canCreateFolder;
+  final VoidCallback? onCreateFolder;
   final int selectedCount;
   final int selectedBytes;
   final String searchQuery;
@@ -4537,19 +4564,37 @@ class _FilePane extends StatelessWidget {
                           icon: Symbols.refresh,
                           onPressed: loading ? null : onRefresh,
                         ),
-                        if (onCopyPath != null ||
+                        if (onCreateFolder != null ||
+                            onToggleHidden != null ||
+                            onToggleFavorite != null ||
+                            onCopyPath != null ||
                             onOpenTerminal != null ||
                             onSwitchServer != null)
                           PopupMenuButton<_FilePaneAction>(
                             tooltip: 'commonMore'.tr(),
                             padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(
-                              minWidth: 30,
-                              minHeight: 30,
+                            iconSize: 17,
+                            style: IconButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              minimumSize: const Size(30, 30),
+                              fixedSize: const Size(30, 30),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              padding: EdgeInsets.zero,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(
+                                  MaidKitRadius.xs,
+                                ),
+                              ),
                             ),
                             icon: const Icon(Symbols.more_vert, size: 17),
                             onSelected: (action) {
                               switch (action) {
+                                case _FilePaneAction.createFolder:
+                                  onCreateFolder?.call();
+                                case _FilePaneAction.toggleHidden:
+                                  onToggleHidden?.call();
+                                case _FilePaneAction.toggleFavorite:
+                                  onToggleFavorite?.call();
                                 case _FilePaneAction.copyPath:
                                   onCopyPath?.call();
                                 case _FilePaneAction.openTerminal:
@@ -4558,50 +4603,115 @@ class _FilePane extends StatelessWidget {
                                   onSwitchServer?.call();
                               }
                             },
-                            itemBuilder: (context) => [
-                              if (onCopyPath != null)
-                                PopupMenuItem(
-                                  value: _FilePaneAction.copyPath,
-                                  child: ListTile(
-                                    dense: true,
-                                    leading: const Icon(
-                                      Symbols.content_copy,
-                                      size: 18,
-                                    ),
-                                    title: Text(
-                                      'fileManagerCopyRemotePath'.tr(),
-                                    ),
-                                  ),
-                                ),
-                              if (onOpenTerminal != null)
-                                PopupMenuItem(
-                                  value: _FilePaneAction.openTerminal,
-                                  child: ListTile(
-                                    dense: true,
-                                    leading: const Icon(
-                                      Symbols.terminal,
-                                      size: 18,
-                                    ),
-                                    title: Text(
-                                      'fileManagerOpenTerminalHere'.tr(),
+                            itemBuilder: (context) {
+                              final hasViewActions =
+                                  onToggleHidden != null ||
+                                  onToggleFavorite != null;
+                              final hasPaneActions =
+                                  onCopyPath != null ||
+                                  onOpenTerminal != null ||
+                                  onSwitchServer != null;
+                              return [
+                                if (onCreateFolder != null)
+                                  PopupMenuItem(
+                                    value: _FilePaneAction.createFolder,
+                                    enabled: canCreateFolder,
+                                    child: ListTile(
+                                      dense: true,
+                                      leading: const Icon(
+                                        Symbols.create_new_folder,
+                                        size: 18,
+                                      ),
+                                      title: Text(
+                                        'fileManagerCreateFolder'.tr(),
+                                      ),
                                     ),
                                   ),
-                                ),
-                              if (onSwitchServer != null)
-                                PopupMenuItem(
-                                  value: _FilePaneAction.switchServer,
-                                  child: ListTile(
-                                    dense: true,
-                                    leading: const Icon(
-                                      Symbols.swap_horiz,
-                                      size: 18,
-                                    ),
-                                    title: Text(
-                                      'fileManagerUseAnotherServer'.tr(),
+                                if (onCreateFolder != null &&
+                                    (hasViewActions || hasPaneActions))
+                                  const PopupMenuDivider(height: 8),
+                                if (onToggleHidden != null)
+                                  PopupMenuItem(
+                                    value: _FilePaneAction.toggleHidden,
+                                    child: ListTile(
+                                      dense: true,
+                                      leading: Icon(
+                                        showHidden
+                                            ? Symbols.visibility
+                                            : Symbols.visibility_off,
+                                        size: 18,
+                                      ),
+                                      title: Text(
+                                        showHidden
+                                            ? 'fileManagerHideHidden'.tr()
+                                            : 'fileManagerShowHidden'.tr(),
+                                      ),
                                     ),
                                   ),
-                                ),
-                            ],
+                                if (onToggleFavorite != null)
+                                  PopupMenuItem(
+                                    value: _FilePaneAction.toggleFavorite,
+                                    child: ListTile(
+                                      dense: true,
+                                      leading: Icon(
+                                        isFavorite
+                                            ? Symbols.star
+                                            : Symbols.star_border,
+                                        size: 18,
+                                      ),
+                                      title: Text(
+                                        isFavorite
+                                            ? 'fileManagerRemoveFavorite'.tr()
+                                            : 'fileManagerAddFavorite'.tr(),
+                                      ),
+                                    ),
+                                  ),
+                                if (hasViewActions && hasPaneActions)
+                                  const PopupMenuDivider(height: 8),
+                                if (onCopyPath != null)
+                                  PopupMenuItem(
+                                    value: _FilePaneAction.copyPath,
+                                    child: ListTile(
+                                      dense: true,
+                                      leading: const Icon(
+                                        Symbols.content_copy,
+                                        size: 18,
+                                      ),
+                                      title: Text(
+                                        'fileManagerCopyRemotePath'.tr(),
+                                      ),
+                                    ),
+                                  ),
+                                if (onOpenTerminal != null)
+                                  PopupMenuItem(
+                                    value: _FilePaneAction.openTerminal,
+                                    child: ListTile(
+                                      dense: true,
+                                      leading: const Icon(
+                                        Symbols.terminal,
+                                        size: 18,
+                                      ),
+                                      title: Text(
+                                        'fileManagerOpenTerminalHere'.tr(),
+                                      ),
+                                    ),
+                                  ),
+                                if (onSwitchServer != null)
+                                  PopupMenuItem(
+                                    value: _FilePaneAction.switchServer,
+                                    child: ListTile(
+                                      dense: true,
+                                      leading: const Icon(
+                                        Symbols.swap_horiz,
+                                        size: 18,
+                                      ),
+                                      title: Text(
+                                        'fileManagerUseAnotherServer'.tr(),
+                                      ),
+                                    ),
+                                  ),
+                              ];
+                            },
                           ),
                       ],
                     ),

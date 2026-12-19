@@ -216,10 +216,48 @@ void main() {
     expect(find.text('visible.txt'), findsOneWidget);
     expect(find.text('.env'), findsNothing);
 
+    await tester.tap(find.byIcon(Symbols.more_vert));
+    await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Symbols.visibility_off));
     await tester.pumpAndSettle();
 
     expect(find.text('.env'), findsOneWidget);
+  });
+
+  testWidgets('breadcrumb path is left-aligned and toolbar buttons match size', (
+    tester,
+  ) async {
+    final client = _FakeRemoteFileClient({
+      '/srv/solar-network': [_file('index.ts')],
+    });
+    await _pumpFileManager(
+      tester,
+      client: client,
+      initialPath: '/srv/solar-network',
+    );
+
+    // Breadcrumb segments sit near the left edge of the path bar, not pushed to
+    // the right.
+    final rootLeft = tester.getTopLeft(find.text('/')).dx;
+    final editLeft = tester.getTopLeft(find.byIcon(Symbols.edit)).dx;
+    expect(rootLeft, lessThan(editLeft - 400));
+
+    // Secondary actions live in the overflow menu, not the first-layer toolbar.
+    expect(find.byIcon(Symbols.visibility_off), findsNothing);
+    expect(find.byIcon(Symbols.star_border), findsNothing);
+    expect(find.byIcon(Symbols.create_new_folder), findsNothing);
+
+    // The overflow menu button matches the compact size of other toolbar icons.
+    final refreshButton = find.ancestor(
+      of: find.byIcon(Symbols.refresh),
+      matching: find.byType(IconButton),
+    );
+    final moreButton = find.ancestor(
+      of: find.byIcon(Symbols.more_vert),
+      matching: find.byType(IconButton),
+    );
+    expect(tester.getSize(moreButton), equals(tester.getSize(refreshButton)));
+    expect(tester.getSize(moreButton), equals(const Size(30, 30)));
   });
 
   testWidgets('column header sorts by size', (tester) async {
