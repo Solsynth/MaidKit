@@ -72,14 +72,21 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
     }
   }
 
-  void _syncSignature(List<Server> servers) {
+  void _syncSignature(List<Server> servers, List<SshSessionInfo> sshSessions) {
+    final connectedIds = {
+      for (final info in sshSessions)
+        if (info.status == SessionStatus.connected) info.serverId,
+    };
     final signature = servers
-        .map((s) => '${s.id}:${s.hasMaidCafeTerminalRoute}:${s.connectionType}')
+        .map(
+          (s) =>
+              '${s.id}:${s.hasMaidCafeTerminalRoute}:${s.connectionType}:${connectedIds.contains(s.id)}',
+        )
         .join(',');
     if (signature == _serverSignature) return;
     _serverSignature = signature;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_controller.scan(silent: true));
+      if (mounted) unawaited(_controller.scan(silent: true, force: true));
     });
   }
 
@@ -175,6 +182,7 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
 
   List<_MaidAgentMachine> _buildMachines({
     required List<Server> servers,
+    required Set<int> enabledServerIds,
     required List<MaidAgentSession> sessions,
     required Map<String, int> usage,
     required Map<String, MaidAgentMachineAgents> usedAgents,
@@ -193,13 +201,15 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
 
     final machines = <_MaidAgentMachine>[
       for (final server in servers)
-        if (server.connectionType != ServerConnectionType.serial.name)
+        if (server.connectionType != ServerConnectionType.serial.name &&
+            server.hasMaidCafeTerminalRoute &&
+            enabledServerIds.contains(server.id))
           _MaidAgentMachine(
             hostKey: 'server-${server.id}',
             name: server.name,
             subtitle: serverAddressLabel(server, hideAddresses: hideAddresses),
             icon: Symbols.dns,
-            connected: server.hasMaidCafeTerminalRoute,
+            connected: true,
             sessions: sessionsByHost['server-${server.id}'] ?? const [],
             useCount: usage['server-${server.id}'] ?? 0,
             usedAgents: rememberedFor('server-${server.id}'),
@@ -221,11 +231,14 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
     final workspace = ref.watch(maidAgentWorkspaceProvider);
     final servers =
         ref.watch(serversProvider).asData?.value ?? const <Server>[];
+    final sshSessions =
+        ref.watch(sessionsProvider).asData?.value ?? const <SshSessionInfo>[];
     final hideAddresses = ref.watch(hideServerAddressesProvider);
-    _syncSignature(servers);
+    _syncSignature(servers, sshSessions);
 
     final machines = _buildMachines(
       servers: servers,
+      enabledServerIds: workspace.enabledServerIds,
       sessions: workspace.sessions,
       usage: workspace.machineUsage,
       usedAgents: workspace.machineAgents,
@@ -325,7 +338,7 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
                       visualDensity: VisualDensity.compact,
                       onPressed: workspace.scanning
                           ? null
-                          : () => unawaited(_controller.scan()),
+                          : () => unawaited(_controller.scan(force: true)),
                       icon: workspace.scanning
                           ? const SizedBox(
                               width: 16,
@@ -346,6 +359,16 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
                       ),
                     ),
                   ),
+                for (final entry in workspace.hostErrors.entries)
+                  Padding(
+                    padding: const EdgeInsets.only(top: MaidKitSpace.xs),
+                    child: Text(
+                      '${entry.key}: ${entry.value}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.error,
+                      ),
+                    ),
+                  ),
                 const SizedBox(height: MaidKitSpace.xxl),
                 MaidKitSectionLabel(
                   'agentHostMachines'.tr(),
@@ -360,57 +383,71 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
                     ),
                   ),
                 ),
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final cards = [
-                      for (final machine in machines)
-                        _MachineQuickCard(
-                          machine: machine,
-                          onTap: () => _openQuickChat(machine.hostKey),
-                        ),
-                    ];
-                    if (constraints.maxWidth < 560) {
-                      return Column(
+                if (machines.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: MaidKitSpace.sm),
+                    child: MaidKitEmptyState(
+                      compact: true,
+                      icon: Symbols.dns,
+                      title: 'agentHostEmpty'.tr(),
+                      description: 'agentHostEmptyHint'.tr(),
+                    ),
+                  )
+                else
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final cards = [
+                        for (final machine in machines)
+                          _MachineQuickCard(
+                            machine: machine,
+                            onTap: () => _openQuickChat(machine.hostKey),
+                          ),
+                      ];
+                      if (constraints.maxWidth < 560) {
+                        return Column(
+                          children: [
+                            for (final card in cards)
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  bottom: MaidKitSpace.sm,
+                                ),
+                                child: card,
+                              ),
+                          ],
+                        );
+                      }
+                      return Wrap(
+                        spacing: MaidKitSpace.md,
+                        runSpacing: MaidKitSpace.md,
                         children: [
                           for (final card in cards)
-                            Padding(
-                              padding: const EdgeInsets.only(
-                                bottom: MaidKitSpace.sm,
-                              ),
+                            SizedBox(
+                              width:
+                                  (constraints.maxWidth - MaidKitSpace.md) / 2,
                               child: card,
                             ),
                         ],
                       );
-                    }
-                    return Wrap(
-                      spacing: MaidKitSpace.md,
-                      runSpacing: MaidKitSpace.md,
-                      children: [
-                        for (final card in cards)
-                          SizedBox(
-                            width: (constraints.maxWidth - MaidKitSpace.md) / 2,
-                            child: card,
-                          ),
-                      ],
-                    );
-                  },
-                ),
-                const SizedBox(height: MaidKitSpace.xxl),
-                MaidKitSectionLabel(
-                  'agentHostConversations'.tr(),
-                  padding: const EdgeInsets.only(
-                    left: MaidKitSpace.xs,
-                    bottom: MaidKitSpace.sm,
+                    },
                   ),
-                  trailing: Text(
-                    '${workspace.sessions.length}',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                      fontFamily: MaidKitFonts.mono,
+                if (machines.isNotEmpty || hasSessions || hasWorkspaces) ...[
+                  const SizedBox(height: MaidKitSpace.xxl),
+                  MaidKitSectionLabel(
+                    'agentHostConversations'.tr(),
+                    padding: const EdgeInsets.only(
+                      left: MaidKitSpace.xs,
+                      bottom: MaidKitSpace.sm,
+                    ),
+                    trailing: Text(
+                      '${workspace.sessions.length}',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        fontFamily: MaidKitFonts.mono,
+                      ),
                     ),
                   ),
-                ),
-                if (!hasSessions && !hasWorkspaces)
+                ],
+                if (machines.isNotEmpty && !hasSessions && !hasWorkspaces)
                   Padding(
                     padding: const EdgeInsets.only(top: MaidKitSpace.sm),
                     child: MaidKitEmptyState(
@@ -420,7 +457,7 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
                       description: 'agentHostEmptyDetail'.tr(),
                     ),
                   )
-                else ...[
+                else if (hasSessions || hasWorkspaces) ...[
                   const SizedBox(height: MaidKitSpace.sm),
                   if (hasSessions) ...[
                     TextField(
@@ -528,6 +565,10 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
                           hostName:
                               machines
                                   .where((m) => m.hostKey == hostKey)
+                                  .firstOrNull
+                                  ?.name ??
+                              servers
+                                  .where((s) => 'server-${s.id}' == hostKey)
                                   .firstOrNull
                                   ?.name ??
                               unpinnedByHost[hostKey]?.firstOrNull?.hostName ??

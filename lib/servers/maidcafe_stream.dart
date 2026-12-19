@@ -21,6 +21,10 @@ const maidCafeDefaultPort = 8747;
 /// Raised when the daemon rejects the metrics secret (HTTP 401).
 class MaidCafeUnauthorizedException implements Exception {
   const MaidCafeUnauthorizedException();
+
+  @override
+  String toString() =>
+      'MaidCafe daemon rejected the API secret (401 Unauthorized).';
 }
 
 /// Raised when the daemon answers a body-less 404 for a path this build calls:
@@ -1102,15 +1106,28 @@ class MaidCafeStreamSession {
     this._forward,
     this._dio,
     this._apiSecret,
-    this._baseUrl,
-  );
+    this._baseUrl, {
+    String? terminalSecret,
+    String? agentSecret,
+    String? filesSecret,
+  }) : _terminalSecret = _nonEmptySecret(terminalSecret),
+       _agentSecret = _nonEmptySecret(agentSecret),
+       _filesSecret = _nonEmptySecret(filesSecret);
 
   static const _remoteHost = '127.0.0.1';
+
+  static String? _nonEmptySecret(String? value) {
+    final trimmed = value?.trim();
+    return trimmed == null || trimmed.isEmpty ? null : trimmed;
+  }
 
   final SshConnectionManager _manager;
   final ActivePortForward? _forward;
   final Dio _dio;
   final String? _apiSecret;
+  final String? _terminalSecret;
+  final String? _agentSecret;
+  final String? _filesSecret;
   final String _baseUrl;
   var _closed = false;
   String? _version;
@@ -1119,6 +1136,15 @@ class MaidCafeStreamSession {
   _activeStreamSubscriptions = {};
 
   String? get apiSecret => _apiSecret;
+
+  /// Bearer secret for `/api/v1/agent/*`: matches the daemon's own precedence
+  /// (`[daemon.agent] secret`, then `[daemon.terminal] secret`, then
+  /// `metricsSecret`).
+  String? get agentSecret => _agentSecret ?? _terminalSecret ?? _apiSecret;
+
+  /// Bearer/HMAC secret for `/api/v1/files/*`: prefers `[daemon.files] secret`
+  /// when configured on the daemon, falling back to [apiSecret].
+  String? get filesSecret => _filesSecret ?? _apiSecret;
 
   /// The address this session speaks to: the stored endpoint, or the local
   /// port an SSH forward bound. Recorded so a read can name the route that
@@ -1139,6 +1165,9 @@ class MaidCafeStreamSession {
     required SshConnectionManager manager,
     required String baseUrl,
     String? apiSecret,
+    String? terminalSecret,
+    String? agentSecret,
+    String? filesSecret,
   }) async {
     final connection = MaidCafeStreamSession._(
       manager,
@@ -1146,6 +1175,9 @@ class MaidCafeStreamSession {
       _newDio(baseUrl, apiSecret),
       apiSecret,
       baseUrl,
+      terminalSecret: terminalSecret,
+      agentSecret: agentSecret,
+      filesSecret: filesSecret,
     );
     try {
       await connection.health();
@@ -1168,7 +1200,18 @@ class MaidCafeStreamSession {
     required Server server,
     required int port,
     String? apiSecret,
-  }) => _openWithSecret(manager, server, port, apiSecret);
+    String? terminalSecret,
+    String? agentSecret,
+    String? filesSecret,
+  }) => _openWithSecret(
+    manager,
+    server,
+    port,
+    apiSecret,
+    terminalSecret: terminalSecret,
+    agentSecret: agentSecret,
+    filesSecret: filesSecret,
+  );
 
   static Future<MaidCafeStreamSession> open({
     required SshConnectionManager manager,
@@ -1192,11 +1235,36 @@ class MaidCafeStreamSession {
     );
     Object? overrideError;
     if (override != null) {
+      String? overrideTerminalSecret;
+      String? overrideAgentSecret;
+      String? overrideFilesSecret;
+      if (manager.clientFor(server.id) != null) {
+        try {
+          final access = await readMaidCafeConfig(
+            manager: manager,
+            server: server,
+            sudoPassword: sudoPassword,
+          );
+          overrideTerminalSecret = _nonEmptySecret(access.terminalSecret);
+          overrideAgentSecret = _nonEmptySecret(
+            access.daemonConfig?.agent.secret,
+          );
+          overrideFilesSecret = _nonEmptySecret(
+            access.daemonConfig?.files.secret,
+          );
+        } catch (_) {
+          // Best-effort: direct endpoint still works with apiSecret when
+          // module-specific secrets are unset or SSH config read fails.
+        }
+      }
       try {
         final session = await openAt(
           manager: manager,
           baseUrl: override,
           apiSecret: apiSecret,
+          terminalSecret: overrideTerminalSecret,
+          agentSecret: overrideAgentSecret,
+          filesSecret: overrideFilesSecret,
         );
         maidCafeLog(
           'dialed $override for "${server.name}"; no port forward was opened',
@@ -1236,12 +1304,18 @@ class MaidCafeStreamSession {
     final resolvedPort = port ?? access.port ?? maidCafeDefaultPort;
     final primarySecret = apiSecret ?? access.apiSecret;
     final configSecret = access.apiSecret;
+    final terminalSecret = _nonEmptySecret(access.terminalSecret);
+    final agentSecret = _nonEmptySecret(access.daemonConfig?.agent.secret);
+    final filesSecret = _nonEmptySecret(access.daemonConfig?.files.secret);
     try {
       return await _openWithSecret(
         manager,
         server,
         resolvedPort,
         primarySecret,
+        terminalSecret: terminalSecret,
+        agentSecret: agentSecret,
+        filesSecret: filesSecret,
       );
     } on MaidCafeUnauthorizedException {
       if (configSecret == null || configSecret == primarySecret) {
@@ -1249,7 +1323,15 @@ class MaidCafeStreamSession {
       }
       // The stored secret is stale; the daemon accepts the one from its own
       // config file, so retry with that. The caller persists the winner.
-      return await _openWithSecret(manager, server, resolvedPort, configSecret);
+      return await _openWithSecret(
+        manager,
+        server,
+        resolvedPort,
+        configSecret,
+        terminalSecret: terminalSecret,
+        agentSecret: agentSecret,
+        filesSecret: filesSecret,
+      );
     }
   }
 
@@ -1257,8 +1339,11 @@ class MaidCafeStreamSession {
     SshConnectionManager manager,
     Server server,
     int resolvedPort,
-    String? resolvedSecret,
-  ) async {
+    String? resolvedSecret, {
+    String? terminalSecret,
+    String? agentSecret,
+    String? filesSecret,
+  }) async {
     Object? lastError;
     for (var attempt = 0; attempt < 3; attempt++) {
       ActivePortForward? forward;
@@ -1281,6 +1366,9 @@ class MaidCafeStreamSession {
           _newDio(forwardUrl, resolvedSecret),
           resolvedSecret,
           forwardUrl,
+          terminalSecret: terminalSecret,
+          agentSecret: agentSecret,
+          filesSecret: filesSecret,
         );
         await connection.health();
         return connection;
@@ -1533,12 +1621,21 @@ class MaidCafeStreamSession {
   // `MaidCafeRemoteFileClient` wraps this surface into the shape the file
   // manager, the editor and the file picker expect.
 
+  Map<String, String>? _filesAuthHeaders() {
+    final secret = filesSecret;
+    if (secret == null || secret == _apiSecret) return null;
+    return <String, String>{'Authorization': 'Bearer $secret'};
+  }
+
   /// The file roots this daemon serves, with their privilege policy.
-  Future<Map<String, dynamic>> fileRoots() => _get('/api/v1/files/roots');
+  Future<Map<String, dynamic>> fileRoots() =>
+      _get('/api/v1/files/roots', headers: _filesAuthHeaders());
 
   /// Lists one directory.
-  Future<Map<String, dynamic>> fileList(String path) =>
-      _get(_filePath('/api/v1/files/list', {'path': path}));
+  Future<Map<String, dynamic>> fileList(String path) => _get(
+    _filePath('/api/v1/files/list', {'path': path}),
+    headers: _filesAuthHeaders(),
+  );
 
   /// Reads one path's attributes. [follow] resolves a symbolic link to its
   /// target; without it the link itself is described.
@@ -1548,6 +1645,7 @@ class MaidCafeStreamSession {
           'path': path,
           'follow': follow ? 'true' : 'false',
         }),
+        headers: _filesAuthHeaders(),
       );
 
   /// Reads one window of a file as raw bytes.
@@ -1564,7 +1662,10 @@ class MaidCafeStreamSession {
           'offset': '$offset',
           if (limit != null && limit > 0) 'limit': '$limit',
         }),
-        options: Options(responseType: ResponseType.bytes),
+        options: Options(
+          responseType: ResponseType.bytes,
+          headers: _filesAuthHeaders(),
+        ),
       );
       final data = response.data;
       return data == null ? Uint8List(0) : Uint8List.fromList(data);
@@ -1587,7 +1688,10 @@ class MaidCafeStreamSession {
       await _dio.put<void>(
         _filePath('/api/v1/files/content', {'path': path}),
         data: bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
-        options: Options(contentType: 'application/octet-stream'),
+        options: Options(
+          contentType: 'application/octet-stream',
+          headers: _filesAuthHeaders(),
+        ),
       );
     } on DioException catch (error) {
       if (error.response?.statusCode == 401) {
@@ -1602,6 +1706,7 @@ class MaidCafeStreamSession {
       _postSigned(
         '/api/v1/files/mkdir',
         body: {'path': path, 'parents': parents},
+        secret: filesSecret,
       );
 
   /// Deletes one path, or the tree beneath it when [recursive] is set.
@@ -1614,11 +1719,15 @@ class MaidCafeStreamSession {
   }) => _postSigned(
     '/api/v1/files/delete',
     body: {'path': path, 'recursive': recursive},
+    secret: filesSecret,
   );
 
   /// Renames a path within one root.
-  Future<Map<String, dynamic>> fileMove(String from, String to) =>
-      _postSigned('/api/v1/files/move', body: {'from': from, 'to': to});
+  Future<Map<String, dynamic>> fileMove(String from, String to) => _postSigned(
+    '/api/v1/files/move',
+    body: {'from': from, 'to': to},
+    secret: filesSecret,
+  );
 
   /// Copies a file or a whole tree within one root.
   Future<Map<String, dynamic>> fileCopy(
@@ -1628,6 +1737,7 @@ class MaidCafeStreamSession {
   }) => _postSigned(
     '/api/v1/files/copy',
     body: {'from': from, 'to': to, 'overwrite': overwrite},
+    secret: filesSecret,
   );
 
   /// Builds a file-API request path with its query.
@@ -2009,16 +2119,19 @@ class MaidCafeStreamSession {
     String path, {
     Object? body,
     String? invokedBy,
+    String? secret,
   }) async {
     final payload = body == null ? '' : jsonEncode(body);
-    final secret = _apiSecret;
-    final signature = secret == null
+    final effectiveSecret = secret ?? _apiSecret;
+    final signature = effectiveSecret == null
         ? null
-        : await maidCafeHmacSignature(secret, utf8.encode(payload));
+        : await maidCafeHmacSignature(effectiveSecret, utf8.encode(payload));
     return _post(
       path,
       body: payload,
       headers: {
+        if (effectiveSecret != null && effectiveSecret != _apiSecret)
+          'Authorization': 'Bearer $effectiveSecret',
         'X-MaidCafe-Signature': ?signature,
         'X-MaidCafe-Invoked-By': ?invokedBy,
       },
@@ -2057,10 +2170,16 @@ class MaidCafeStreamSession {
     }
   }
 
-  Future<Map<String, dynamic>> _get(String path) async {
+  Future<Map<String, dynamic>> _get(
+    String path, {
+    Map<String, String>? headers,
+  }) async {
     _throwIfClosed();
     try {
-      final response = await _dio.get<Object?>(path);
+      final response = await _dio.get<Object?>(
+        path,
+        options: headers == null ? null : Options(headers: headers),
+      );
       return _responseMap(response);
     } on DioException catch (error) {
       if (error.response?.statusCode == 401) {

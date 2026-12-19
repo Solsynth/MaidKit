@@ -458,12 +458,14 @@ String buildMaidCafePrivScript(
   const helperPath = '/usr/local/libexec/maidkit-priv';
   const configPath = '/etc/maidkit/priv.toml';
 
-  // Installed through /dev/stdin, the same way action scripts are, so no
-  // temporary file exists for another account to race.
   final installHelper = helperBase64 == null
       ? ''
-      : "printf '%s' '$helperBase64' | base64 -d | "
-            'install -o root -g root -m 0755 /dev/stdin $helperPath';
+      : maidCafeInstallBase64Snippet(
+          encoded: helperBase64,
+          destination: helperPath,
+          group: 'root',
+          mode: '0755',
+        );
 
   // A caller that models none of the helper's grants says nothing about them,
   // and removing a grant this save did not create would revoke a feature the
@@ -501,7 +503,7 @@ if [ ! -x $helperPath ]; then
   echo "Reinstall the daemon bundle to get maidkit-priv, or declare no privileged ${privileged.isEmpty ? 'operations' : 'roots'}." >&2
   exit 1
 fi
-printf '%s' '$encodedToml' | base64 -d | install -o root -g root -m 0644 /dev/stdin $configPath
+${maidCafeInstallBase64Snippet(encoded: encodedToml, destination: configPath, group: 'root', mode: '0644')}
 # Refuse to install a grant file the helper cannot parse, so a typo here
 # surfaces during the install rather than as a failed write later.
 $helperPath --config $configPath fs profiles >/dev/null || {
@@ -521,6 +523,25 @@ visudo -cf "\$sudoers_tmp" >/dev/null 2>&1 || {
 install -o root -g root -m 0440 "\$sudoers_tmp" /etc/sudoers.d/maidkit-priv
 rm -f "\$sudoers_tmp"''';
 }
+
+/// Emits POSIX `sh` lines that decode base64 [encoded] into a private
+/// root-owned temp file and install it to [destination] with [owner], [group],
+/// and [mode].
+///
+/// Uses `mktemp` instead of `/dev/stdin` because some `install`
+/// implementations (e.g. Rust uutils-coreutils on Ubuntu 25.10+ and BusyBox)
+/// fail on `/dev/stdin` pipes with `install: No such file or directory`.
+String maidCafeInstallBase64Snippet({
+  required String encoded,
+  required String destination,
+  required String group,
+  required String mode,
+  String owner = 'root',
+}) =>
+    '''_tmp="\$(mktemp "\${TMPDIR:-/tmp}/maidcafe.XXXXXX")"
+printf '%s' '$encoded' | base64 -d > "\$_tmp"
+install -o $owner -g $group -m $mode "\$_tmp" $destination
+rm -f "\$_tmp"''';
 
 /// Quotes a TOML basic string, escaping the characters TOML treats specially.
 String _toml(String value) {

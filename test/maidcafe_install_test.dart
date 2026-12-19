@@ -39,8 +39,9 @@ String decodeMaidCafeConfigFromScript(String script) {
   if (install != null) {
     return utf8.decode(base64Decode(install.group(1)!));
   }
-  final update = RegExp(r'''printf '%s' '([^']+)' \| base64 -d \| install''')
-      .firstMatch(script);
+  final update = RegExp(
+    r'''printf '%s' '([^']+)' \| base64 -d > "\$_tmp"\ninstall -o root -g \S+ -m \S+ "\$_tmp" /etc/maidcafe/config(?:\.stdio)?\.toml''',
+  ).firstMatch(script);
   if (update != null) {
     return utf8.decode(base64Decode(update.group(1)!));
   }
@@ -50,8 +51,8 @@ String decodeMaidCafeConfigFromScript(String script) {
 /// Decodes the `<name>.toml` action fragment deployed by a generated script.
 String decodeFragmentFromScript(String script, String name) {
   final match = RegExp(
-    "printf '%s' '([^']+)' \\| base64 -d \\| "
-    r'install -o root -g \S+ -m \S+ /dev/stdin '
+    r'''printf '%s' '([^']+)' \| base64 -d > "\$_tmp"\n'''
+    r'''install -o root -g \S+ -m \S+ "\$_tmp" '''
     '/etc/maidcafe/actions/$name\\.toml',
   ).firstMatch(script);
   if (match == null) {
@@ -63,8 +64,8 @@ String decodeFragmentFromScript(String script, String name) {
 /// Decodes the `<kind>.toml` alarm fragment deployed by a generated script.
 String decodeAlarmFragmentFromScript(String script, String kind) {
   final match = RegExp(
-    "printf '%s' '([^']+)' \\| base64 -d \\| "
-    r'install -o root -g \S+ -m \S+ /dev/stdin '
+    r'''printf '%s' '([^']+)' \| base64 -d > "\$_tmp"\n'''
+    r'''install -o root -g \S+ -m \S+ "\$_tmp" '''
     '/etc/maidcafe/alarms/$kind\\.toml',
   ).firstMatch(script);
   if (match == null) {
@@ -77,8 +78,8 @@ String decodeAlarmFragmentFromScript(String script, String kind) {
 /// a test asserts on the grant file itself rather than on a comment near it.
 String decodePrivTomlFromScript(String script) {
   final match = RegExp(
-    r"printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d \| "
-    r'install -o root -g root -m 0644 /dev/stdin /etc/maidkit/priv\.toml',
+    r'''printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d > "\$_tmp"\n'''
+    r'''install -o root -g root -m 0644 "\$_tmp" /etc/maidkit/priv\.toml''',
   ).firstMatch(script);
   if (match == null) {
     fail('no embedded priv.toml found in generated script');
@@ -362,7 +363,8 @@ void main() {
         'managedComposes': ['myapp'],
       }),
     );
-    expect(script, contains('install -o root -g maidcafe -m 0660 /dev/stdin '));
+    expect(script, contains('install -o root -g maidcafe -m 0660 "\$_tmp" '));
+    expect(script, isNot(contains('/dev/stdin')));
     final match = RegExp("printf '%s' '([^']+)' \\| base64 -d")
         .firstMatch(script);
     if (match == null) {
@@ -420,7 +422,7 @@ void main() {
     expect(
       script,
       contains(
-        'install -o root -g maidcafe -m 0750 /dev/stdin '
+        'install -o root -g maidcafe -m 0750 "\$_tmp" '
         '/etc/maidcafe/actions/backup.sh',
       ),
     );
@@ -458,7 +460,7 @@ void main() {
       script,
       isNot(
         contains(
-          'install -o root -g maidcafe -m 0660 /dev/stdin '
+          'install -o root -g maidcafe -m 0660 "\$_tmp" '
           '/etc/maidcafe/config.toml',
         ),
       ),
@@ -776,8 +778,8 @@ command = "/bin/true"
     ], stdio: false);
 
     final deployed = RegExp(
-      r"printf '%s' '([^']+)' \| base64 -d \| "
-      r'install -o root -g maidcafe -m 0750 /dev/stdin '
+      r'''printf '%s' '([^']+)' \| base64 -d > "\$_tmp"\n'''
+      r'''install -o root -g maidcafe -m 0750 "\$_tmp" '''
       r'/etc/maidcafe/actions/backup\.sh',
     ).firstMatch(snippet);
     expect(deployed, isNotNull);
@@ -1070,11 +1072,11 @@ command = "/bin/true"
       // A profile file the helper cannot parse fails the install, not the first
       // write.
       expect(script, contains('fs profiles'));
-      // The helper binary is deployed through /dev/stdin, like action scripts.
+      // The helper binary is deployed through a private temp file, like action scripts.
       expect(
         script,
         contains(
-          'install -o root -g root -m 0755 /dev/stdin /usr/local/libexec/maidkit-priv',
+          'install -o root -g root -m 0755 "\$_tmp" /usr/local/libexec/maidkit-priv',
         ),
       );
       // The config it writes declares the root the helper was just granted.
@@ -1107,11 +1109,10 @@ command = "/bin/true"
       );
       expect(script, contains(r'rule_user="${SUDO_USER:-$(id -un)}"'));
       // No bundle for this platform, so the helper binary is not written — the
-      // installed one is left alone (the profile file still is, so /dev/stdin
-      // appears for that payload).
+      // installed one is left alone.
       expect(
         script,
-        isNot(contains('0755 /dev/stdin /usr/local/libexec/maidkit-priv')),
+        isNot(contains('0755 "\$_tmp" /usr/local/libexec/maidkit-priv')),
       );
       expect(script, contains('if [ ! -x /usr/local/libexec/maidkit-priv ]'));
     });
@@ -1340,7 +1341,8 @@ transport = "http"
         stdio: false,
         helperBase64: 'aGVscGVy',
       );
-      expect(helperOnly, isNot(contains('rm -f')));
+      expect(helperOnly, isNot(contains('rm -f /etc/sudoers.d/maidkit-priv')));
+      expect(helperOnly, isNot(contains('rm -f /etc/maidkit/priv.toml')));
       expect(helperOnly, contains('maidkit-priv'));
     });
 
@@ -1364,7 +1366,7 @@ transport = "http"
     /// be mistaken for the configuration.
     String syncConfig(String script) {
       final match = RegExp(
-        r'''printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d \| install -o root -g maidcafe -m 0660 /dev/stdin /etc/maidcafe/config.toml''',
+        r'''printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d > "\$_tmp"\ninstall -o root -g maidcafe -m 0660 "\$_tmp" /etc/maidcafe/config\.toml''',
       ).firstMatch(script);
       expect(match, isNotNull, reason: 'no embedded config');
       return utf8.decode(base64Decode(match!.group(1)!));
@@ -1422,11 +1424,11 @@ enabled = true
       // The config install line, not the first base64 payload in the script
       // (the profile file is embedded the same way).
       final profiles = script.indexOf(
-        'base64 -d | install -o root -g root -m 0644 /dev/stdin /etc/maidkit/priv.toml',
+        'install -o root -g root -m 0644 "\$_tmp" /etc/maidkit/priv.toml',
       );
       final rule = script.indexOf(r'/etc/sudoers.d/maidkit-priv');
       final config = script.indexOf(
-        'base64 -d | install -o root -g maidcafe -m 0660 /dev/stdin /etc/maidcafe/config.toml',
+        'install -o root -g maidcafe -m 0660 "\$_tmp" /etc/maidcafe/config.toml',
       );
       expect(profiles, greaterThan(-1));
       expect(rule, greaterThan(-1));

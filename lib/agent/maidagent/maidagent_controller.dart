@@ -19,6 +19,7 @@ class MaidAgentWorkspaceState {
     this.drafts = const [],
     this.sessions = const [],
     this.hostErrors = const {},
+    this.enabledServerIds = const {},
     this.scanning = false,
     this.scanError,
     this.machineUsage = const {},
@@ -32,6 +33,7 @@ class MaidAgentWorkspaceState {
   final List<MaidAgentDraft> drafts;
   final List<MaidAgentSession> sessions;
   final Map<String, String> hostErrors;
+  final Set<int> enabledServerIds;
   final bool scanning;
   final String? scanError;
   final Map<String, int> machineUsage;
@@ -89,6 +91,7 @@ class MaidAgentWorkspaceState {
     List<MaidAgentDraft>? drafts,
     List<MaidAgentSession>? sessions,
     Map<String, String>? hostErrors,
+    Set<int>? enabledServerIds,
     bool? scanning,
     String? scanError,
     bool clearScanError = false,
@@ -102,6 +105,7 @@ class MaidAgentWorkspaceState {
     drafts: drafts ?? this.drafts,
     sessions: sessions ?? this.sessions,
     hostErrors: hostErrors ?? this.hostErrors,
+    enabledServerIds: enabledServerIds ?? this.enabledServerIds,
     scanning: scanning ?? this.scanning,
     scanError: clearScanError ? null : (scanError ?? this.scanError),
     machineUsage: machineUsage ?? this.machineUsage,
@@ -123,6 +127,7 @@ class MaidAgentWorkspaceController extends Notifier<MaidAgentWorkspaceState> {
 
   Timer? _scanTimer;
   var _scanning = false;
+  var _pendingForceScan = false;
   var _draftSeq = 0;
   var _visibleViews = 0;
   var _started = false;
@@ -237,8 +242,11 @@ class MaidAgentWorkspaceController extends Notifier<MaidAgentWorkspaceState> {
     return true;
   }
 
-  Future<void> scan({bool silent = false}) async {
-    if (_scanning) return;
+  Future<void> scan({bool silent = false, bool force = false}) async {
+    if (_scanning) {
+      if (force) _pendingForceScan = true;
+      return;
+    }
     _scanning = true;
     if (!silent) {
       state = state.copyWith(scanning: true, clearScanError: true);
@@ -246,13 +254,14 @@ class MaidAgentWorkspaceController extends Notifier<MaidAgentWorkspaceState> {
     try {
       final servers =
           ref.read(serversProvider).asData?.value ?? const <Server>[];
-      final result = await service.scan(servers);
+      final result = await service.scan(servers, force: force);
       final liveIds = {for (final session in result.sessions) session.id};
       final commands = {...state.sessionCommands}
         ..removeWhere((id, _) => !liveIds.contains(id));
       state = state.copyWith(
         sessions: result.sessions,
         hostErrors: result.hostErrors,
+        enabledServerIds: result.enabledServerIds,
         scanning: false,
         clearScanError: true,
         sessionCommands: commands,
@@ -261,6 +270,10 @@ class MaidAgentWorkspaceController extends Notifier<MaidAgentWorkspaceState> {
       state = state.copyWith(scanning: false, scanError: '$error');
     } finally {
       _scanning = false;
+      if (_pendingForceScan) {
+        _pendingForceScan = false;
+        unawaited(scan(silent: true, force: true));
+      }
     }
   }
 

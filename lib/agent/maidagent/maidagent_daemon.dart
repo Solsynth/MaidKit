@@ -30,9 +30,9 @@ class MaidAgentDaemonClient {
         Dio(
           BaseOptions(
             baseUrl: session.baseUrl,
-            headers: session.apiSecret == null
+            headers: session.agentSecret == null
                 ? null
-                : {'Authorization': 'Bearer ${session.apiSecret}'},
+                : {'Authorization': 'Bearer ${session.agentSecret}'},
             validateStatus: _acceptHttpStatus,
             connectTimeout: const Duration(seconds: 3),
             sendTimeout: const Duration(seconds: 10),

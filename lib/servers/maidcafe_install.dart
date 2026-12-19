@@ -222,19 +222,23 @@ String buildMaidCafeActionScriptsScript(
         : '#!/bin/sh\n${action.script}';
     final encoded = base64Encode(utf8.encode(body));
     writes.add(
-      "printf '%s' '$encoded' | base64 -d | "
-      'install -o root -g ${stdio ? "root" : "maidcafe"} '
-      '-m ${stdio ? "0755" : "0750"} /dev/stdin '
-      '/etc/maidcafe/actions/${action.name}.sh',
+      maidCafeInstallBase64Snippet(
+        encoded: encoded,
+        destination: '/etc/maidcafe/actions/${action.name}.sh',
+        group: stdio ? 'root' : 'maidcafe',
+        mode: stdio ? '0755' : '0750',
+      ),
     );
     final fragment = base64Encode(
       utf8.encode(maidCafeActionFragments([action])[action.name]!),
     );
     writes.add(
-      "printf '%s' '$fragment' | base64 -d | "
-      'install -o root -g ${stdio ? "root" : "maidcafe"} '
-      '-m ${stdio ? "0644" : "0640"} /dev/stdin '
-      '/etc/maidcafe/actions/${action.name}.toml',
+      maidCafeInstallBase64Snippet(
+        encoded: fragment,
+        destination: '/etc/maidcafe/actions/${action.name}.toml',
+        group: stdio ? 'root' : 'maidcafe',
+        mode: stdio ? '0644' : '0640',
+      ),
     );
     names.add(action.name);
   }
@@ -654,8 +658,9 @@ Future<void> _installMaidCafeDaemon({
 /// in lockstep with the sudoers rule. `ExecReload` lets `systemctl reload`
 /// hot-reload the daemon (SIGHUP) instead of restarting it; the config API
 /// needs the daemon user to be able to write /etc/maidcafe.
-String _maidCafeSystemdUnit(List<String> runAsUsers) =>
-    '''
+String _maidCafeSystemdUnit(List<String> runAsUsers, {bool allowSudo = false}) {
+  final needsSudo = runAsUsers.isNotEmpty || allowSudo;
+  return '''
 [Unit]
 Description=MaidCafe daemon
 After=network-online.target
@@ -666,13 +671,49 @@ Group=maidcafe
 ExecStart=/usr/local/bin/maidcafe-daemon --config /etc/maidcafe/config.toml
 ExecReload=/bin/kill -HUP \$MAINPID
 Restart=on-failure
-${runAsUsers.isEmpty ? 'NoNewPrivileges=true' : '# NoNewPrivileges: actions run as another user through sudo'}
+${needsSudo ? '# NoNewPrivileges: disabled because the daemon delegates to sudo' : 'NoNewPrivileges=true'}
 ReadWritePaths=/etc/maidcafe
 PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target
 ''';
+}
+
+/// Builds the sudoers drop-in for `[daemon.agent] user`: allows the `maidcafe`
+/// service account to run coding-agent commands (with `SETENV:` for `PATH=...`)
+/// as [agentUser] without a password, or removes the rule when disabled.
+String buildMaidCafeAgentSudoersScript(
+  String agentUser, {
+  required bool enabled,
+  required bool stdio,
+}) {
+  final user = agentUser.trim();
+  if (!enabled || user.isEmpty || stdio) {
+    return 'rm -f /etc/sudoers.d/maidcafe-agent';
+  }
+  if (!_maidCafeActionUserPattern.hasMatch(user)) {
+    throw ArgumentError.value(
+      user,
+      'agent.user',
+      'must be a valid POSIX username',
+    );
+  }
+  return '''
+command -v visudo >/dev/null 2>&1 || {
+  echo "Running daemon.agent as another user requires visudo (sudo) on the host." >&2
+  exit 1
+}
+agent_sudoers_tmp="\$(mktemp "\${TMPDIR:-/tmp}/maidcafe-agent.XXXXXX")"
+printf '%s\\n' "maidcafe ALL=($user) NOPASSWD: SETENV: ALL" > "\$agent_sudoers_tmp"
+visudo -cf "\$agent_sudoers_tmp" >/dev/null 2>&1 || {
+  echo "MaidCafe rejected its agent sudoers rule; no changes were made." >&2
+  rm -f "\$agent_sudoers_tmp"
+  exit 1
+}
+install -o root -g root -m 0440 "\$agent_sudoers_tmp" /etc/sudoers.d/maidcafe-agent
+rm -f "\$agent_sudoers_tmp"''';
+}
 
 String buildMaidCafeDaemonInstallScript({
   required String daemonId,
@@ -1121,7 +1162,7 @@ String buildMaidCafeUploadsPatchScript({
   final installMode = stdio ? '0644' : '0660';
   final installGroup = stdio ? 'root' : 'maidcafe';
   return '''set -eu
-printf '%s' '$encodedConfig' | base64 -d | install -o root -g $installGroup -m $installMode /dev/stdin $configPath''';
+${maidCafeInstallBase64Snippet(encoded: encodedConfig, destination: configPath, group: installGroup, mode: installMode)}''';
 }
 
 /// Builds a root-owned MaidCafe save script: patches only the edited values
@@ -1348,7 +1389,7 @@ install -d -o root -g root -m 0755 /etc/maidcafe
 # configuration that declares a privileged root: the daemon validates its
 # helper at load and refuses to start without it.
 $privScript
-printf '%s' '$encodedConfig' | base64 -d | install -o root -g $installGroup -m $installMode /dev/stdin $configPath
+${maidCafeInstallBase64Snippet(encoded: encodedConfig, destination: configPath, group: installGroup, mode: installMode)}
 ${buildMaidCafeActionScriptsScript(actions, stdio: transport == 'stdio', runAsUsers: runAsUsers)}
 ${buildMaidCafeAlarmFragmentsScript(alarms, stdio: transport == 'stdio')}
 $serviceReconcile''';
@@ -1548,6 +1589,8 @@ String buildMaidCafeConfigFromModelScript({
     }
   }
   final runAsUsers = maidCafeActionRunAsUsers(actions);
+  final agentUser = config.agent.enabled ? config.agent.user.trim() : '';
+  final hasAgentSudo = agentUser.isNotEmpty && transport != 'stdio';
   final configPath = transport == 'stdio'
       ? '/etc/maidcafe/config.stdio.toml'
       : '/etc/maidcafe/config.toml';
@@ -1558,7 +1601,7 @@ String buildMaidCafeConfigFromModelScript({
       : '''
 unit_tmp="\$(mktemp "\${TMPDIR:-/tmp}/maidcafe-daemon.service.XXXXXX")"
 cat > "\$unit_tmp" <<'EOF'
-${_maidCafeSystemdUnit(runAsUsers)}
+${_maidCafeSystemdUnit(runAsUsers, allowSudo: hasAgentSudo)}
 EOF
 install -o root -g root -m 0644 "\$unit_tmp" /etc/systemd/system/maidcafe-daemon.service
 rm -f "\$unit_tmp"
@@ -1577,11 +1620,17 @@ systemctl restart maidcafe-daemon
     packages: packages,
     firewall: firewall,
   );
+  final agentSudoersScript = buildMaidCafeAgentSudoersScript(
+    agentUser,
+    enabled: config.agent.enabled,
+    stdio: transport == 'stdio',
+  );
   final encodedConfig = base64Encode(utf8.encode(patched));
   return '''set -eu
 install -d -o root -g root -m 0755 /etc/maidcafe
 $privScript
-printf '%s' '$encodedConfig' | base64 -d | install -o root -g $installGroup -m $installMode /dev/stdin $configPath
+$agentSudoersScript
+${maidCafeInstallBase64Snippet(encoded: encodedConfig, destination: configPath, group: installGroup, mode: installMode)}
 ${buildMaidCafeActionScriptsScript(actions, stdio: transport == 'stdio', runAsUsers: runAsUsers)}
 ${buildMaidCafeAlarmFragmentsScript(alarms, stdio: transport == 'stdio')}
 $serviceReconcile''';
@@ -1606,7 +1655,7 @@ String buildMaidCafeRawConfigScript({
       : 'systemctl reload maidcafe-daemon 2>/dev/null || systemctl restart maidcafe-daemon\n';
   return '''set -eu
 install -d -o root -g root -m 0755 /etc/maidcafe
-printf '%s' '$encoded' | base64 -d | install -o root -g $group -m $mode /dev/stdin $configPath
+${maidCafeInstallBase64Snippet(encoded: encoded, destination: configPath, group: group, mode: mode)}
 $apply''';
 }
 
@@ -2027,10 +2076,12 @@ String buildMaidCafeAlarmFragmentsScript(
       utf8.encode(maidCafeAlarmFragments([alarm])[slug]!),
     );
     writes.add(
-      "printf '%s' '$fragment' | base64 -d | "
-      'install -o root -g ${stdio ? "root" : "maidcafe"} '
-      '-m ${stdio ? "0644" : "0640"} /dev/stdin '
-      '/etc/maidcafe/alarms/$slug.toml',
+      maidCafeInstallBase64Snippet(
+        encoded: fragment,
+        destination: '/etc/maidcafe/alarms/$slug.toml',
+        group: stdio ? 'root' : 'maidcafe',
+        mode: stdio ? '0644' : '0640',
+      ),
     );
     slugs.add(slug);
   }

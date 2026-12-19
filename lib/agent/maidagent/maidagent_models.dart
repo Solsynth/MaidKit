@@ -826,10 +826,15 @@ class MaidAgentScanResult {
   const MaidAgentScanResult({
     required this.sessions,
     this.hostErrors = const {},
+    this.enabledServerIds = const {},
   });
 
   final List<MaidAgentSession> sessions;
   final Map<String, String> hostErrors;
+
+  /// Server IDs whose MaidCafe daemon answered `/api/v1/agent/health` with
+  /// `daemon.agent` enabled.
+  final Set<int> enabledServerIds;
 }
 
 /// One changed file in a session's working tree.

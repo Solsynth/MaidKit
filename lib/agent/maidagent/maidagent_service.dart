@@ -265,13 +265,16 @@ class MaidAgentService {
     _clients.clear();
   }
 
-  Future<MaidAgentDaemonClient?> _daemonClientFor(Server server) async {
+  Future<MaidAgentDaemonClient?> _daemonClientFor(
+    Server server, {
+    bool force = false,
+  }) async {
     if (!server.hasMaidCafeTerminalRoute) return null;
     if (!_retained.containsKey(server.id)) {
       _retained[server.id] = server;
       registry.retain(server);
     }
-    final session = await registry.sessionFor(server);
+    final session = await registry.sessionFor(server, force: force);
     if (session == null) return null;
     final cached = _clients[server.id];
     if (cached != null && identical(cached.$1, session)) return cached.$2;
@@ -282,21 +285,25 @@ class MaidAgentService {
   }
 
   /// Scans every server through its MaidCafe daemon route.
-  Future<MaidAgentScanResult> scan(List<Server> servers) async {
+  Future<MaidAgentScanResult> scan(
+    List<Server> servers, {
+    bool force = false,
+  }) async {
     retainServers(servers);
     final sessions = <MaidAgentSession>[];
     final errors = <String, String>{};
+    final enabledServerIds = <int>{};
 
     for (final server in servers) {
       if (server.connectionType == ServerConnectionType.serial.name) continue;
       if (!server.hasMaidCafeTerminalRoute) continue;
-      final client = await _daemonClientFor(server);
+      final client = await _daemonClientFor(server, force: force);
       if (client == null) continue;
       try {
         if (!await client.probe()) {
-          errors[server.name] = 'agentHostDaemonDisabled'.tr();
           continue;
         }
+        enabledServerIds.add(server.id);
         final daemonSessions = await client.sessions(
           serverId: server.id,
           hostName: server.name,
@@ -313,7 +320,11 @@ class MaidAgentService {
       final byTime = right.compareTo(left);
       return byTime != 0 ? byTime : a.title.compareTo(b.title);
     });
-    return MaidAgentScanResult(sessions: sessions, hostErrors: errors);
+    return MaidAgentScanResult(
+      sessions: sessions,
+      hostErrors: errors,
+      enabledServerIds: enabledServerIds,
+    );
   }
 
   /// Opens the SSE event stream for a daemon-backed session, falling back to

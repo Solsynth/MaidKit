@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:maid_kit/agent/maidagent/maidagent_daemon.dart';
 import 'package:maid_kit/containers/container_models.dart';
 import 'package:maid_kit/servers/maidcafe_service.dart';
 import 'package:maid_kit/servers/maidcafe_stream.dart';
@@ -937,6 +938,54 @@ cooldownSeconds = 60
           ),
         ),
       );
+    });
+  });
+
+  group('dedicated module secrets', () {
+    late _OpDaemon daemon;
+
+    setUp(() async {
+      daemon = _OpDaemon();
+      await daemon.start();
+    });
+
+    tearDown(() async => daemon.stop());
+
+    test('agent and files clients prefer module-specific secrets over metricsSecret', () async {
+      final session = await MaidCafeStreamSession.openAt(
+        manager: SshConnectionManager(() => throw UnimplementedError()),
+        baseUrl: daemon.baseUrl,
+        apiSecret: 'metrics-secret',
+        agentSecret: 'agent-secret',
+        filesSecret: 'files-secret',
+      );
+      addTearDown(session.close);
+
+      expect(session.apiSecret, 'metrics-secret');
+      expect(session.agentSecret, 'agent-secret');
+      expect(session.filesSecret, 'files-secret');
+
+      final agent = MaidAgentDaemonClient(session);
+      addTearDown(agent.close);
+      await agent.healthDetails();
+      expect(daemon.headers['authorization'], 'Bearer agent-secret');
+
+      await session.fileRoots();
+      expect(daemon.headers['authorization'], 'Bearer files-secret');
+    });
+
+    test('empty or omitted module secrets fall back to apiSecret', () async {
+      final session = await MaidCafeStreamSession.openAt(
+        manager: SshConnectionManager(() => throw UnimplementedError()),
+        baseUrl: daemon.baseUrl,
+        apiSecret: 'metrics-secret',
+        agentSecret: '   ',
+        filesSecret: '',
+      );
+      addTearDown(session.close);
+
+      expect(session.agentSecret, 'metrics-secret');
+      expect(session.filesSecret, 'metrics-secret');
     });
   });
 }
