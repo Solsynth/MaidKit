@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'package:maid_kit/servers/window_state_preferences.dart';
+import 'package:maid_kit/shared/presentation/tray_manager.dart';
 import 'package:maid_kit/theme.dart';
 
 /// Whether the app runs inside a native desktop window.
@@ -103,6 +104,17 @@ Future<void> closeMaidKitWindow({bool force = false}) async {
     const Duration(milliseconds: 750),
     onTimeout: () {},
   );
+  // Remove the tray icon before tearing down the window and engine; leaving
+  // the native tray handle registered during Windows process exit can show a
+  // hard error dialog.
+  try {
+    await MaidKitTrayService.instance.dispose().timeout(
+      const Duration(milliseconds: 750),
+      onTimeout: () {},
+    );
+  } catch (_) {
+    // Best-effort; the process is quitting anyway.
+  }
   await windowManager.destroy();
 }
 
@@ -198,9 +210,8 @@ class MaidKitTitleBar extends StatelessWidget {
                     left: usesNativeWindowButtons ? 0 : 12,
                   ),
                   child: DefaultTextStyle.merge(
-                    style: Theme.of(context).textTheme.labelLarge!.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
+                    style: Theme.of(context).textTheme.labelLarge!
+                        .copyWith(color: scheme.onSurfaceVariant),
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: title ?? const SizedBox.shrink(),

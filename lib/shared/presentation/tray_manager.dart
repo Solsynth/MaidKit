@@ -1,6 +1,7 @@
 // The legacy tray API is the 0.5.x-compatible bridge Solian also builds on;
 // the nativeapi rewrite has no global listener and different Linux quirks.
 // ignore_for_file: deprecated_member_use
+import 'dart:async';
 import 'dart:io';
 
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -65,6 +66,7 @@ class MaidKitTrayService {
   static final MaidKitTrayService instance = MaidKitTrayService._();
 
   bool _initialized = false;
+  TrayListener? _listener;
 
   /// Sets the icon and context menu and starts routing events to [listener].
   ///
@@ -74,6 +76,7 @@ class MaidKitTrayService {
   Future<void> initialize(TrayListener listener) async {
     if (!isMaidKitDesktop || _initialized) return;
     _initialized = true;
+    _listener = listener;
     await trayManager.setIcon(
       Platform.isWindows
           ? 'assets/icons/icon-padded.png'
@@ -92,13 +95,28 @@ class MaidKitTrayService {
     trayManager.addListener(listener);
   }
 
+  /// Removes the tray icon and listener before the process exits.
+  Future<void> dispose() async {
+    if (!isMaidKitDesktop || !_initialized) return;
+    _initialized = false;
+    final listener = _listener;
+    _listener = null;
+    if (listener != null) {
+      trayManager.removeListener(listener);
+    }
+    await trayManager.destroy();
+  }
+
   /// Runs the tray menu item the user picked.
   Future<void> handleAction(MenuItem item) async {
     switch (item.key) {
       case kMaidKitTrayShowWindow:
         await showMaidKitWindow();
       case kMaidKitTrayQuit:
-        await closeMaidKitWindow(force: true);
+        // Leave the native tray menu callback before removing the tray icon
+        // and closing the window; tearing them down re-entrantly can corrupt
+        // Windows shutdown.
+        Timer.run(() => unawaited(closeMaidKitWindow(force: true)));
     }
   }
 }
@@ -123,7 +141,7 @@ class MaidKitTrayListener with TrayListener {
 
   @override
   void onTrayMenuItemClick(MenuItem menuItem) {
-    MaidKitTrayService.instance.handleAction(menuItem);
+    unawaited(MaidKitTrayService.instance.handleAction(menuItem));
   }
 }
 
