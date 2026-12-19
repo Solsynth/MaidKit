@@ -121,6 +121,14 @@ class SshConnectionManager {
       StreamController<List<ActivePortForward>>.broadcast();
   final _states = <int, SshSessionInfo>{};
   final _portForwards = <String, _PortForwardingConnection>{};
+
+  /// MaidCafe-owned listeners shared by every consumer that needs the same
+  /// daemon target — statistics, tabs, agents and terminals each hold a lease
+  /// instead of opening their own listener, so the forwarding list shows one
+  /// tunnel per target rather than one per consumer.
+  final _managedForwardIds = <String, String>{};
+  final _managedForwardRefs = <String, int>{};
+  final _managedForwardOpens = <String, Future<ActivePortForward>>{};
   var _nextTerminalId = 0;
   var _nextPortForwardId = 0;
 
@@ -155,6 +163,128 @@ class SshConnectionManager {
         'SOCKS5 forwarding is only available in the local direction.',
       );
     }
+    if (owner == PortForwardOwner.maidCafe) {
+      return _acquireManagedPortForward(
+        server: server,
+        client: client,
+        direction: direction,
+        kind: kind,
+        bindHost: bindHost,
+        bindPort: bindPort,
+        targetHost: targetHost,
+        targetPort: targetPort,
+      );
+    }
+    return _openPortForward(
+      server: server,
+      client: client,
+      direction: direction,
+      kind: kind,
+      bindHost: bindHost,
+      bindPort: bindPort,
+      targetHost: targetHost,
+      targetPort: targetPort,
+      owner: owner,
+    );
+  }
+
+  String _managedForwardKey({
+    required Server server,
+    required PortForwardDirection direction,
+    required PortForwardKind kind,
+    required String bindHost,
+    required int bindPort,
+    required String targetHost,
+    required int targetPort,
+  }) => [
+    server.id,
+    direction.name,
+    kind.name,
+    bindHost,
+    bindPort,
+    targetHost,
+    targetPort,
+  ].join('|');
+
+  Future<ActivePortForward> _acquireManagedPortForward({
+    required Server server,
+    required SSHClient client,
+    required PortForwardDirection direction,
+    required PortForwardKind kind,
+    required String bindHost,
+    required int bindPort,
+    required String targetHost,
+    required int targetPort,
+  }) async {
+    final key = _managedForwardKey(
+      server: server,
+      direction: direction,
+      kind: kind,
+      bindHost: bindHost,
+      bindPort: bindPort,
+      targetHost: targetHost,
+      targetPort: targetPort,
+    );
+    while (true) {
+      final existingId = _managedForwardIds[key];
+      if (existingId != null) {
+        final existing = _portForwards[existingId];
+        if (existing != null) {
+          _managedForwardRefs[existingId] =
+              (_managedForwardRefs[existingId] ?? 1) + 1;
+          return existing.info;
+        }
+      }
+      final pending = _managedForwardOpens[key];
+      if (pending != null) {
+        try {
+          await pending;
+        } catch (_) {
+          // The opener failed; this caller retries with its own attempt.
+        }
+        continue;
+      }
+      final completer = Completer<ActivePortForward>();
+      _managedForwardOpens[key] = completer.future;
+      completer.future.ignore();
+      try {
+        final info = await _openPortForward(
+          server: server,
+          client: client,
+          direction: direction,
+          kind: kind,
+          bindHost: bindHost,
+          bindPort: bindPort,
+          targetHost: targetHost,
+          targetPort: targetPort,
+          owner: PortForwardOwner.maidCafe,
+        );
+        _managedForwardIds[key] = info.id;
+        _managedForwardRefs[info.id] = 1;
+        completer.complete(info);
+        return info;
+      } catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+        rethrow;
+      } finally {
+        if (identical(_managedForwardOpens[key], completer.future)) {
+          _managedForwardOpens.remove(key);
+        }
+      }
+    }
+  }
+
+  Future<ActivePortForward> _openPortForward({
+    required Server server,
+    required SSHClient client,
+    required PortForwardDirection direction,
+    required PortForwardKind kind,
+    required String bindHost,
+    required int bindPort,
+    required String targetHost,
+    required int targetPort,
+    required PortForwardOwner owner,
+  }) async {
     final id = 'forward-${_nextPortForwardId++}';
     var info = ActivePortForward(
       id: id,
@@ -210,9 +340,16 @@ class SshConnectionManager {
 
   Future<void> stopPortForward(String id) => _stopPortForward(id);
 
-  /// Stops a MaidCafe-owned forward during its owner session cleanup.
-  Future<void> stopManagedPortForward(String id) =>
-      _stopPortForward(id, allowManaged: true);
+  /// Releases one MaidCafe-owned consumer's lease on [id]. The listener closes
+  /// only when the last consumer releases it.
+  Future<void> stopManagedPortForward(String id) async {
+    final refs = _managedForwardRefs[id];
+    if (refs != null && refs > 1) {
+      _managedForwardRefs[id] = refs - 1;
+      return;
+    }
+    await _stopPortForward(id, allowManaged: true);
+  }
 
   Future<void> _stopPortForward(String id, {bool allowManaged = false}) async {
     final forward = _portForwards[id];
@@ -224,6 +361,8 @@ class SshConnectionManager {
       '(${forward.info.owner.name}) stopped',
     );
     _portForwards.remove(id);
+    _managedForwardRefs.remove(id);
+    _managedForwardIds.removeWhere((_, forwardId) => forwardId == id);
     await forward.close();
     _emitPortForwards();
   }
