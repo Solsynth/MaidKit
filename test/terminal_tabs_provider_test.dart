@@ -182,36 +182,46 @@ void main() {
     expect(state.selectedTabId, 'dashboard');
   });
 
-  test('opening the file manager from a terminal splits right in place', () {
+  test('a file manager never mounts into a terminal tab pane', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final notifier = container.read(terminalTabsProvider.notifier);
+    final terminal = TerminalTab(
+      id: 'terminal-1',
+      serverId: 1,
+      serverName: 'Server 1',
+      terminal: _RecordingTerminalAdapter(),
+      transport: TerminalTransport.ssh,
+    );
+    final base = WorkspaceTab(
+      id: terminal.id,
+      panes: {'pane-1': TabPane(id: 'pane-1', tab: terminal)},
+      layout: const SessionLayoutLeaf('pane-1'),
+      focusedPaneId: 'pane-1',
+    );
+    notifier.state = TerminalTabsState(tabs: [base], selectedTabId: base.id);
+    notifier.splitSelectedTab(SessionSplitAxis.horizontal);
+    final emptyPaneId = container
+        .read(terminalTabsProvider)
+        .tabs
+        .single
+        .focusedPaneId;
+
+    notifier.openFileManagement(const _ServerStub(), paneId: emptyPaneId);
+
+    final state = container.read(terminalTabsProvider);
+    expect(state.tabs, hasLength(2));
+    expect(state.tabs.first.panes[emptyPaneId]!.isEmpty, isTrue);
+    expect(state.tabs.last.focusedPane!.tab, isA<FileManagementTab>());
+    expect(state.selectedTabId, state.tabs.last.id);
+  });
+
+  test('the dashboard opens file management as a regular tab', () {
     final container = ProviderContainer();
     addTearDown(container.dispose);
     final notifier = container.read(terminalTabsProvider.notifier);
 
     notifier.openFileManagement(const _ServerStub());
-    final original = container.read(terminalTabsProvider).tabs.last;
-
-    notifier.openFileManagement(const _ServerStub(), splitRight: true);
-
-    final state = container.read(terminalTabsProvider);
-    expect(
-      state.tabs,
-      hasLength(2),
-      reason: 'the split joins the workspace tab, no third tab appears',
-    );
-    final split = state.tabs.last;
-    expect(split.id, original.id);
-    expect(split.panes, hasLength(2));
-    expect(split.focusedPane!.tab, isA<FileManagementTab>());
-    expect(split.layout.paneIds, containsAll(split.panes.keys));
-  });
-
-  test('a split-right file manager falls back to a tab on the dashboard', () {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    final notifier = container.read(terminalTabsProvider.notifier);
-
-    // The workspace starts on the dashboard, which never splits.
-    notifier.openFileManagement(const _ServerStub(), splitRight: true);
 
     final state = container.read(terminalTabsProvider);
     expect(state.tabs, hasLength(2));

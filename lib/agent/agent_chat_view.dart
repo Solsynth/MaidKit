@@ -1654,11 +1654,23 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
           appBar: AppBar(
             actions: [
               if (compact)
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [...selectors, historyButton, capabilitiesButton],
+                // AppBar lays actions out in a shrink-wrapped Row, which gives
+                // a scroll view unbounded width; cap it to the pane so a narrow
+                // sidebar scrolls the selectors instead of overflowing.
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: (constraints.maxWidth - 24).clamp(0.0, 400.0),
+                  ),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ...selectors,
+                        historyButton,
+                        capabilitiesButton,
+                      ],
+                    ),
                   ),
                 )
               else ...[

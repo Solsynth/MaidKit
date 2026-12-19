@@ -501,6 +501,23 @@ class TerminalTabsState {
     return null;
   }
 
+  /// The workspace tab that owns [paneId], when one is mounted.
+  WorkspaceTab? tabOwningPane(String paneId) {
+    for (final tab in tabs) {
+      if (tab.panes.containsKey(paneId)) return tab;
+    }
+    return null;
+  }
+
+  /// Whether [paneId] is a viewport of a tab that holds a terminal.
+  ///
+  /// Terminal tabs split only into more terminals: file transfer and the agent
+  /// live in the workspace sidebar instead of mixing into terminal panes.
+  bool paneIsInTerminalTab(String paneId) {
+    final tab = tabOwningPane(paneId);
+    return tab != null && tab.tabs.any((content) => content is TerminalTab);
+  }
+
   /// The pane [contentId] is mounted in, searched across every tab.
   String? paneIdForContent(String contentId) {
     for (final tab in tabs) {
@@ -1224,16 +1241,13 @@ class TerminalTabsNotifier extends Notifier<TerminalTabsState> {
 
   /// Opens [server]'s file manager.
   ///
-  /// A named [paneId] mounts into that pane. [splitRight] instead splits the
-  /// selected workspace tab to the right of its focused pane and mounts the
-  /// file manager in the new pane — what the terminal's context menu does so
-  /// the browser appears beside the terminal it was opened from. With neither,
-  /// a new workspace tab opens.
+  /// A named [paneId] mounts into that pane; otherwise a new workspace tab
+  /// opens. A terminal tab's pane never hosts it — file transfer lives in the
+  /// workspace sidebar.
   void openFileManagement(
     Server server, {
     String? initialPath,
     String? paneId,
-    bool splitRight = false,
   }) {
     // The file manager browses a server over SFTP or the MaidCafe daemon's
     // file API. A browser has no socket for the former, so it needs a daemon
@@ -1245,14 +1259,6 @@ class TerminalTabsNotifier extends Notifier<TerminalTabsState> {
       serverName: server.name,
       initialPath: initialPath ?? server.fileManagementInitialPath,
     );
-    final owner = splitRight && paneId == null ? state.selectedTab : null;
-    if (owner != null && canSplitTab(owner)) {
-      _insertTab(
-        tab,
-        targetPaneId: _splitTab(owner, SessionSplitAxis.horizontal),
-      );
-      return;
-    }
     _insertTab(tab, targetPaneId: paneId);
   }
 
@@ -2052,10 +2058,17 @@ class TerminalTabsNotifier extends Notifier<TerminalTabsState> {
 
   /// Mounts [tab] in an empty [targetPaneId] when one is named and still
   /// empty; otherwise it becomes a workspace tab of its own.
+  ///
+  /// A pane of a tab that already holds a terminal only takes terminals, so a
+  /// split terminal stays terminals instead of growing a file or agent viewport.
   void _insertTab(SessionTab tab, {String? targetPaneId}) {
     final owner = targetPaneId == null ? null : _tabOwningPane(targetPaneId);
     final pane = owner?.panes[targetPaneId];
-    if (owner != null && pane != null && pane.isEmpty) {
+    final mixedTerminalPane =
+        owner != null &&
+        tab is! TerminalTab &&
+        owner.tabs.any((content) => content is TerminalTab);
+    if (owner != null && pane != null && pane.isEmpty && !mixedTerminalPane) {
       state = TerminalTabsState(
         tabs: [
           for (final candidate in state.tabs)

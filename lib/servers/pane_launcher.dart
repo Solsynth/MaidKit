@@ -7,7 +7,9 @@ import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/shared/services/english_translations.dart';
 import 'package:maid_kit/theme.dart';
 import 'package:maid_kit/shared/presentation/search_field_suffix.dart';
+
 import 'server_providers.dart';
+import 'terminal_tabs_provider.dart';
 import 'workspace_actions.dart';
 
 /// What an empty pane shows: the workspace's command palette, inline.
@@ -118,6 +120,12 @@ class _PaneLauncherState extends ConsumerState<PaneLauncher> {
 
     // A browser has no SSH socket: only a host it can reach through a daemon
     // offers a terminal there, so rows it cannot run drop out entirely.
+    //
+    // Splits of a terminal tab stay terminals: file transfer and the agent live
+    // in the workspace sidebar, not beside a shell.
+    final terminalOnly =
+        widget.paneId != null &&
+        ref.watch(terminalTabsProvider).paneIsInTerminalTab(widget.paneId!);
     final entries = [
       for (final server in servers)
         ...serverActions(
@@ -127,12 +135,15 @@ class _PaneLauncherState extends ConsumerState<PaneLauncher> {
           server: server,
           hideAddresses: hideAddresses,
           paneId: widget.paneId,
+          includeFiles: !terminalOnly,
+          includeDetails: !terminalOnly,
         ),
-      ...workspaceDestinationActions(
-        ref: ref,
-        english: english,
-        paneId: widget.paneId,
-      ),
+      if (!terminalOnly)
+        ...workspaceDestinationActions(
+          ref: ref,
+          english: english,
+          paneId: widget.paneId,
+        ),
     ].where((entry) => entry.run != null && entry.matches(query)).toList();
     _entries = entries;
     if (_highlighted >= entries.length) _highlighted = 0;

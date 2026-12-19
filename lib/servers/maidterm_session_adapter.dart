@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:maidterm/maidterm.dart' as maidterm;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -10,6 +11,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'package:maid_kit/shared/presentation/app_context_menu.dart';
 import 'package:maid_kit/theme.dart';
+
 import 'maidcafe_push.dart';
 import 'terminal_color_scheme.dart';
 import 'terminal_session_adapter.dart';
@@ -366,7 +368,6 @@ class MaidTermSessionAdapter implements TerminalSessionAdapter {
     bool autofocus = false,
     bool readOnly = false,
     bool showCursor = true,
-    VoidCallback? onOpenFileManagement,
     bool? transparentBackground,
     TerminalColorScheme? colorScheme,
     FocusOnKeyEventCallback? onKeyEvent,
@@ -445,7 +446,6 @@ class MaidTermSessionAdapter implements TerminalSessionAdapter {
     if (readOnly) return terminal;
     return AppContextMenuRegion(
       menuBuilder: () => terminalContextMenu(
-        onOpenFileManagement: onOpenFileManagement,
         hasSelection: _controller.hasSelection,
         canPaste: true,
         onCopy: _copySelectionToClipboard,

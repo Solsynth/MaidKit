@@ -134,9 +134,9 @@ void main() {
 
     // A terminal opened before the change keeps this factory (and the
     // adapter created from it), so its reader must see the new mode.
-    final factory =
-        container.read(terminalSessionAdapterFactoryProvider)
-            as TerminalRendererFactory;
+    final factory = container.read(
+      terminalSessionAdapterFactoryProvider,
+    ) as TerminalRendererFactory;
     expect(factory.shortcutModeReader, isNotNull);
     expect(factory.shortcutModeReader!(), TerminalShortcutMode.plain);
 
@@ -474,20 +474,16 @@ void main() {
     expect(adapter.currentDirectory, '/tmp/project folder');
   });
 
-  test('terminal context menu exposes file management', () {
-    var opened = false;
+  test('terminal context menu stays clipboard-only', () {
     final menu = terminalContextMenu(
       hasSelection: false,
       canPaste: true,
       onCopy: () {},
       onPaste: () {},
       onSelectAll: () {},
-      onOpenFileManagement: () => opened = true,
     );
 
-    final action = menu.children.whereType<MenuAction>().last;
-    action.callback();
-    expect(opened, isTrue);
+    expect(menu.children.whereType<MenuAction>(), hasLength(3));
   });
 
   test('Ghostty adapter encodes cursor keys for the remote shell', () async {

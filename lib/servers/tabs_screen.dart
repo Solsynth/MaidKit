@@ -47,6 +47,7 @@ import 'terminal_session_adapter.dart';
 import 'terminal_sudo_hint.dart';
 import 'terminal_tabs_provider.dart';
 import 'workspace_shortcuts.dart';
+import 'workspace_sidebar.dart';
 
 /// Unified server workspace with dashboard, terminal, and file-management tabs.
 ///
@@ -64,6 +65,7 @@ class SessionsWorkspace extends ConsumerWidget {
     final tabs = ref.watch(terminalTabsProvider);
     final sessions = ref.watch(sessionsProvider);
     final servers = ref.watch(serversProvider);
+    final sidebar = ref.watch(workspaceSidebarProvider);
 
     return MaidKitAppScaffold(
       // The workspace paints edge to edge. The top inset is owned by the tab
@@ -73,26 +75,72 @@ class SessionsWorkspace extends ConsumerWidget {
       // screen bottom instead of leaving a dead band where the old navigation
       // bar used to be.
       useSafeArea: false,
-      body: tabs.isEmpty
-          ? const SafeArea(
-              top: true,
-              bottom: false,
-              // With no tab open there is nothing to mount into, so the same
-              // launcher opens a tab of its own.
-              child: PaneLauncher(paneId: null),
-            )
-          : Column(
-              children: [
-                _WorkspaceTabBar(tabs: tabs),
-                Expanded(
-                  child: _SessionLayoutView(
-                    tabs: tabs,
-                    servers: servers,
-                    sessions: sessions,
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final showSidebar =
+              sidebar.visible &&
+              constraints.maxWidth >= workspaceSidebarMinBreakpoint;
+          final sidebarWidth = (constraints.maxWidth * 0.30).clamp(
+            320.0,
+            380.0,
+          );
+          // The sidebar stays mounted while collapsed so its agent chat and
+          // file browser keep their state; offstage it takes no layout space.
+          final sidebarView = SizedBox(
+            width: showSidebar ? sidebarWidth : 0,
+            child: Offstage(
+              offstage: !showSidebar,
+              child: ExcludeFocus(
+                excluding: !showSidebar,
+                child: TickerMode(
+                  enabled: showSidebar,
+                  child: OverflowBox(
+                    alignment: Alignment.topLeft,
+                    minWidth: sidebarWidth,
+                    maxWidth: sidebarWidth,
+                    child: WorkspaceSidebar(width: sidebarWidth),
                   ),
                 ),
-              ],
+              ),
             ),
+          );
+          if (tabs.isEmpty) {
+            return Row(
+              children: [
+                const Expanded(
+                  child: SafeArea(
+                    top: true,
+                    bottom: false,
+                    // With no tab open there is nothing to mount into, so the
+                    // same launcher opens a tab of its own.
+                    child: PaneLauncher(paneId: null),
+                  ),
+                ),
+                sidebarView,
+              ],
+            );
+          }
+          return Column(
+            children: [
+              _WorkspaceTabBar(tabs: tabs),
+              Expanded(
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _SessionLayoutView(
+                        tabs: tabs,
+                        servers: servers,
+                        sessions: sessions,
+                      ),
+                    ),
+                    sidebarView,
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -103,61 +151,6 @@ SshSessionInfo? _sessionForTab(
 ) {
   if (tab == null) return null;
   return sessionForServer(sessions.asData?.value ?? const [], tab.serverId);
-}
-
-/// Opens the file management tab for [server]'s side.
-Future<void> _openFiles(
-  BuildContext context,
-  WidgetRef ref,
-  Server server, {
-  String? paneId,
-  String? initialPath,
-  bool splitRight = false,
-}) async {
-  // Reached from a terminal, so this path stays SSH-only; a browser has no
-  // socket to hold the SFTP session the file manager browses with.
-  if (kIsWeb) return;
-  if (server.connectionType != ServerConnectionType.ssh.name) return;
-  final manager = ref.read(connectionManagerProvider);
-  if (manager.clientFor(server.id) == null &&
-      !await connectForStatistics(context, ref, server)) {
-    return;
-  }
-  ref
-      .read(terminalTabsProvider.notifier)
-      .openFileManagement(
-        server,
-        initialPath: initialPath,
-        paneId: paneId,
-        splitRight: splitRight,
-      );
-}
-
-/// Opens the terminal's directory in the file manager beside it: the context
-/// menu's entry splits the workspace tab to the right instead of pushing yet
-/// another tab, so the browser and its shell share the view.
-Future<void> _openFilesForTerminal(
-  BuildContext context,
-  WidgetRef ref,
-  TerminalTab tab,
-) async {
-  final server = ref
-      .read(serversProvider)
-      .asData
-      ?.value
-      .where((item) => item.id == tab.serverId)
-      .firstOrNull;
-  if (server == null || !context.mounted) return;
-  // A right-click does not focus a pane, so anchor the split to the pane that
-  // actually holds this terminal before opening beside it.
-  ref.read(terminalTabsProvider.notifier).select(tab.id);
-  await _openFiles(
-    context,
-    ref,
-    server,
-    initialPath: tab.terminal.currentDirectory,
-    splitRight: true,
-  );
 }
 
 /// The pane arrangement of every workspace tab, with only the selected one
@@ -877,6 +870,11 @@ class _WorkspaceTabBar extends ConsumerWidget {
           // lets the others shrink to their icon, so the strip stays scannable
           // instead of hiding tabs behind a scroll.
           final compact = constraints.maxWidth < _tabTitleBreakpoint;
+          final sidebarVisible = ref.watch(
+            workspaceSidebarProvider.select((state) => state.visible),
+          );
+          final canShowSidebar =
+              constraints.maxWidth >= workspaceSidebarMinBreakpoint;
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -889,6 +887,27 @@ class _WorkspaceTabBar extends ConsumerWidget {
                     Expanded(
                       child: _WorkspaceTabStrip(tabs: tabs, compact: compact),
                     ),
+                    if (canShowSidebar)
+                      IconButton(
+                        tooltip:
+                            (sidebarVisible ? 'sidebarHide' : 'sidebarShow')
+                                .tr(),
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: _tabBarHeight,
+                          minHeight: _tabBarHeight,
+                        ),
+                        onPressed: () => ref
+                            .read(workspaceSidebarProvider.notifier)
+                            .toggleVisible(),
+                        icon: Icon(
+                          sidebarVisible
+                              ? Symbols.view_sidebar
+                              : Symbols.side_navigation,
+                          size: 20,
+                        ),
+                      ),
                     // Pane splitting lives in the command palette (Shift+Tab,
                     // or this button), which leaves the strip one scanning row
                     // of tabs plus the workspace's own notifications and
@@ -1091,10 +1110,8 @@ class _TabEntry extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final content = tab.tab;
-    final paneCount = tab.panes.length;
     final chip = _TabChip(
       tab: tab,
-      paneCount: paneCount,
       selected: selected,
       homeMode: homeMode,
       showTitle: showTitle,
@@ -1130,10 +1147,6 @@ class _TabEntry extends StatelessWidget {
                 _workspaceTabLabel(tab, homeMode),
                 style: theme.textTheme.labelMedium,
               ),
-              if (paneCount > 1) ...[
-                const SizedBox(width: 6),
-                _PaneCountBadge(count: paneCount),
-              ],
             ],
           ),
         ),
@@ -1183,43 +1196,9 @@ class _TabEntry extends StatelessWidget {
   }
 }
 
-/// How many panes a bar entry occupies, when that is more than one.
-class _PaneCountBadge extends StatelessWidget {
-  const _PaneCountBadge({required this.count});
-
-  final int count;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Tooltip(
-      message: 'sessionsPaneCountTooltip'.tr(args: ['$count']),
-      child: Container(
-        constraints: const BoxConstraints(minWidth: 16),
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-        decoration: BoxDecoration(
-          color: scheme.secondaryContainer,
-          borderRadius: BorderRadius.circular(MaidKitRadius.xs),
-        ),
-        child: Text(
-          '$count',
-          textAlign: TextAlign.center,
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: scheme.onSecondaryContainer,
-            fontWeight: FontWeight.w600,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _TabChip extends StatelessWidget {
   const _TabChip({
     required this.tab,
-    required this.paneCount,
     required this.selected,
     required this.homeMode,
     required this.showTitle,
@@ -1229,7 +1208,6 @@ class _TabChip extends StatelessWidget {
 
   /// The workspace tab this entry stands for.
   final WorkspaceTab tab;
-  final int paneCount;
   final bool selected;
   final HomeMode homeMode;
   final bool showTitle;
@@ -1327,12 +1305,6 @@ class _TabChip extends StatelessWidget {
                         ),
                       ),
                     ),
-                    // The count stays visible when the title collapses, so a
-                    // split tab is still identifiable on a narrow bar.
-                    if (paneCount > 1) ...[
-                      const SizedBox(width: 6),
-                      _PaneCountBadge(count: paneCount),
-                    ],
                     if (closeable) ...[
                       // The title gets its own air before the close affordance
                       // so the button never reads as punctuation on the name.
@@ -1609,8 +1581,6 @@ class _SessionTabBody extends ConsumerWidget {
             autofocus: autofocus,
             transparentBackground: transparent,
             colorScheme: colorScheme,
-            onOpenFileManagement: () =>
-                unawaited(_openFilesForTerminal(context, ref, terminalTab)),
             onKeyEvent: (_, event) {
               // Where Ctrl is the command modifier the renderer would encode
               // Ctrl+T as `^T` and keep it, so the new-tab chord has to be
@@ -1850,46 +1820,15 @@ String _tabLabel(SessionTab tab, [HomeMode homeMode = HomeMode.dashboard]) {
   return tab.serverName;
 }
 
-/// The workspace tab's title in the bar, naming its server session or split tools.
+/// The workspace tab's title in the bar, naming its active content.
+///
+/// A split tab reads as its focused document, not as a count of viewports:
+/// each tab entry is one document regardless of how many panes it shows.
 String _workspaceTabLabel(WorkspaceTab tab, HomeMode homeMode) {
   if (tab.panes.isEmpty) return 'sessionsNewTab'.tr();
-  if (tab.panes.length == 1) {
-    final content = tab.panes.values.first.tab;
-    return content == null
-        ? _emptyPaneLabel(tab)
-        : _tabLabel(content, homeMode);
-  }
-
-  // Split tab: check servers and tool combination
-  final serverNames = tab.panes.values
-      .map((p) => p.tab?.serverName)
-      .where((s) => s != null && s.isNotEmpty)
-      .toSet();
-
-  final hasTerminal = tab.panes.values.any((p) => p.tab is TerminalTab);
-  final hasFiles = tab.panes.values.any((p) => p.tab is FileManagementTab);
-  final hasEditor = tab.panes.values.any((p) => p.tab is FileEditorTab);
-
-  if (serverNames.length == 1) {
-    final server = serverNames.first!;
-    if (hasTerminal && hasFiles) {
-      return 'tabSplitTerminalSftp'.tr(args: [server]);
-    }
-    if (hasTerminal && hasEditor) {
-      return '$server (Terminal + Editor)';
-    }
-    return 'tabSplitWithCount'.tr(args: [server, '${tab.panes.length}']);
-  }
-
-  if (hasTerminal && hasFiles) {
-    return 'Terminal + SFTP';
-  }
-
   final active = tab.tab;
-  if (active != null) {
-    return _tabLabel(active, homeMode);
-  }
-  return 'sessionsNewPane'.tr();
+  if (active != null) return _tabLabel(active, homeMode);
+  return tab.panes.length == 1 ? _emptyPaneLabel(tab) : 'sessionsNewPane'.tr();
 }
 
 /// The bar label for a pane that has no content yet.

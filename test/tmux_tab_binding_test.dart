@@ -655,19 +655,32 @@ void main() {
   });
 
   test('a pane tmux does not own survives a layout change', () async {
-    // The terminal's context menu splits the file manager in beside it. tmux
-    // knows nothing about that pane, so a `%layout-change` used to treat it as
-    // a pane that went away and release it - the browser closed the moment it
-    // opened. Only panes mirroring this binding may be retired here.
+    // A restored workspace can still carry a non-terminal pane beside the tmux
+    // panes. tmux knows nothing about that pane, so a `%layout-change` must not
+    // treat it as a pane that went away and release it. Only panes mirroring
+    // this binding may be retired here.
     await mount(layout: _onePane);
     final tabId = container.read(terminalTabsProvider).selectedTab!.id;
     final notifier = container.read(terminalTabsProvider.notifier);
-    notifier.openFileManagement(_server(), splitRight: true);
-    await pumpEventQueue();
-    final withFiles = container.read(terminalTabsProvider).selectedTab!;
-    final filesPane = withFiles.panes.values.firstWhere(
-      (pane) => pane.tab is FileManagementTab,
+    final current = container.read(terminalTabsProvider).selectedTab!;
+    final filesPane = TabPane(
+      id: 'files-pane',
+      tab: FileManagementTab(
+        id: 'files-1',
+        serverId: _server().id,
+        serverName: _server().name,
+      ),
     );
+    final withFiles = current.copyWith(
+      panes: {...current.panes, filesPane.id: filesPane},
+      layout: attachBeside(
+        current.layout,
+        const SessionLayoutLeaf('files-pane'),
+        splitId: 'restored-split',
+      ),
+    );
+    notifier.state = TerminalTabsState(tabs: [withFiles], selectedTabId: tabId);
+    await pumpEventQueue();
     final filesPaneCount = withFiles.panes.length;
 
     // A window event re-projects the layout.
@@ -732,34 +745,31 @@ void main() {
     );
   });
 
-  test(
-    'a dropped channel keeps the tab, its panes, and its scrollback',
-    () async {
-      // tmux never said the session ended: the channel under the client went away
-      // mid-task. The work is still running on the host, so closing the tab
-      // would claim it was over and throw away a session the user can still
-      // attach to.
-      await mount(layout: _onePane);
-      final tabId = container.read(terminalTabsProvider).selectedTab!.id;
-      final paneIds = container
-          .read(terminalTabsProvider)
-          .selectedTab!
-          .layout
-          .paneIds;
-      await control.close();
-      await pumpEventQueue();
-      final tab = container.read(terminalTabsProvider).tabById(tabId);
-      expect(tab, isNotNull, reason: 'the tab stays where it was');
-      expect(tab!.layout.paneIds, paneIds);
-      expect(
-        container
-            .read(terminalTabsProvider.notifier)
-            .tmuxForTab(tabId)!
-            .transportLost,
-        isTrue,
-      );
-    },
-  );
+  test('a dropped channel keeps the tab, its panes, and its scrollback', () async {
+    // tmux never said the session ended: the channel under the client went away
+    // mid-task. The work is still running on the host, so closing the tab
+    // would claim it was over and throw away a session the user can still
+    // attach to.
+    await mount(layout: _onePane);
+    final tabId = container.read(terminalTabsProvider).selectedTab!.id;
+    final paneIds = container
+        .read(terminalTabsProvider)
+        .selectedTab!
+        .layout
+        .paneIds;
+    await control.close();
+    await pumpEventQueue();
+    final tab = container.read(terminalTabsProvider).tabById(tabId);
+    expect(tab, isNotNull, reason: 'the tab stays where it was');
+    expect(tab!.layout.paneIds, paneIds);
+    expect(
+      container
+          .read(terminalTabsProvider.notifier)
+          .tmuxForTab(tabId)!
+          .transportLost,
+      isTrue,
+    );
+  });
 
   test('a tmux exit drops the tab without a close guard', () async {
     await mount(layout: _onePane);

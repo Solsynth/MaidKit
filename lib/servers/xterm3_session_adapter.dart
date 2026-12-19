@@ -9,6 +9,7 @@ import 'package:xterm3/xterm.dart' as xterm;
 
 import 'package:maid_kit/shared/presentation/app_context_menu.dart';
 import 'package:maid_kit/theme.dart';
+
 import 'terminal_color_scheme.dart';
 import 'terminal_keyword_highlight.dart';
 import 'terminal_shortcut_mode.dart';
@@ -264,7 +265,6 @@ class Xterm3SessionAdapter implements TerminalSessionAdapter {
     bool autofocus = false,
     bool readOnly = false,
     bool showCursor = true,
-    VoidCallback? onOpenFileManagement,
     bool? transparentBackground,
     TerminalColorScheme? colorScheme,
     FocusOnKeyEventCallback? onKeyEvent,
@@ -307,7 +307,6 @@ class Xterm3SessionAdapter implements TerminalSessionAdapter {
 
     return AppContextMenuRegion(
       menuBuilder: () => terminalContextMenu(
-        onOpenFileManagement: onOpenFileManagement,
         hasSelection: _controller.selection != null,
         canPaste: true,
         onCopy: _copySelectionToClipboard,

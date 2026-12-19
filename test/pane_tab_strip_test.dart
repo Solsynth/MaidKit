@@ -40,9 +40,9 @@ void main() {
         .setMockMethodCallHandler(channel, (call) async {
           return Directory.systemTemp.path;
         });
-    final enMap =
-        jsonDecode(File('assets/translations/en-US.json').readAsStringSync())
-            as Map<String, dynamic>;
+    final enMap = jsonDecode(
+      File('assets/translations/en-US.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
     ez.Localization.load(
       const Locale('en', 'US'),
       translations: ez_tr.Translations(enMap),
@@ -253,7 +253,7 @@ void main() {
     expect(find.byTooltip('settingsCloudSignIn'.tr()), findsOneWidget);
   });
 
-  testWidgets('a split stays inside its tab and prints the pane count', (
+  testWidgets('a split stays inside its tab without a pane count title', (
     tester,
   ) async {
     await pumpWorkspace(tester, const Size(1200, 800));
@@ -268,9 +268,9 @@ void main() {
     notifier.splitSelectedTab(SessionSplitAxis.horizontal);
     await tester.pumpAndSettle();
 
-    // The bar still shows one entry for both viewports, with its count.
+    // The bar still shows one entry for both viewports, with no count badge.
     expect(chip('assets'), findsOneWidget);
-    expect(find.text('2'), findsOneWidget);
+    expect(find.text('2'), findsNothing);
     // The split added a viewport to the tab, not a second tab.
     expect(find.byType(MaidKitPanel).evaluate().length, panelsBefore + 1);
     final state = container.read(terminalTabsProvider);

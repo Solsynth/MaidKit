@@ -486,19 +486,21 @@ class _AgentComposerState extends State<AgentComposer> {
             ],
           ),
           const SizedBox(height: 4),
-          Row(
+          // A narrow sidebar gives this row less width than the reasoning pill
+          // and context meter need together, so they wrap instead of clipping.
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              const SizedBox(width: 4),
-              _ReasoningPill(
-                reasoning: widget.reasoning,
-                onChanged: widget.onReasoningChanged,
-              ),
-              if (widget.status case final status?) ...[
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Align(alignment: Alignment.centerRight, child: status),
+              Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: _ReasoningPill(
+                  reasoning: widget.reasoning,
+                  onChanged: widget.onReasoningChanged,
                 ),
-              ],
+              ),
+              ?widget.status,
             ],
           ),
         ],

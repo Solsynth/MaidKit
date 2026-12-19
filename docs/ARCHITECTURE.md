@@ -81,8 +81,9 @@ The workspace has one tab bar, not one per pane. A tab is a document that
 owns its panes: `WorkspaceTab` carries a `SessionLayout` tree, the panes it
 mounts (`TabPane`), and which pane has focus. Splitting adds a pane to the
 current tab rather than a second tab, so a split terminal keeps its one bar
-entry with a pane count and remembers its own divider ratio while other tabs
-open single-pane. The bar lists tabs left to right, so the workspace reads as
+entry (labelled by its focused document, never a pane count) and remembers its
+own divider ratio while other tabs open single-pane. The bar lists tabs left to
+right, so the workspace reads as
 one set of documents with several viewports rather than as several independent
 windows. On desktop that bar *is* the window title bar: the window is
 borderless, the bar occupies the native title bar row
@@ -133,13 +134,28 @@ A split always yields an empty pane: nothing is cloned, because a terminal and
 an agent chat own one live renderer and a second view of a page is the user's
 decision rather than a side effect of splitting. That pane shows
 `PaneLauncher` (`servers/pane_launcher.dart`) — the session-actions command
-palette inline, searchable, over everything a pane can mount: a terminal on any
-host, the file manager, a server detail page, each assets page, projects, an
-agent chat, the cloud console, settings and the dashboard. Every
-`TerminalTabsNotifier.open*` takes an optional `paneId`, so a pick mounts into
-that pane when one is named (with an id of its own, since one id is one view)
-and opens a workspace tab otherwise; the same launcher serves the no-tabs
-workspace.
+palette inline, searchable, over what a pane can mount: a terminal on any host,
+the file manager, a server detail page, each assets page, projects, an agent
+chat, the cloud console, settings and the dashboard. A terminal tab's splits
+stay terminals: `PaneLauncher` lists only terminal entries there and
+`TerminalTabsNotifier` refuses to mount non-terminal content into a pane that
+belongs to a tab holding a terminal, so file transfer and the agent cannot be
+mixed into a terminal tab. Every `TerminalTabsNotifier.open*` takes an optional
+`paneId`, so a pick mounts into that pane when one is named (with an id of its
+own, since one id is one view) and opens a workspace tab otherwise; the same
+launcher serves the no-tabs workspace.
+
+The workspace sidebar (`servers/workspace_sidebar.dart`) stays mounted across
+every tab and hosts the tools that do not belong inside a terminal split. Its
+File transfer section reuses `FileManagementTabView` from
+`file_management_tab.dart`; it has two server modes — auto follow, which tracks
+the server of the selected tab's terminal (remembering the last host across
+non-terminal tabs), and fixed, which pins one server from a dropdown. The
+Agent section reuses `AgentPage`/`AgentChatView`. The sidebar collapses from
+its own header or the tab bar toggle, stays mounted offstage so a chat or file
+browser keeps its state, and hides below 1024 logical pixels. A terminal's
+context menu is clipboard-only; it no longer opens a file manager beside the
+shell.
 
 The home dashboard (`canSplitTab`) never splits: it is the workspace's floor
 and fills the pane area it occupies. It is also the only tab that cannot be
