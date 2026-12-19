@@ -386,9 +386,9 @@ class _AgentComposerState extends State<AgentComposer> {
                                 'agentMentionNone'.tr(),
                                 style: Theme.of(context).textTheme.bodySmall
                                     ?.copyWith(
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.onSurfaceVariant,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
                                     ),
                               ),
                             )
@@ -416,6 +416,7 @@ class _AgentComposerState extends State<AgentComposer> {
                   keyboardType: TextInputType.multiline,
                   maxLines: 5,
                   minLines: 1,
+                  style: Theme.of(context).textTheme.bodyMedium,
                   onChanged: _handleChanged,
                   onTapOutside: (_) =>
                       FocusManager.instance.primaryFocus?.unfocus(),
@@ -423,6 +424,10 @@ class _AgentComposerState extends State<AgentComposer> {
                   decoration: InputDecoration(
                     hintText: 'agentPromptHint'.tr(),
                     hintMaxLines: 1,
+                    hintStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant
+                          .withValues(alpha: 0.75),
+                    ),
                     // The theme fills inputs and draws a rounded outline; the
                     // composer is the bar's own text, so every state of the
                     // field has to drop both rather than only the resting
@@ -851,8 +856,8 @@ class _ReasoningPill extends StatelessWidget {
                 '${'agentReasoningResetHint'.tr()}',
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: scheme.surface,
-          borderRadius: BorderRadius.circular(MaidKitRadius.pill),
+          color: scheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(MaidKitRadius.chip),
         ),
         child: Padding(
           padding: const EdgeInsets.all(2),
@@ -908,7 +913,7 @@ class _ReasoningChip extends StatelessWidget {
       button: true,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(MaidKitRadius.pill),
+        borderRadius: BorderRadius.circular(MaidKitRadius.xs),
         child: AnimatedContainer(
           duration: reduceMotion
               ? Duration.zero
@@ -917,7 +922,7 @@ class _ReasoningChip extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
           decoration: BoxDecoration(
             color: selected ? scheme.primaryContainer : Colors.transparent,
-            borderRadius: BorderRadius.circular(MaidKitRadius.pill),
+            borderRadius: BorderRadius.circular(MaidKitRadius.xs),
           ),
           child: Text(
             label,

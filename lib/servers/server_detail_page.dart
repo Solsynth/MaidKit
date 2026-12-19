@@ -17,6 +17,7 @@ import 'package:maid_kit/shared/presentation/empty_state.dart';
 import 'package:maid_kit/shared/presentation/island_section.dart';
 import 'package:maid_kit/shared/presentation/maidkit_alert.dart';
 import 'package:maid_kit/theme.dart';
+
 import 'activity_tab.dart';
 import 'maidcafe_server_tab.dart';
 import 'maidcafe_service.dart';
@@ -824,8 +825,8 @@ class _ServerSpecifications extends StatelessWidget {
     ].whereType<String>().where((part) => part.isNotEmpty).join(' · ');
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(MaidKitRadius.md),
       ),
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -1126,7 +1127,7 @@ class _InspectorTabsState extends State<_InspectorTabs> {
     ];
     final activeIsOverflow = overflow.contains(_activeTab);
     return Container(
-      color: scheme.surfaceContainerLowest,
+      color: scheme.surfaceContainerHigh,
       child: Row(
         children: [
           Expanded(
@@ -1440,7 +1441,7 @@ class _StatusChip extends StatelessWidget {
       _ => (
         'commonNotConnected'.tr(),
         scheme.onSurfaceVariant,
-        scheme.surfaceContainerHighest,
+        scheme.surfaceContainerHigh,
       ),
     };
     return Container(
@@ -1463,9 +1464,8 @@ class _StatusChip extends StatelessWidget {
           const SizedBox(width: 6),
           Text(
             label,
-            style: Theme.of(
-              context,
-            ).textTheme.labelMedium?.copyWith(color: color),
+            style: Theme.of(context).textTheme.labelMedium
+                ?.copyWith(color: color),
           ),
         ],
       ),
@@ -1753,7 +1753,7 @@ class _ProcessListState extends ConsumerState<_ProcessList> {
                 children: [
                   DecoratedBox(
                     decoration: BoxDecoration(
-                      color: scheme.surfaceContainerHighest,
+                      color: scheme.surfaceContainerHigh,
                     ),
                     child: _ProcessHeaderRow(
                       wide: wide,
@@ -1769,7 +1769,7 @@ class _ProcessListState extends ConsumerState<_ProcessList> {
                         decoration: BoxDecoration(
                           color: index.isOdd
                               ? scheme.surfaceContainerHigh.withValues(
-                                  alpha: 0.55,
+                                  alpha: 0.45,
                                 )
                               : Colors.transparent,
                         ),

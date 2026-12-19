@@ -6,6 +6,7 @@ import 'package:island_ui_foundation/island_ui_foundation.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:maid_kit/shared/presentation/island_section.dart';
 import 'package:maid_kit/theme.dart';
 
 import 'maidagent_completion.dart';
@@ -68,7 +69,6 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
   final _inputFocus = FocusNode(debugLabel: 'MaidAgent draft input');
   final _branch = TextEditingController();
   var _useWorktree = false;
-  var _composerFocused = false;
   List<MaidAgentFileEntry> _suggestions = const [];
   int _suggestionIndex = 0;
   Timer? _completeDebounce;
@@ -78,7 +78,6 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
   void initState() {
     super.initState();
     _syncControllersFromDraft();
-    _inputFocus.addListener(_onFocusChanged);
   }
 
   @override
@@ -94,11 +93,6 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
     }
   }
 
-  void _onFocusChanged() {
-    if (!mounted) return;
-    setState(() => _composerFocused = _inputFocus.hasFocus);
-  }
-
   void _syncControllersFromDraft() {
     _branch.text = widget.draft.worktreeBranch ?? '';
     _useWorktree = _branch.text.isNotEmpty;
@@ -106,7 +100,6 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
 
   @override
   void dispose() {
-    _inputFocus.removeListener(_onFocusChanged);
     _completeDebounce?.cancel();
     _input.dispose();
     _inputFocus.dispose();
@@ -443,7 +436,6 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
                                     ? Symbols.terminal
                                     : _providerIcon(selectedKind),
                                 size: 18,
-                                fill: 1,
                                 color: selectedKind == null
                                     ? scheme.onSurfaceVariant
                                     : scheme.primary,
@@ -507,7 +499,6 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
                                             'draft-refresh-icon',
                                           ),
                                           size: 18,
-                                          fill: 1,
                                           color: scheme.onSurfaceVariant,
                                         ),
                                 ),
@@ -519,28 +510,13 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
                           const SizedBox(height: MaidKitSpace.md),
                           TextField(
                             controller: _branch,
-                            decoration: InputDecoration(
+                            decoration: const InputDecoration(
                               isDense: true,
-                              prefixIcon: const Icon(
-                                Symbols.account_tree,
-                                size: 16,
-                              ),
+                              prefixIcon: Icon(Symbols.account_tree, size: 16),
                               hintText: 'agent/branch-name',
-                              filled: true,
-                              fillColor: scheme.surfaceContainerHigh.withValues(
-                                alpha: 0.7,
-                              ),
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: MaidKitSpace.sm,
+                              contentPadding: EdgeInsets.symmetric(
+                                horizontal: MaidKitSpace.md,
                                 vertical: MaidKitSpace.sm,
-                              ),
-                              border: const OutlineInputBorder(
-                                borderRadius: MaidKitRadius.inputRadius,
-                                borderSide: BorderSide.none,
-                              ),
-                              enabledBorder: const OutlineInputBorder(
-                                borderRadius: MaidKitRadius.inputRadius,
-                                borderSide: BorderSide.none,
                               ),
                             ),
                             onChanged: (value) {
@@ -564,22 +540,9 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
                           const SizedBox(height: MaidKitSpace.xs),
                         ],
 
-                        // Unified tonal composer card (borderless unless focused)
-                        AnimatedContainer(
-                          duration: const Duration(milliseconds: 120),
-                          decoration: BoxDecoration(
-                            color: scheme.surfaceContainerHigh.withValues(
-                              alpha: 0.7,
-                            ),
-                            borderRadius: MaidKitRadius.inputRadius,
-                            border: _composerFocused
-                                ? Border.all(
-                                    color: scheme.primary.withValues(
-                                      alpha: 0.6,
-                                    ),
-                                  )
-                                : null,
-                          ),
+                        // Unified borderless tonal composer card
+                        MaidKitTonalSurface(
+                          borderRadius: MaidKitRadius.cardRadius,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
@@ -1276,27 +1239,42 @@ class _MaidAgentModelPickerSheetState
                   )
                 : ListView(
                     padding: const EdgeInsets.fromLTRB(
-                      MaidKitSpace.md,
+                      MaidKitSpace.xl,
                       0,
-                      MaidKitSpace.md,
+                      MaidKitSpace.xl,
                       MaidKitSpace.xxl,
                     ),
                     children: [
-                      _ModelRow(
-                        title: 'default',
-                        subtitle: caps?.defaultModel != null
-                            ? '${'agentHostCliDefault'.tr()} (${caps!.defaultModel})'
-                            : 'agentHostCliDefault'.tr(),
-                        selected: widget.currentModel == 'default',
-                        onTap: () => Navigator.of(context).pop('default'),
+                      MaidKitSegmentedList(
+                        children: [
+                          _ModelRow(
+                            title: 'default',
+                            subtitle: caps?.defaultModel != null
+                                ? '${'agentHostCliDefault'.tr()} (${caps!.defaultModel})'
+                                : 'agentHostCliDefault'.tr(),
+                            selected: widget.currentModel == 'default',
+                            onTap: () => Navigator.of(context).pop('default'),
+                          ),
+                          if (canUseCustom)
+                            _ModelRow(
+                              title: _query.trim(),
+                              subtitle: 'agentHostUseCustomModel'.tr(),
+                              selected: widget.currentModel == _query.trim(),
+                              onTap: () =>
+                                  Navigator.of(context).pop(_query.trim()),
+                            ),
+                          for (final model in filtered)
+                            _ModelRow(
+                              title: model.label,
+                              subtitle: model.label == model.id
+                                  ? (model.provider ?? '')
+                                  : model.id,
+                              efforts: model.reasoningEfforts,
+                              selected: widget.currentModel == model.id,
+                              onTap: () => Navigator.of(context).pop(model.id),
+                            ),
+                        ],
                       ),
-                      if (canUseCustom)
-                        _ModelRow(
-                          title: _query.trim(),
-                          subtitle: 'agentHostUseCustomModel'.tr(),
-                          selected: widget.currentModel == _query.trim(),
-                          onTap: () => Navigator.of(context).pop(_query.trim()),
-                        ),
                       if (filtered.isEmpty && !canUseCustom)
                         Padding(
                           padding: const EdgeInsets.symmetric(
@@ -1309,16 +1287,6 @@ class _MaidAgentModelPickerSheetState
                               color: scheme.onSurfaceVariant,
                             ),
                           ),
-                        ),
-                      for (final model in filtered)
-                        _ModelRow(
-                          title: model.label,
-                          subtitle: model.label == model.id
-                              ? (model.provider ?? '')
-                              : model.id,
-                          efforts: model.reasoningEfforts,
-                          selected: widget.currentModel == model.id,
-                          onTap: () => Navigator.of(context).pop(model.id),
                         ),
                     ],
                   ),
@@ -1440,7 +1408,7 @@ class _ToolbarPillButton extends StatelessWidget {
         ? scheme.secondaryContainer
         : highlighted
         ? scheme.primaryContainer.withValues(alpha: 0.6)
-        : scheme.surface;
+        : scheme.surfaceContainerHigh;
     final fg = active
         ? scheme.onSecondaryContainer
         : highlighted
@@ -1454,7 +1422,7 @@ class _ToolbarPillButton extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(MaidKitRadius.pill),
+        borderRadius: BorderRadius.circular(MaidKitRadius.chip),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1474,7 +1442,6 @@ class _ToolbarPillButton extends StatelessWidget {
                     icon,
                     key: const ValueKey('draft-pill-icon'),
                     size: 16,
-                    fill: 1,
                     color: fg,
                   ),
           ),
@@ -1501,7 +1468,6 @@ class _ToolbarPillButton extends StatelessWidget {
             Icon(
               Symbols.keyboard_arrow_down,
               size: 16,
-              fill: 1,
               color: fg.withValues(alpha: 0.75),
             ),
           ],
@@ -1511,7 +1477,7 @@ class _ToolbarPillButton extends StatelessWidget {
 
     if (onTap == null) return content;
     return InkWell(
-      borderRadius: BorderRadius.circular(MaidKitRadius.pill),
+      borderRadius: BorderRadius.circular(MaidKitRadius.chip),
       onTap: onTap,
       child: content,
     );

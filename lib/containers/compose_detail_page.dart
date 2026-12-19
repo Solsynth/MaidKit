@@ -21,8 +21,10 @@ import 'package:maid_kit/servers/tab_visibility.dart';
 import 'package:maid_kit/shared/presentation/ansi_log_view.dart';
 import 'package:maid_kit/shared/presentation/empty_state.dart';
 import 'package:maid_kit/shared/presentation/icon_label_tab.dart';
+import 'package:maid_kit/shared/presentation/island_section.dart';
 import 'package:maid_kit/shared/presentation/tab_navigator.dart';
 import 'package:maid_kit/theme.dart';
+
 import 'compose_project_actions.dart';
 import 'container_detail_page.dart';
 import 'container_list_tile.dart';
@@ -723,22 +725,12 @@ class _PanelSurface extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry? padding;
 
-  static const _radius = BorderRadius.all(Radius.circular(MaidKitRadius.md));
-
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return ClipRRect(
-      borderRadius: _radius,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: Theme.of(context).cardTheme.color ?? scheme.surfaceContainer,
-          borderRadius: _radius,
-        ),
-        child: padding == null
-            ? child
-            : Padding(padding: padding!, child: child),
-      ),
+    return MaidKitTonalSurface(
+      padding: padding,
+      borderRadius: MaidKitRadius.cardRadius,
+      child: child,
     );
   }
 }

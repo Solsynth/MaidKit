@@ -75,7 +75,8 @@ class MaidKitSegmentedList extends StatelessWidget {
 
 /// Lazy-list counterpart to [MaidKitSegmentedList] for `ListView.separated` /
 /// `ListView.builder`: gives each row Island's 16 dp outer / 4 dp inner corner
-/// geometry on the pane's card surface (`surfaceContainerHigh` when focused).
+/// geometry on the enclosing surface's card tier (`surfaceContainer` on a page,
+/// `surfaceContainerHigh` inside a [MaidKitTonalSurface]).
 class MaidKitSegmentedListItem extends StatelessWidget {
   const MaidKitSegmentedListItem({
     super.key,
@@ -94,9 +95,7 @@ class MaidKitSegmentedListItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tileColor =
-        color ??
-        theme.cardTheme.color ??
-        theme.colorScheme.surfaceContainerHigh;
+        color ?? theme.cardTheme.color ?? theme.colorScheme.surfaceContainer;
     const outer = Radius.circular(MaidKitRadius.lg);
     const inner = Radius.circular(MaidKitRadius.xs);
     final shape = RoundedRectangleBorder(
@@ -115,12 +114,31 @@ class MaidKitSegmentedListItem extends StatelessWidget {
   }
 }
 
+/// Returns the next tonal surface tier above [current] in [scheme]'s container
+/// ramp so nested cards, segmented lists, inputs and chips never paint the same
+/// tone as the surface they sit on.
+Color nextSurfaceContainer(ColorScheme scheme, Color current) {
+  if (current == scheme.surfaceContainerLowest) {
+    return scheme.surfaceContainerLow;
+  }
+  if (current == scheme.surfaceContainerLow) {
+    return scheme.surfaceContainer;
+  }
+  if (current == scheme.surfaceContainer) {
+    return scheme.surfaceContainerHigh;
+  }
+  return scheme.surfaceContainerHighest;
+}
+
 /// Borderless tonal surface for grouped non-list content (overview panels,
 /// inspector blocks, code previews, summaries).
 ///
 /// Uses a real [Material] rather than a [DecoratedBox] so ink ripples from
 /// child buttons and tiles paint cleanly on the fill, matching Island's
-/// "tone over outlines" rule.
+/// "tone over outlines" rule. Also steps `cardTheme.color` (and input/chip
+/// fills when they would otherwise collide) one tier up in the container ramp
+/// so nested cards, segmented lists, and controls inside this surface keep a
+/// crisp edge against it.
 class MaidKitTonalSurface extends StatelessWidget {
   const MaidKitTonalSurface({
     super.key,
@@ -138,14 +156,34 @@ class MaidKitTonalSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final surfaceColor =
-        color ?? theme.cardTheme.color ?? theme.colorScheme.surfaceContainer;
-    return Material(
-      color: surfaceColor,
-      surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: borderRadius),
-      clipBehavior: Clip.antiAlias,
-      child: padding == null ? child : Padding(padding: padding!, child: child),
+        color ?? theme.cardTheme.color ?? scheme.surfaceContainer;
+    final nestedColor = nextSurfaceContainer(scheme, surfaceColor);
+    final inputFill = theme.inputDecorationTheme.fillColor == surfaceColor
+        ? nestedColor
+        : theme.inputDecorationTheme.fillColor;
+    final chipBg = theme.chipTheme.backgroundColor == surfaceColor
+        ? nestedColor
+        : theme.chipTheme.backgroundColor;
+    final content = padding == null
+        ? child
+        : Padding(padding: padding!, child: child);
+    return Theme(
+      data: theme.copyWith(
+        cardTheme: theme.cardTheme.copyWith(color: nestedColor),
+        inputDecorationTheme: theme.inputDecorationTheme.copyWith(
+          fillColor: inputFill,
+        ),
+        chipTheme: theme.chipTheme.copyWith(backgroundColor: chipBg),
+      ),
+      child: Material(
+        color: surfaceColor,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: borderRadius),
+        clipBehavior: Clip.antiAlias,
+        child: content,
+      ),
     );
   }
 }

@@ -49,28 +49,25 @@ class ContainerListToolbar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(color: scheme.surfaceContainerLowest),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                summary.join(' · '),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 12, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              summary.join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: scheme.onSurfaceVariant,
               ),
             ),
-            const SizedBox(width: 12),
-            ContainerSourceStamp(source: source, pollInterval: pollInterval),
-            const SizedBox(width: 8),
-            ...actions,
-          ],
-        ),
+          ),
+          const SizedBox(width: 12),
+          ContainerSourceStamp(source: source, pollInterval: pollInterval),
+          const SizedBox(width: 8),
+          ...actions,
+        ],
       ),
     );
   }
@@ -263,9 +260,8 @@ class ContainerGroup extends StatelessWidget {
                         trailing,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: containerMono(
-                          theme,
-                        ).copyWith(color: scheme.onSurfaceVariant),
+                        style: containerMono(theme)
+                            .copyWith(color: scheme.onSurfaceVariant),
                       ),
                     ),
                   ),
@@ -301,9 +297,8 @@ class ContainerSpecLine extends StatelessWidget {
       parts.join(' · '),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: containerMono(
-        theme,
-      ).copyWith(color: theme.colorScheme.onSurfaceVariant),
+      style: containerMono(theme)
+          .copyWith(color: theme.colorScheme.onSurfaceVariant),
     );
   }
 }

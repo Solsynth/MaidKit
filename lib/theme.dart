@@ -245,7 +245,7 @@ ThemeData createMaidKitTheme(
     ),
     inputDecorationTheme: InputDecorationThemeData(
       filled: true,
-      fillColor: colorScheme.surfaceContainerHigh.withValues(alpha: 0.7),
+      fillColor: colorScheme.surfaceContainerHigh,
       contentPadding: MaidKitInsets.input,
       border: inputBorder,
       enabledBorder: inputBorder,
@@ -629,13 +629,13 @@ ColorScheme _seedPaper(
   final isDark = brightness == Brightness.dark;
   return scheme.copyWith(
     surface: shade(isDark ? 7.5 : 97.5, 0.7),
-    surfaceDim: shade(isDark ? 5 : 87),
-    surfaceBright: shade(isDark ? 25 : 99, 0.5),
+    surfaceDim: shade(isDark ? 5 : 85),
+    surfaceBright: shade(isDark ? 26 : 99, 0.5),
     surfaceContainerLowest: shade(isDark ? 4 : 100, 0.3),
-    surfaceContainerLow: shade(isDark ? 11 : 96),
-    surfaceContainer: shade(isDark ? 14 : 93),
-    surfaceContainerHigh: shade(isDark ? 19 : 90),
-    surfaceContainerHighest: shade(isDark ? 24 : 87),
+    surfaceContainerLow: shade(isDark ? 10 : 96),
+    surfaceContainer: shade(isDark ? 15 : 92),
+    surfaceContainerHigh: shade(isDark ? 21 : 88),
+    surfaceContainerHighest: shade(isDark ? 27 : 83),
     onSurface: shade(isDark ? 93 : 12, 1.1),
     onSurfaceVariant: shade(isDark ? 80 : 32, 1.25),
     outline: shade(isDark ? 62 : 52, 1.4),

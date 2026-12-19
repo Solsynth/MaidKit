@@ -985,7 +985,12 @@ class _MaidAgentConversationPageState
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 1120),
               child: Padding(
-                padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 0),
+                padding: EdgeInsets.fromLTRB(
+                  gutter,
+                  MaidKitSpace.md,
+                  gutter,
+                  0,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -1052,11 +1057,7 @@ class _MaidAgentConversationPageState
                                 initialDirectory: session.cwd,
                               ),
                             ),
-                            icon: const Icon(
-                              Symbols.terminal,
-                              size: 18,
-                              fill: 1,
-                            ),
+                            icon: const Icon(Symbols.terminal, size: 18),
                           ),
                         if (server != null)
                           IconButton(
@@ -1068,21 +1069,13 @@ class _MaidAgentConversationPageState
                                   server,
                                   initialPath: session.cwd,
                                 ),
-                            icon: const Icon(
-                              Symbols.folder_open,
-                              size: 18,
-                              fill: 1,
-                            ),
+                            icon: const Icon(Symbols.folder_open, size: 18),
                           ),
                         IconButton(
                           tooltip: 'agentHostTabChanges'.tr(),
                           visualDensity: VisualDensity.compact,
                           onPressed: () => _openGitReview(session),
-                          icon: const Icon(
-                            Symbols.difference,
-                            size: 18,
-                            fill: 1,
-                          ),
+                          icon: const Icon(Symbols.difference, size: 18),
                         ),
                         PopupMenuButton<String>(
                           tooltip: 'agentHostComposerMore'.tr(),
@@ -1239,7 +1232,12 @@ class _MaidAgentConversationPageState
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1120),
             child: Padding(
-              padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 8),
+              padding: EdgeInsets.fromLTRB(
+                gutter,
+                MaidKitSpace.sm,
+                gutter,
+                MaidKitSpace.md,
+              ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,

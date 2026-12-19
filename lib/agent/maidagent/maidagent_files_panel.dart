@@ -262,10 +262,8 @@ class _MaidAgentFilesPanelState extends State<MaidAgentFilesPanel> {
     return Container(
       width: widget.expand ? null : 320,
       decoration: BoxDecoration(
-        color: widget.expand
-            ? scheme.surfaceContainerHigh.withValues(alpha: 0.65)
-            : scheme.surfaceContainerHigh.withValues(alpha: 0.4),
-        borderRadius: MaidKitRadius.menuRadius,
+        color: scheme.surfaceContainer,
+        borderRadius: MaidKitRadius.cardRadius,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -475,7 +473,7 @@ class _MaidAgentFilesPanelState extends State<MaidAgentFilesPanel> {
               ),
               'text' => Container(
                 decoration: BoxDecoration(
-                  color: scheme.surfaceContainerHigh.withValues(alpha: 0.5),
+                  color: scheme.surfaceContainerLowest,
                   borderRadius: BorderRadius.circular(MaidKitRadius.sm),
                 ),
                 padding: const EdgeInsets.all(MaidKitSpace.sm),

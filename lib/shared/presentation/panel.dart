@@ -74,21 +74,17 @@ class MaidKitPanel extends StatelessWidget {
     // Inside a pane the sheet *is* the page paper: a tab body that paints its
     // own surface — a page scaffold, a pushed detail page, an editor — fills
     // the panel's tone instead of cutting a paper-coloured hole in the card.
-    // Cards inside step one tone off the sheet, so the hierarchy in a pane
-    // reads exactly as it does on the window paper: the idle sheet is a tone
-    // lower than the live one, and a card steps off whichever sheet holds it.
+    // Cards inside step one tone off the sheet (`surfaceContainer` on a live
+    // `surfaceContainerLow` pane, `surfaceContainerLow` on an idle
+    // `surfaceContainerLowest` pane), leaving `surfaceContainerHigh` and
+    // `surfaceContainerHighest` available for nested surfaces, inputs and
+    // tracks inside those cards.
     final cardColor = emphasized
-        ? scheme.surfaceContainerHigh
-        : scheme.surfaceContainer;
+        ? scheme.surfaceContainer
+        : scheme.surfaceContainerLow;
     final body = child ?? const SizedBox.shrink();
     return Theme(
       data: theme.copyWith(
-        // The sheet is the page paper for everything inside the pane. Pages
-        // read the paper from the scheme (`MaidKitAppScaffold` asks for
-        // `surfaceContainerLowest`), so the tone has to be republished there
-        // rather than only on the scaffold/canvas defaults; cards inside then
-        // step one tone off the sheet, as they do on the window paper.
-        colorScheme: scheme.copyWith(surfaceContainerLowest: color),
         scaffoldBackgroundColor: color,
         canvasColor: color,
         cardTheme: theme.cardTheme.copyWith(color: cardColor),

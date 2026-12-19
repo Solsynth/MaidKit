@@ -475,7 +475,7 @@ class _MaidAgentComposerState extends State<MaidAgentComposer> {
                   tooltip: 'agentHostUpload'.tr(),
                   onPressed: widget.enabled ? _pickFiles : null,
                   iconSize: 22,
-                  icon: const Icon(Symbols.attach_file, fill: 1),
+                  icon: const Icon(Symbols.attach_file),
                 ),
                 Expanded(
                   child: Focus(
@@ -536,7 +536,7 @@ class _MaidAgentComposerState extends State<MaidAgentComposer> {
                               ? () => widget.onKey('C-c')
                               : null,
                           iconSize: 24,
-                          icon: const Icon(Symbols.stop, fill: 1),
+                          icon: const Icon(Symbols.stop),
                         )
                       : const SizedBox.shrink(),
                 ),
@@ -1101,12 +1101,12 @@ class _ComposerDiffStatPill extends StatelessWidget {
       child: Tooltip(
         message: 'agentHostTabChanges'.tr(),
         child: InkWell(
-          borderRadius: BorderRadius.circular(MaidKitRadius.pill),
+          borderRadius: BorderRadius.circular(MaidKitRadius.chip),
           onTap: onTap,
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: scheme.surface,
-              borderRadius: BorderRadius.circular(MaidKitRadius.pill),
+              color: scheme.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(MaidKitRadius.chip),
             ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -1116,7 +1116,6 @@ class _ComposerDiffStatPill extends StatelessWidget {
                   Icon(
                     Symbols.difference,
                     size: 15,
-                    fill: 1,
                     color: scheme.onSurfaceVariant,
                   ),
                   const SizedBox(width: 5),
@@ -1167,12 +1166,14 @@ class _KeyButton extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(right: MaidKitSpace.xs),
       child: InkWell(
-        borderRadius: BorderRadius.circular(MaidKitRadius.pill),
+        borderRadius: BorderRadius.circular(MaidKitRadius.chip),
         onTap: onTap,
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: accent ? scheme.primaryContainer : scheme.surface,
-            borderRadius: BorderRadius.circular(MaidKitRadius.pill),
+            color: accent
+                ? scheme.primaryContainer
+                : scheme.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(MaidKitRadius.chip),
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -1248,10 +1249,10 @@ class _ComposerPillSurface extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: scheme.surface,
-        borderRadius: BorderRadius.circular(MaidKitRadius.pill),
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(MaidKitRadius.chip),
       ),
-      child: Padding(padding: const EdgeInsets.all(3), child: child),
+      child: Padding(padding: const EdgeInsets.all(2), child: child),
     );
   }
 }
@@ -1283,10 +1284,10 @@ class _ComposerPillButton extends StatelessWidget {
       message: tooltip,
       child: _ComposerPillSurface(
         child: InkWell(
-          borderRadius: BorderRadius.circular(MaidKitRadius.pill),
+          borderRadius: BorderRadius.circular(MaidKitRadius.chip),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(10, 6, 12, 6),
+            padding: const EdgeInsets.fromLTRB(10, 5, 10, 5),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1305,7 +1306,6 @@ class _ComposerPillButton extends StatelessWidget {
                           icon,
                           key: const ValueKey('composer-pill-icon'),
                           size: 16,
-                          fill: 1,
                           color: scheme.onSurfaceVariant,
                         ),
                 ),
@@ -1368,7 +1368,6 @@ class _EffortPill extends StatelessWidget {
               child: Icon(
                 Symbols.psychology,
                 size: 16,
-                fill: 1,
                 color: scheme.onSurfaceVariant,
               ),
             ),
@@ -1407,16 +1406,16 @@ class _EffortChip extends StatelessWidget {
       button: true,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(MaidKitRadius.pill),
+        borderRadius: BorderRadius.circular(MaidKitRadius.xs),
         child: AnimatedContainer(
           duration: reduceMotion
               ? Duration.zero
               : const Duration(milliseconds: 160),
           curve: Curves.easeOut,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
           decoration: BoxDecoration(
             color: selected ? scheme.primaryContainer : Colors.transparent,
-            borderRadius: BorderRadius.circular(MaidKitRadius.pill),
+            borderRadius: BorderRadius.circular(MaidKitRadius.xs),
           ),
           child: Text(
             label,
@@ -1478,12 +1477,7 @@ class _PermissionPill extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Symbols.shield,
-                size: 16,
-                fill: 1,
-                color: scheme.onSurfaceVariant,
-              ),
+              Icon(Symbols.shield, size: 16, color: scheme.onSurfaceVariant),
               const SizedBox(width: 6),
               AnimatedSwitcher(
                 duration: motion,
@@ -1501,7 +1495,6 @@ class _PermissionPill extends StatelessWidget {
               Icon(
                 Symbols.expand_more,
                 size: 16,
-                fill: 1,
                 color: scheme.onSurfaceVariant,
               ),
             ],

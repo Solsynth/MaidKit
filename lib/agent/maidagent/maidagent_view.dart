@@ -13,6 +13,7 @@ import 'package:maid_kit/servers/terminal_session_adapter.dart';
 import 'package:maid_kit/servers/terminal_tabs_provider.dart';
 import 'package:maid_kit/shared/presentation/app_scaffold.dart';
 import 'package:maid_kit/shared/presentation/empty_state.dart';
+import 'package:maid_kit/shared/presentation/island_section.dart';
 import 'package:maid_kit/theme.dart';
 
 import 'maidagent_agents.dart';
@@ -304,7 +305,7 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
       body: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(
           MaidKitSpace.page,
-          MaidKitSpace.md,
+          MaidKitSpace.xl,
           MaidKitSpace.page,
           MaidKitSpace.xxxl,
         ),
@@ -314,26 +315,47 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: IconButton(
-                    tooltip: 'agentHostRefresh'.tr(),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: workspace.scanning
-                        ? null
-                        : () => unawaited(_controller.scan()),
-                    icon: workspace.scanning
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Symbols.refresh, size: 20),
-                  ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'agentHostQuickStartTitle'.tr(),
+                            style: theme.textTheme.titleLarge,
+                          ),
+                          const SizedBox(height: MaidKitSpace.xs),
+                          Text(
+                            'agentHostQuickStartHint'.tr(),
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: MaidKitSpace.md),
+                    IconButton(
+                      tooltip: 'agentHostRefresh'.tr(),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: workspace.scanning
+                          ? null
+                          : () => unawaited(_controller.scan()),
+                      icon: workspace.scanning
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Symbols.refresh, size: 20),
+                    ),
+                  ],
                 ),
                 if (workspace.scanError != null)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: MaidKitSpace.sm),
+                    padding: const EdgeInsets.only(top: MaidKitSpace.sm),
                     child: Text(
                       workspace.scanError!,
                       style: theme.textTheme.bodySmall?.copyWith(
@@ -341,63 +363,18 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
                       ),
                     ),
                   ),
-                Center(
-                  child: Column(
-                    children: [
-                      Container(
-                        width: 46,
-                        height: 46,
-                        decoration: BoxDecoration(
-                          color: scheme.surfaceContainerHigh.withValues(
-                            alpha: 0.7,
-                          ),
-                          borderRadius: BorderRadius.circular(
-                            MaidKitRadius.card,
-                          ),
-                        ),
-                        child: Icon(
-                          Symbols.hub,
-                          size: 23,
-                          color: scheme.primary,
-                        ),
-                      ),
-                      const SizedBox(height: MaidKitSpace.sm),
-                      Text(
-                        'agentHostQuickStartTitle'.tr(),
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.titleLarge,
-                      ),
-                      const SizedBox(height: MaidKitSpace.xs),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 460),
-                        child: Text(
-                          'agentHostQuickStartHint'.tr(),
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
                 const SizedBox(height: MaidKitSpace.xxl),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: MaidKitSpace.sm),
-                  child: Row(
-                    children: [
-                      Text(
-                        'agentHostMachines'.tr(),
-                        style: theme.textTheme.titleSmall,
-                      ),
-                      const SizedBox(width: MaidKitSpace.sm),
-                      Text(
-                        'agentHostMachinesHint'.tr(),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
+                MaidKitSectionLabel(
+                  'agentHostMachines'.tr(),
+                  padding: const EdgeInsets.only(
+                    left: MaidKitSpace.xs,
+                    bottom: MaidKitSpace.sm,
+                  ),
+                  trailing: Text(
+                    'agentHostMachinesHint'.tr(),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
                 LayoutBuilder(
@@ -436,21 +413,19 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
                   },
                 ),
                 const SizedBox(height: MaidKitSpace.xxl),
-                Row(
-                  children: [
-                    Text(
-                      'agentHostConversations'.tr(),
-                      style: theme.textTheme.titleSmall,
+                MaidKitSectionLabel(
+                  'agentHostConversations'.tr(),
+                  padding: const EdgeInsets.only(
+                    left: MaidKitSpace.xs,
+                    bottom: MaidKitSpace.sm,
+                  ),
+                  trailing: Text(
+                    '${workspace.sessions.length}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      fontFamily: MaidKitFonts.mono,
                     ),
-                    const SizedBox(width: MaidKitSpace.sm),
-                    Text(
-                      '${workspace.sessions.length}',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                        fontFamily: MaidKitFonts.mono,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
                 if (!hasSessions && !hasWorkspaces)
                   Padding(
@@ -549,13 +524,17 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
                         onToggleCollapse: () => _toggleSection('pinned'),
                       ),
                       if (!_collapsedSections.contains('pinned'))
-                        for (final session in pinned)
-                          _ConversationRow(
-                            session: session,
-                            pinned: true,
-                            onTap: () => _openSession(session),
-                            onTogglePin: () => _togglePin(session.id),
-                          ),
+                        MaidKitSegmentedList(
+                          children: [
+                            for (final session in pinned)
+                              _ConversationRow(
+                                session: session,
+                                pinned: true,
+                                onTap: () => _openSession(session),
+                                onTogglePin: () => _togglePin(session.id),
+                              ),
+                          ],
+                        ),
                     ],
                     for (final hostKey in hostOrder)
                       if (unpinnedByHost[hostKey]?.isNotEmpty == true ||
@@ -628,13 +607,17 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
         ),
         if (!hostCollapsed) ...[
           if (workspaces.isEmpty)
-            for (final session in sessions)
-              _ConversationRow(
-                session: session,
-                pinned: _pinnedIds.contains(session.id),
-                onTap: () => _openSession(session),
-                onTogglePin: () => _togglePin(session.id),
-              )
+            MaidKitSegmentedList(
+              children: [
+                for (final session in sessions)
+                  _ConversationRow(
+                    session: session,
+                    pinned: _pinnedIds.contains(session.id),
+                    onTap: () => _openSession(session),
+                    onTogglePin: () => _togglePin(session.id),
+                  ),
+              ],
+            )
           else ...[
             for (final ws in workspaces) ...[
               _ConversationSectionHeader(
@@ -648,14 +631,22 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
                 onAdd: () => _openWorkspaceDraft(ws),
                 onRemove: () => unawaited(_controller.removeWorkspace(ws.id)),
               ),
-              if (!_collapsedSections.contains('ws:${ws.id}'))
-                for (final session in sessionsByWorkspace[ws.id]!)
-                  _ConversationRow(
-                    session: session,
-                    pinned: _pinnedIds.contains(session.id),
-                    onTap: () => _openSession(session),
-                    onTogglePin: () => _togglePin(session.id),
+              if (!_collapsedSections.contains('ws:${ws.id}') &&
+                  sessionsByWorkspace[ws.id]!.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(left: MaidKitSpace.md),
+                  child: MaidKitSegmentedList(
+                    children: [
+                      for (final session in sessionsByWorkspace[ws.id]!)
+                        _ConversationRow(
+                          session: session,
+                          pinned: _pinnedIds.contains(session.id),
+                          onTap: () => _openSession(session),
+                          onTogglePin: () => _togglePin(session.id),
+                        ),
+                    ],
                   ),
+                ),
             ],
             if (otherSessions.isNotEmpty) ...[
               _ConversationSectionHeader(
@@ -667,13 +658,20 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
                 onToggleCollapse: () => _toggleSection('other:$hostKey'),
               ),
               if (!_collapsedSections.contains('other:$hostKey'))
-                for (final session in otherSessions)
-                  _ConversationRow(
-                    session: session,
-                    pinned: _pinnedIds.contains(session.id),
-                    onTap: () => _openSession(session),
-                    onTogglePin: () => _togglePin(session.id),
+                Padding(
+                  padding: const EdgeInsets.only(left: MaidKitSpace.md),
+                  child: MaidKitSegmentedList(
+                    children: [
+                      for (final session in otherSessions)
+                        _ConversationRow(
+                          session: session,
+                          pinned: _pinnedIds.contains(session.id),
+                          onTap: () => _openSession(session),
+                          onTogglePin: () => _togglePin(session.id),
+                        ),
+                    ],
                   ),
+                ),
             ],
           ],
         ],
@@ -732,9 +730,7 @@ class _MachineQuickCard extends StatelessWidget {
             if (running > 0) '${'agentHostStatusRunning'.tr()} $running',
             if (attention > 0) '${'agentHostFilterAttention'.tr()} $attention',
           ].join(' · ');
-    return Card(
-      margin: EdgeInsets.zero,
-      clipBehavior: Clip.antiAlias,
+    return MaidKitTonalSurface(
       child: InkWell(
         onTap: onTap,
         child: Padding(
@@ -1029,106 +1025,93 @@ class _ConversationRow extends StatelessWidget {
       else if (session.command?.isNotEmpty == true)
         session.command!,
     ].join(' · ');
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 2),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(MaidKitRadius.sm),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(
-              MaidKitSpace.sm,
-              MaidKitSpace.sm,
-              MaidKitSpace.xs,
-              MaidKitSpace.sm,
-            ),
-            child: Row(
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          MaidKitSpace.lg,
+          MaidKitSpace.md,
+          MaidKitSpace.sm,
+          MaidKitSpace.md,
+        ),
+        child: Row(
+          children: [
+            Stack(
+              clipBehavior: Clip.none,
               children: [
-                Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Icon(
-                      maidAgentIcon(session.kind),
-                      size: 18,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                    Positioned(
-                      right: -2,
-                      bottom: -2,
-                      child: Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: statusColor,
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: scheme.surfaceContainerLowest,
-                            width: 1.5,
-                          ),
-                        ),
+                Icon(
+                  maidAgentIcon(session.kind),
+                  size: 18,
+                  color: scheme.onSurfaceVariant,
+                ),
+                Positioned(
+                  right: -2,
+                  bottom: -2,
+                  child: Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: statusColor,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: theme.cardTheme.color ?? scheme.surfaceContainer,
+                        width: 1.5,
                       ),
                     ),
-                  ],
-                ),
-                const SizedBox(width: MaidKitSpace.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        session.title.isEmpty
-                            ? 'agentHostNewConversation'.tr()
-                            : session.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: pinned
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                        ),
-                      ),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                          fontFamily: MaidKitFonts.mono,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: MaidKitSpace.sm),
-                Text(
-                  maidAgentStatusLabel(session.status),
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: statusColor,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                IconButton(
-                  tooltip: (pinned ? 'agentHostUnpin' : 'agentHostPin').tr(),
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 28,
-                    height: 28,
-                  ),
-                  onPressed: onTogglePin,
-                  icon: Icon(
-                    pinned ? Symbols.keep_off : Symbols.keep,
-                    size: 15,
-                    color: pinned
-                        ? scheme.primary
-                        : scheme.onSurfaceVariant.withValues(alpha: 0.6),
                   ),
                 ),
               ],
             ),
-          ),
+            const SizedBox(width: MaidKitSpace.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    session.title.isEmpty
+                        ? 'agentHostNewConversation'.tr()
+                        : session.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: pinned ? FontWeight.w600 : FontWeight.w500,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      fontFamily: MaidKitFonts.mono,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: MaidKitSpace.sm),
+            Text(
+              maidAgentStatusLabel(session.status),
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: statusColor,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            IconButton(
+              tooltip: (pinned ? 'agentHostUnpin' : 'agentHostPin').tr(),
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+              onPressed: onTogglePin,
+              icon: Icon(
+                pinned ? Symbols.keep_off : Symbols.keep,
+                size: 15,
+                color: pinned
+                    ? scheme.primary
+                    : scheme.onSurfaceVariant.withValues(alpha: 0.6),
+              ),
+            ),
+          ],
         ),
       ),
     );

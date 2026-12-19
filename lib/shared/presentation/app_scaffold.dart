@@ -224,12 +224,13 @@ class MaidKitAppScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // The page paper is the theme's own paper: the workspace tab strip's tone
-    // at the top level, and the pane panel's tone inside a pane, where
-    // `MaidKitPanel` republishes it. A page therefore never paints a second
-    // off-white over the surface it was mounted on.
+    // The page paper is the theme's scaffold background: `surfaceContainerLow`
+    // at the top level and inside a focused pane, or `surfaceContainerLowest`
+    // inside an idle pane where `MaidKitPanel` publishes it. A page therefore
+    // never paints a second off-white over the surface it was mounted on, and
+    // `colorScheme.surfaceContainerLowest` remains free for recessed code wells.
     final pageColor =
-        backgroundColor ?? Theme.of(context).colorScheme.surfaceContainerLowest;
+        backgroundColor ?? Theme.of(context).scaffoldBackgroundColor;
     final bodyContent = body == null
         ? const SizedBox.shrink()
         : MaidKitAppBackground(

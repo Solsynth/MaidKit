@@ -70,13 +70,31 @@ class MaidAgentTimeline extends StatefulWidget {
 }
 
 class _MaidAgentTimelineState extends State<MaidAgentTimeline> {
+  static const _edgeFadeExtent = 28.0;
+
   final _internalScroll = ScrollController();
+  double _topFade = 0;
+  double _bottomFade = 0;
 
   ScrollController get _scroll => widget.controller ?? _internalScroll;
 
   @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_onScrollChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncEdgeFades());
+  }
+
+  @override
   void didUpdateWidget(covariant MaidAgentTimeline oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      (oldWidget.controller ?? _internalScroll).removeListener(
+        _onScrollChanged,
+      );
+      _scroll.addListener(_onScrollChanged);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncEdgeFades());
     if (!widget.autoScroll) return;
     if (widget.events.length != oldWidget.events.length ||
         (widget.isRunning && !oldWidget.isRunning)) {
@@ -94,8 +112,28 @@ class _MaidAgentTimelineState extends State<MaidAgentTimeline> {
     }
   }
 
+  void _onScrollChanged() => _syncEdgeFades();
+
+  void _syncEdgeFades([ScrollMetrics? metrics]) {
+    if (!mounted) return;
+    final pos = metrics ?? (_scroll.hasClients ? _scroll.position : null);
+    if (pos == null) return;
+    final nextTop = (pos.pixels / _edgeFadeExtent).clamp(0.0, 1.0);
+    final nextBottom = ((pos.maxScrollExtent - pos.pixels) / _edgeFadeExtent)
+        .clamp(0.0, 1.0);
+    if ((nextTop - _topFade).abs() < 0.02 &&
+        (nextBottom - _bottomFade).abs() < 0.02) {
+      return;
+    }
+    setState(() {
+      _topFade = nextTop;
+      _bottomFade = nextBottom;
+    });
+  }
+
   @override
   void dispose() {
+    _scroll.removeListener(_onScrollChanged);
     _internalScroll.dispose();
     super.dispose();
   }
@@ -127,7 +165,7 @@ class _MaidAgentTimelineState extends State<MaidAgentTimeline> {
     final blocks = _buildBlocks(context);
     final itemCount =
         blocks.length + widget.trailing.length + (widget.isRunning ? 1 : 0);
-    return Center(
+    final list = Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 820),
         child: ListView.separated(
@@ -219,6 +257,37 @@ class _MaidAgentTimelineState extends State<MaidAgentTimeline> {
           },
         ),
       ),
+    );
+
+    final hasFade = _topFade > 0.01 || _bottomFade > 0.01;
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (notification) {
+        _syncEdgeFades(notification.metrics);
+        return false;
+      },
+      child: hasFade
+          ? ShaderMask(
+              blendMode: BlendMode.dstIn,
+              shaderCallback: (bounds) {
+                final h = bounds.height;
+                final fadeFraction = h > 0
+                    ? (_edgeFadeExtent / h).clamp(0.0, 0.2)
+                    : 0.0;
+                return LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.white.withValues(alpha: 1.0 - _topFade),
+                    Colors.white,
+                    Colors.white,
+                    Colors.white.withValues(alpha: 1.0 - _bottomFade),
+                  ],
+                  stops: [0.0, fadeFraction, 1.0 - fadeFraction, 1.0],
+                ).createShader(bounds);
+              },
+              child: list,
+            )
+          : list,
     );
   }
 }

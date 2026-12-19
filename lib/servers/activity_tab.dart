@@ -10,6 +10,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/shared/presentation/empty_state.dart';
 import 'package:maid_kit/theme.dart';
+
 import 'activity_models.dart';
 import 'server_providers.dart';
 import 'maidcafe_stream.dart';
@@ -642,8 +643,8 @@ class _ChartCard extends StatelessWidget {
         );
     return DecoratedBox(
       decoration: BoxDecoration(
-        border: Border.all(color: scheme.outlineVariant),
-        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+        color: theme.cardTheme.color ?? scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(MaidKitRadius.md),
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
@@ -753,9 +754,8 @@ class _PercentLineChart extends StatelessWidget {
       return Center(
         child: Text(
           'activityCollectingSamples'.tr(),
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
       );
     }
@@ -792,10 +792,8 @@ class _PercentLineChart extends StatelessWidget {
               interval: maxY / 2,
               getTitlesWidget: (value, meta) => Text(
                 '${value.toInt()}%',
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                  fontSize: 10,
-                ),
+                style: Theme.of(context).textTheme.labelSmall
+                    ?.copyWith(color: scheme.onSurfaceVariant, fontSize: 10),
               ),
             ),
           ),
@@ -876,9 +874,8 @@ class _NetworkLineChart extends StatelessWidget {
       return Center(
         child: Text(
           'activityCollectingNetworkRates'.tr(),
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
       );
     }
@@ -918,10 +915,8 @@ class _NetworkLineChart extends StatelessWidget {
                 }
                 return Text(
                   _shortRate(value * 1024),
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                    fontSize: 10,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall
+                      ?.copyWith(color: scheme.onSurfaceVariant, fontSize: 10),
                 );
               },
             ),

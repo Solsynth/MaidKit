@@ -2005,33 +2005,11 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
     required int? windowTokens,
     required List<AgentMention> mentionCandidates,
   }) {
-    final readingHistory = _showScrollToBottom;
-    final gutter = compact ? 16.0 : 24.0;
+    final gutter = compact ? MaidKitSpace.lg : MaidKitSpace.xxl;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 300),
       curve: Curves.easeOut,
-      decoration: BoxDecoration(
-        color: readingHistory
-            ? scheme.surfaceContainerHighest
-            : scheme.surfaceContainer,
-        border: readingHistory
-            ? Border(
-                top: BorderSide(
-                  color: scheme.outlineVariant.withValues(alpha: 0.5),
-                  width: 0.5,
-                ),
-              )
-            : null,
-        boxShadow: [
-          if (readingHistory)
-            BoxShadow(
-              color: scheme.shadow.withValues(alpha: 0.2),
-              blurRadius: 12,
-              spreadRadius: 2,
-              offset: const Offset(0, -4),
-            ),
-        ],
-      ),
+      decoration: BoxDecoration(color: scheme.surfaceContainer),
       // Ink has to land on the bar's surface rather than on the pane behind
       // it.
       child: Material(
@@ -2040,7 +2018,12 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1120),
             child: Padding(
-              padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 8),
+              padding: EdgeInsets.fromLTRB(
+                gutter,
+                MaidKitSpace.sm,
+                gutter,
+                MaidKitSpace.md,
+              ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,

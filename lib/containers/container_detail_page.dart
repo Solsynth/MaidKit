@@ -23,9 +23,11 @@ import 'package:maid_kit/shared/presentation/ansi_log_view.dart';
 import 'package:maid_kit/shared/presentation/deploy_terminal.dart';
 import 'package:maid_kit/shared/presentation/empty_state.dart';
 import 'package:maid_kit/shared/presentation/icon_label_tab.dart';
+import 'package:maid_kit/shared/presentation/island_section.dart';
 import 'package:maid_kit/shared/presentation/maidkit_alert.dart';
 import 'package:maid_kit/shared/presentation/tab_navigator.dart';
 import 'package:maid_kit/theme.dart';
+
 import 'container_models.dart';
 import 'container_command_preferences.dart';
 import 'container_sudo_guide.dart';
@@ -1204,23 +1206,12 @@ class _PanelSurface extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry? padding;
 
-  static const _radius = BorderRadius.all(Radius.circular(MaidKitRadius.md));
-
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    // Clip children (e.g. the log terminal) so they respect the rounded panel.
-    return ClipRRect(
-      borderRadius: _radius,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: Theme.of(context).cardTheme.color ?? scheme.surfaceContainer,
-          borderRadius: _radius,
-        ),
-        child: padding == null
-            ? child
-            : Padding(padding: padding!, child: child),
-      ),
+    return MaidKitTonalSurface(
+      padding: padding,
+      borderRadius: MaidKitRadius.cardRadius,
+      child: child,
     );
   }
 }
@@ -2001,9 +1992,8 @@ class _DetailsPane extends StatelessWidget {
 
     String prettyJson;
     try {
-      prettyJson = const JsonEncoder.withIndent(
-        '  ',
-      ).convert(jsonDecode(inspect!.rawJson));
+      prettyJson = const JsonEncoder.withIndent('  ')
+          .convert(jsonDecode(inspect!.rawJson));
     } catch (_) {
       prettyJson = inspect!.rawJson;
     }

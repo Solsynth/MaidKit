@@ -326,8 +326,8 @@ class _MaidAgentDiffPanelState extends State<MaidAgentDiffPanel> {
     final addedColor = _addedColor(theme);
     return Container(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh.withValues(alpha: 0.65),
-        borderRadius: MaidKitRadius.menuRadius,
+        color: scheme.surfaceContainer,
+        borderRadius: MaidKitRadius.cardRadius,
       ),
       child: ListView.builder(
         padding: const EdgeInsets.all(MaidKitSpace.xs),
@@ -445,8 +445,8 @@ class _MaidAgentDiffPanelState extends State<MaidAgentDiffPanel> {
     final addedColor = _addedColor(theme);
     return Container(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh.withValues(alpha: 0.65),
-        borderRadius: MaidKitRadius.menuRadius,
+        color: scheme.surfaceContainer,
+        borderRadius: MaidKitRadius.cardRadius,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

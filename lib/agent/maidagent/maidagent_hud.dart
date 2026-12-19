@@ -191,13 +191,10 @@ class _HudChip extends StatelessWidget {
     final scheme = theme.colorScheme;
     final color = foreground ?? scheme.onSurfaceVariant;
     final content = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
-        border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.35),
-        ),
+        borderRadius: BorderRadius.circular(MaidKitRadius.chip),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

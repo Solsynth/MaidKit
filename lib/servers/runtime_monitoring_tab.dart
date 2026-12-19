@@ -9,6 +9,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/shared/presentation/empty_state.dart';
 import 'package:maid_kit/theme.dart';
+
 import 'maidcafe_service.dart';
 import 'maidcafe_stream.dart';
 import 'server_models.dart';
@@ -395,8 +396,7 @@ class _RuntimeCard extends StatelessWidget {
     final identity = runtimeIdentity(group.kind);
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
-        border: Border.all(color: scheme.outlineVariant),
+        color: theme.cardTheme.color ?? scheme.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(MaidKitRadius.md),
       ),
       child: Padding(
@@ -840,8 +840,7 @@ class _WatchedCardState extends State<_WatchedCard> {
     final group = widget.group;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
-        border: Border.all(color: scheme.outlineVariant),
+        color: theme.cardTheme.color ?? scheme.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(MaidKitRadius.md),
       ),
       child: Padding(
