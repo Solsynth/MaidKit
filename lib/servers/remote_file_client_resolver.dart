@@ -60,6 +60,31 @@ Future<RemoteFileClient> resolveRemoteFileClient({
   );
 }
 
+/// Resolves the MaidCafe daemon's file API for [server], never SFTP.
+///
+/// Used by surfaces that are daemon-only, like the coding-agent folder picker:
+/// an SSH session on the same server must not silently take over a browse those
+/// surfaces route through the daemon.
+Future<RemoteFileClient> resolveMaidCafeFileClient({
+  required MaidCafeSessionRegistry registry,
+  required Server server,
+  int? port,
+}) async {
+  if (!server.hasMaidCafeTerminalRoute) {
+    throw const RemoteFileRouteUnavailable();
+  }
+  registry.retain(server);
+  final session = await registry.sessionFor(server, port: port);
+  if (session == null) {
+    registry.release(server);
+    throw const RemoteFileRouteUnavailable();
+  }
+  return MaidCafeRemoteFileClient(
+    session,
+    onClose: () => registry.release(server),
+  );
+}
+
 /// Raised when the MaidCafe daemon was the only possible file transport and the
 /// server has no route to one.
 class RemoteFileRouteUnavailable implements Exception {
@@ -68,5 +93,5 @@ class RemoteFileRouteUnavailable implements Exception {
   @override
   String toString() =>
       'This server has no reachable MaidCafe daemon to browse files through. '
-      'Add its daemon endpoint, or connect over SSH.';
+      'Add its daemon endpoint.';
 }

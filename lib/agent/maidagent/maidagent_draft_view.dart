@@ -12,7 +12,6 @@ import 'package:maid_kit/theme.dart';
 import 'maidagent_completion.dart';
 import 'maidagent_agents.dart';
 import 'maidagent_models.dart';
-import 'maidagent_protocol.dart';
 import 'maidagent_workspaces.dart';
 
 /// Quiet, composer-first setup surface for an unrecorded draft conversation.
@@ -618,7 +617,6 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
                                             _buildRuntimePermissionMenu(
                                               context,
                                               draft,
-                                              selectedKind,
                                             ),
                                         ],
                                       ),
@@ -874,15 +872,11 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
       tooltip: 'agentHostSelectAgent'.tr(),
       position: PopupMenuPosition.under,
       onSelected: (kind) {
-        final nextBackend = maidAgentSupportsStructured(kind)
-            ? draft.backend
-            : MaidAgentBackend.tmux;
         widget.onChanged(
           draft.copyWith(
             kind: kind,
             clearModel: true,
             clearReasoningEffort: true,
-            backend: nextBackend,
           ),
         );
       },
@@ -998,11 +992,9 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
   Widget _buildRuntimePermissionMenu(
     BuildContext context,
     MaidAgentDraft draft,
-    MaidAgentKind kind,
   ) {
     final scheme = Theme.of(context).colorScheme;
-    final supportsStructured = maidAgentSupportsStructured(kind);
-    final isTmux = draft.backend == MaidAgentBackend.tmux;
+    final isTmux = draft.useTmux;
     final label = isTmux
         ? 'agentHostRuntimeTmux'.tr()
         : _permissionLabel(draft.permissionMode);
@@ -1012,13 +1004,7 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
       position: PopupMenuPosition.under,
       onSelected: (value) {
         if (value == 'backend:tmux') {
-          widget.onChanged(draft.copyWith(backend: MaidAgentBackend.tmux));
-          return;
-        }
-        if (value == 'backend:structured') {
-          widget.onChanged(
-            draft.copyWith(backend: MaidAgentBackend.structured),
-          );
+          widget.onChanged(draft.copyWith(useTmux: true));
           return;
         }
         final mode = switch (value) {
@@ -1030,36 +1016,31 @@ class _MaidAgentDraftViewState extends State<MaidAgentDraftView> {
         };
         if (mode != null) {
           widget.onChanged(
-            draft.copyWith(
-              backend: MaidAgentBackend.structured,
-              permissionMode: mode,
-            ),
+            draft.copyWith(useTmux: false, permissionMode: mode),
           );
         }
       },
       itemBuilder: (context) => [
-        if (supportsStructured) ...[
-          for (final mode in MaidAgentPermissionMode.values)
-            PopupMenuItem<String>(
-              value: 'perm:${mode.name}',
-              child: Row(
-                children: [
-                  Icon(
-                    _permissionIcon(mode),
-                    size: 15,
-                    color: !isTmux && draft.permissionMode == mode
-                        ? scheme.primary
-                        : null,
-                  ),
-                  const SizedBox(width: MaidKitSpace.sm),
-                  Expanded(child: Text(_permissionLabel(mode))),
-                  if (!isTmux && draft.permissionMode == mode)
-                    Icon(Symbols.check, size: 15, color: scheme.primary),
-                ],
-              ),
+        for (final mode in MaidAgentPermissionMode.values)
+          PopupMenuItem<String>(
+            value: 'perm:${mode.name}',
+            child: Row(
+              children: [
+                Icon(
+                  _permissionIcon(mode),
+                  size: 15,
+                  color: !isTmux && draft.permissionMode == mode
+                      ? scheme.primary
+                      : null,
+                ),
+                const SizedBox(width: MaidKitSpace.sm),
+                Expanded(child: Text(_permissionLabel(mode))),
+                if (!isTmux && draft.permissionMode == mode)
+                  Icon(Symbols.check, size: 15, color: scheme.primary),
+              ],
             ),
-          const PopupMenuDivider(),
-        ],
+          ),
+        const PopupMenuDivider(),
         PopupMenuItem<String>(
           value: 'backend:tmux',
           child: Row(

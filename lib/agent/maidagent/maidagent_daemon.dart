@@ -280,10 +280,22 @@ class MaidAgentDaemonClient {
       );
       if (parsed.hasAnything) hud = parsed;
     }
+    final rawCommands =
+        payload['commands'] ?? (rawState is Map ? rawState['commands'] : null);
+    final commands = <MaidAgentSlashCommand>[];
+    if (rawCommands is List) {
+      for (final item in rawCommands) {
+        if (item is! Map) continue;
+        commands.add(
+          MaidAgentSlashCommand.fromJson(Map<String, dynamic>.from(item)),
+        );
+      }
+    }
     return MaidAgentEventPage(
       events: events,
       cursor: cursor is num ? cursor.toInt() : since,
       hud: hud,
+      commands: commands,
     );
   }
 

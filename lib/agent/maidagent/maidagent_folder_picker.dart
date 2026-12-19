@@ -14,8 +14,7 @@ import 'package:maid_kit/shared/presentation/empty_state.dart';
 import 'package:maid_kit/theme.dart';
 
 /// Opens a folder picker dialog for [server] with live path autocomplete and
-/// interactive directory browsing powered by MaidKit's [RemoteFileClient]
-/// (SFTP / MaidCafe daemon).
+/// interactive directory browsing through the MaidCafe daemon's file API.
 ///
 /// Returns the selected absolute folder path, or null if cancelled.
 Future<String?> showMaidAgentFolderPickerDialog(
@@ -73,11 +72,9 @@ class _MaidAgentFolderPickerDialogState
 
   Future<void> _init() async {
     try {
-      final client = await resolveRemoteFileClient(
-        manager: ref.read(connectionManagerProvider),
+      final client = await resolveMaidCafeFileClient(
         registry: ref.read(maidCafeSessionRegistryProvider),
         server: widget.server,
-        daemonAllowed: true,
       );
       if (!mounted) {
         unawaited(client.close());

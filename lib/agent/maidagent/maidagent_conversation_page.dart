@@ -60,10 +60,8 @@ class _MaidAgentConversationPageState
 
   late final MaidAgentService _agentService;
   late final MaidAgentWorkspaceController _workspaceController;
-  StreamSubscription<String>? _structuredSub;
 
   var _countedVisible = false;
-  var _visible = false;
 
   String? _boundSessionId;
   MaidAgentSession? _session;
@@ -74,10 +72,8 @@ class _MaidAgentConversationPageState
   MaidAgentTerminalParse? _terminalParsed;
   int _cursor = 0;
   int _detailGeneration = 0;
-  Timer? _terminalTimer;
   StreamSubscription<MaidAgentEventPage>? _daemonSub;
   Completer<void>? _daemonDone;
-  bool _capturing = false;
 
   MaidAgentGitStatus? _gitStatus;
   MaidAgentHud? _daemonHud;
@@ -98,9 +94,6 @@ class _MaidAgentConversationPageState
     super.initState();
     _agentService = ref.read(maidAgentServiceProvider);
     _workspaceController = ref.read(maidAgentWorkspaceProvider.notifier);
-    _structuredSub = _agentService.structuredChanges.listen(
-      _onStructuredChange,
-    );
     if (widget.autofocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _inputFocus.requestFocus();
@@ -112,20 +105,10 @@ class _MaidAgentConversationPageState
   void didChangeDependencies() {
     super.didChangeDependencies();
     final visible = TerminalViewportVisibility.of(context);
-    if (visible == _visible) return;
-    _visible = visible;
     if (visible == _countedVisible) return;
     _countedVisible = visible;
     if (visible) {
       _workspaceController.viewBecameVisible();
-      if (_boundSessionId != null && _session != null) {
-        final session = _session!;
-        if (!session.isStructured &&
-            session.source != MaidAgentSource.daemon &&
-            _terminalTimer != null) {
-          unawaited(_captureTerminal(session, _detailGeneration));
-        }
-      }
     } else {
       _workspaceController.viewBecameHidden();
     }
@@ -133,7 +116,6 @@ class _MaidAgentConversationPageState
 
   @override
   void dispose() {
-    _structuredSub?.cancel();
     _completeDebounce?.cancel();
     _stopDetail();
     if (_countedVisible) {
@@ -150,8 +132,6 @@ class _MaidAgentConversationPageState
 
   void _stopDetail() {
     _detailGeneration++;
-    _terminalTimer?.cancel();
-    _terminalTimer = null;
     unawaited(_daemonSub?.cancel());
     _daemonSub = null;
     final done = _daemonDone;
@@ -179,26 +159,6 @@ class _MaidAgentConversationPageState
     unawaited(
       ref.read(terminalTabsProvider.notifier).closePaneInTab(owner.id, paneId),
     );
-  }
-
-  void _onStructuredChange(String sessionId) {
-    if (!mounted || sessionId != _boundSessionId) return;
-    final updated = _agentService.structuredRuntime.sessionById(sessionId);
-    if (updated == null) return;
-    final previousStatus = _session?.status;
-    _session = updated;
-    setState(() {
-      _events = _agentService.structuredTimeline(updated);
-      _detailLoading = false;
-      _detailError = null;
-    });
-    _syncTabMeta(updated);
-    if (previousStatus == MaidAgentStatus.running &&
-        updated.status == MaidAgentStatus.idle &&
-        _queue.isNotEmpty) {
-      final next = _queue.removeAt(0);
-      unawaited(_send(next.text));
-    }
   }
 
   void _syncTabMeta(MaidAgentSession session) {
@@ -251,19 +211,7 @@ class _MaidAgentConversationPageState
         cwd: session.cwd,
       ),
     );
-    if (session.isStructured) {
-      setState(() {
-        _events = _agentService.structuredTimeline(session);
-        _detailLoading = false;
-      });
-    } else if (session.source == MaidAgentSource.daemon) {
-      unawaited(_streamDaemon(session, generation));
-    } else {
-      _terminalTimer = Timer.periodic(const Duration(milliseconds: 450), (_) {
-        if (_visible) unawaited(_captureTerminal(session, generation));
-      });
-      unawaited(_captureTerminal(session, generation));
-    }
+    unawaited(_streamDaemon(session, generation));
     _syncTabMeta(session);
   }
 
@@ -274,37 +222,6 @@ class _MaidAgentConversationPageState
       setState(() => _gitStatus = status);
     } catch (_) {
       // Best-effort badge metadata; the Changes panel handles explicit errors.
-    }
-  }
-
-  Future<void> _captureTerminal(
-    MaidAgentSession session,
-    int generation,
-  ) async {
-    if (_capturing) return;
-    _capturing = true;
-    try {
-      final raw = await _agentService.captureTerminal(session);
-      if (!mounted || generation != _detailGeneration || raw == null) return;
-      if (raw == _terminalRaw) {
-        if (_detailLoading) setState(() => _detailLoading = false);
-        return;
-      }
-      final parsed = parseMaidAgentTerminal(raw);
-      setState(() {
-        _terminalRaw = raw;
-        _terminalParsed = parsed;
-        _detailLoading = false;
-        _detailError = null;
-      });
-    } catch (error) {
-      if (!mounted || generation != _detailGeneration) return;
-      setState(() {
-        _detailLoading = false;
-        _detailError = '$error';
-      });
-    } finally {
-      _capturing = false;
     }
   }
 
@@ -383,6 +300,10 @@ class _MaidAgentConversationPageState
       _detailLoading = false;
       _detailError = null;
     });
+    final sessionId = _boundSessionId;
+    if (sessionId != null) {
+      _workspaceController.setSessionCommands(sessionId, page.commands);
+    }
   }
 
   MaidAgentSession? get _currentSession {
@@ -420,11 +341,6 @@ class _MaidAgentConversationPageState
       await _workspaceController.sendInput(session, text);
     }
     _rememberSent(text);
-    if (mounted &&
-        session.source != MaidAgentSource.daemon &&
-        session.id == _boundSessionId) {
-      unawaited(_captureTerminal(session, _detailGeneration));
-    }
   }
 
   void _rememberSent(String text) {
@@ -486,9 +402,6 @@ class _MaidAgentConversationPageState
     if (session == null) return;
     try {
       await _workspaceController.sendKeys(session, [key]);
-      if (session.source != MaidAgentSource.daemon && mounted) {
-        unawaited(_captureTerminal(session, _detailGeneration));
-      }
     } catch (error) {
       _showError(error);
     }
@@ -712,7 +625,6 @@ class _MaidAgentConversationPageState
       );
       if (!mounted) return;
       setState(() => _launchingDraft = false);
-      if (created == null) return;
       ref
           .read(terminalTabsProvider.notifier)
           .updateMaidAgentConversationTab(
@@ -724,11 +636,9 @@ class _MaidAgentConversationPageState
           );
       _bindSession(created);
       if (!created.isStructured) {
-        if (created.source == MaidAgentSource.daemon) {
-          await Future<void>.delayed(const Duration(milliseconds: 900));
-        } else {
-          await _waitForTerminalOutput(created);
-        }
+        // A tmux/pty agent paints its first frame asynchronously; give the
+        // TUI a moment before typing the opening prompt.
+        await Future<void>.delayed(const Duration(milliseconds: 900));
         if (!mounted) return;
       }
       await _sendToSession(created, firstPrompt);
@@ -737,21 +647,6 @@ class _MaidAgentConversationPageState
       setState(() => _launchingDraft = false);
       _showError(error);
     }
-  }
-
-  /// Waits for the launched TUI to paint its first frame before typing the
-  /// opening prompt, so a slower terminal agent does not swallow the input.
-  Future<void> _waitForTerminalOutput(MaidAgentSession session) async {
-    final deadline = DateTime.now().add(const Duration(seconds: 4));
-    while (mounted && DateTime.now().isBefore(deadline)) {
-      await _captureTerminal(session, _detailGeneration);
-      if (_terminalRaw.trim().isNotEmpty) {
-        await Future<void>.delayed(const Duration(milliseconds: 450));
-        return;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 150));
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 600));
   }
 
   Future<List<MaidAgentFileEntry>> _completeForDraft(
@@ -1196,9 +1091,7 @@ class _MaidAgentConversationPageState
           session: session,
           interactive: interactive,
           narrow: narrow,
-          hud: session.source == MaidAgentSource.daemon
-              ? (_daemonHud ?? session.hud)
-              : session.hud,
+          hud: _daemonHud ?? session.hud,
         ),
       ],
     );

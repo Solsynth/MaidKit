@@ -193,182 +193,221 @@ class MaidCafeAgentHostExecutor implements AgentHostExecutor {
   }
 
   /// Runs [script] in one daemon terminal session and returns what it printed.
-  ///
-  /// Nothing about the session's own chatter is trusted to be quiet: the script
-  /// is wrapped in two markers and only what falls between them is the result.
-  /// What the shell echoes back — of the payload, of its prompt, of whatever an
-  /// operator's `~/.zshrc` draws on every line — lands before the first marker
-  /// or after the last one, and is dropped.
   Future<String> _runShell(
     String script, {
     required bool terminalStdin,
     AgentCancelToken? cancelToken,
     AgentExecutionSink? sink,
   }) async {
-    final nonce = _newRunNonce();
-    final begin = '${_markerPrefix}BEGIN-$nonce###';
-    final end = '${_markerPrefix}END-$nonce:';
-    final lines = daemonShellPayload(
-      script,
+    final result = await runDaemonShellScript(
+      server: server,
+      target: target,
+      terminals: terminals,
+      script: script,
       terminalStdin: terminalStdin,
-      nonce: nonce,
-    ).toList();
+      cancelToken: cancelToken,
+      sink: sink,
+    );
+    final status = result.stopped
+        ? '\n[stopped by user]'
+        : result.exitCode == null || result.exitCode == 0
+        ? ''
+        : '\n[exit ${result.exitCode}]';
+    return '${limitAgentOutput(result.output)}$status';
+  }
+}
 
-    final output = StringBuffer();
-    // The session's own noise until the begin marker, and everything after it
-    // that has not been classified yet.
-    final chatter = StringBuffer();
-    final gathered = StringBuffer();
-    final ended = Completer<int?>();
-    var began = false;
-    var searched = 0;
-    var matchAt = -1;
-    var streamed = 0;
-    // Set once the session is open; see the quiet-phase deadline below.
-    Timer? quiet;
-    const decoder = Utf8Decoder(allowMalformed: true);
+/// Result of a script run in one daemon terminal session.
+class DaemonShellResult {
+  const DaemonShellResult({
+    required this.output,
+    required this.exitCode,
+    required this.stopped,
+  });
 
-    void append(String text) {
-      final remaining = maxStreamedAgentCharacters - output.length;
-      if (remaining <= 0 || text.isEmpty) return;
-      final kept = text.length <= remaining
-          ? text
-          : text.substring(0, remaining);
-      output.write(kept);
-      sink?.onOutput?.call(kept);
-    }
+  /// The script's output with terminal framing settled and the session's own
+  /// chatter removed, still untruncated.
+  final String output;
 
-    /// Hands over everything that cannot still turn into the end marker, so a
-    /// marker split across chunks is never mistaken for output. [flush] is for
-    /// the end of the run, when nothing more can arrive.
-    void deliver({bool flush = false}) {
-      if (!began) return;
-      final text = gathered.toString();
-      final readable = matchAt >= 0
-          ? matchAt
-          : flush
-          ? text.length
-          : math.max(0, text.length - (end.length - 1));
-      if (readable <= streamed) return;
-      final from = streamed;
-      streamed = readable;
-      append(text.substring(from, readable));
-    }
+  /// The script's exit status, or null when the session ended without one.
+  final int? exitCode;
 
-    /// Looks for the end marker, and for the status it carries: the status is
-    /// only believed once its own `###` terminator arrived.
-    void scan() {
-      final text = gathered.toString();
-      if (matchAt < 0) {
-        final at = text.indexOf(end, searched);
-        if (at < 0) {
-          searched = math.max(0, text.length - (end.length - 1));
-          deliver();
-          return;
-        }
-        matchAt = at;
-      }
-      final tail = text.substring(matchAt + end.length);
-      final close = tail.indexOf('###');
-      deliver();
-      if (close >= 0 && !ended.isCompleted) {
-        ended.complete(int.tryParse(tail.substring(0, close)));
-      }
-    }
+  final bool stopped;
+}
 
-    void feed(String text) {
-      if (began) {
-        gathered.write(text);
-        scan();
+/// Runs [script] in one daemon terminal session and returns what it printed.
+///
+/// Nothing about the session's own chatter is trusted to be quiet: the script
+/// is wrapped in two markers and only what falls between them is the result.
+/// What the shell echoes back — of the payload, of its prompt, of whatever an
+/// operator's `~/.zshrc` draws on every line — lands before the first marker
+/// or after the last one, and is dropped.
+Future<DaemonShellResult> runDaemonShellScript({
+  required Server server,
+  required MaidCafeTerminalTarget target,
+  required MaidCafeTerminalConnectionManager terminals,
+  required String script,
+  bool terminalStdin = false,
+  AgentCancelToken? cancelToken,
+  AgentExecutionSink? sink,
+}) async {
+  final nonce = _newRunNonce();
+  final begin = '${_markerPrefix}BEGIN-$nonce###';
+  final end = '${_markerPrefix}END-$nonce:';
+  final lines = daemonShellPayload(
+    script,
+    terminalStdin: terminalStdin,
+    nonce: nonce,
+  ).toList();
+
+  final output = StringBuffer();
+  // The session's own noise until the begin marker, and everything after it
+  // that has not been classified yet.
+  final chatter = StringBuffer();
+  final gathered = StringBuffer();
+  final ended = Completer<int?>();
+  var began = false;
+  var searched = 0;
+  var matchAt = -1;
+  var streamed = 0;
+  // Set once the session is open; see the quiet-phase deadline below.
+  Timer? quiet;
+  const decoder = Utf8Decoder(allowMalformed: true);
+
+  void append(String text) {
+    final remaining = maxStreamedAgentCharacters - output.length;
+    if (remaining <= 0 || text.isEmpty) return;
+    final kept = text.length <= remaining ? text : text.substring(0, remaining);
+    output.write(kept);
+    sink?.onOutput?.call(kept);
+  }
+
+  /// Hands over everything that cannot still turn into the end marker, so a
+  /// marker split across chunks is never mistaken for output. [flush] is for
+  /// the end of the run, when nothing more can arrive.
+  void deliver({bool flush = false}) {
+    if (!began) return;
+    final text = gathered.toString();
+    final readable = matchAt >= 0
+        ? matchAt
+        : flush
+        ? text.length
+        : math.max(0, text.length - (end.length - 1));
+    if (readable <= streamed) return;
+    final from = streamed;
+    streamed = readable;
+    append(text.substring(from, readable));
+  }
+
+  /// Looks for the end marker, and for the status it carries: the status is
+  /// only believed once its own `###` terminator arrived.
+  void scan() {
+    final text = gathered.toString();
+    if (matchAt < 0) {
+      final at = text.indexOf(end, searched);
+      if (at < 0) {
+        searched = math.max(0, text.length - (end.length - 1));
+        deliver();
         return;
       }
-      chatter.write(text);
-      // Only the tail can still hold the marker, so the session's own scrollback
-      // never grows without bound before it arrives.
-      if (chatter.length > _chatterCap) {
-        final kept = chatter.toString().substring(
-          chatter.length - _chatterRoom,
-        );
-        chatter
-          ..clear()
-          ..write(kept);
-      }
-      final at = chatter.toString().indexOf(begin);
-      if (at < 0) return;
-      began = true;
-      quiet?.cancel();
-      feed(chatter.toString().substring(at + begin.length));
+      matchAt = at;
     }
-
-    final handle = await terminals.openTerminal(
-      server,
-      target,
-      onOutput: (chunk) => feed(decoder.convert(chunk)),
-      onExit: (exitCode) {
-        // A script that exits the shell (or a daemon that ends the session)
-        // ends the run without the marker; the session's own status stands in.
-        if (!ended.isCompleted) ended.complete(exitCode);
-      },
-    );
-    // A shell that never runs the payload — an allowlisted shell without POSIX
-    // assignments, say — never prints the begin marker, and holding its complaint
-    // back would leave the card empty with nothing to act on. After this long the
-    // run gives up on the quiet phase and streams what the session said.
-    quiet = Timer(_beginTimeout, () {
-      if (began) return;
-      began = true;
-      final said = chatter.toString();
-      chatter.clear();
-      gathered.write(said);
-      deliver();
-    });
-    final session = AgentExecutionSession(
-      sendLine: (line) => terminals.writeToTerminal(handle.id, '$line\n'),
-      terminate: () => unawaited(terminals.closeTerminal(handle.id)),
-    );
-    sink?.onSession?.call(session);
-    void abort() => session.stop();
-    cancelToken?.register(abort);
-    try {
-      for (final line in lines) {
-        terminals.writeToTerminal(handle.id, '$line\n');
-      }
-      final exitCode = await ended.future;
-      cancelToken?.throwIfCancelled();
-      // A script that exited the shell never printed the end marker, and its
-      // output was still inside the hold-back: the run is over, so the tail is
-      // the tail.
-      deliver(flush: true);
-      final body = _trimSessionNoise(settleTerminalOutput(output.toString()));
-      final status = session.isStopped
-          ? '\n[stopped by user]'
-          : exitCode == null || exitCode == 0
-          ? ''
-          : '\n[exit $exitCode]';
-      return '${limitAgentOutput(body)}$status';
-    } finally {
-      quiet.cancel();
-      session.markClosed();
-      cancelToken?.unregister(abort);
-      await terminals.closeTerminal(handle.id);
+    final tail = text.substring(matchAt + end.length);
+    final close = tail.indexOf('###');
+    deliver();
+    if (close >= 0 && !ended.isCompleted) {
+      ended.complete(int.tryParse(tail.substring(0, close)));
     }
   }
 
-  /// Bounds on the session's own chatter before the begin marker: only its tail
-  /// can still hold the marker, and this is what keeps a chatty login banner
-  /// from being held in memory for the whole run.
-  static const _chatterCap = 8192;
-  static const _chatterRoom = 512;
+  void feed(String text) {
+    if (began) {
+      gathered.write(text);
+      scan();
+      return;
+    }
+    chatter.write(text);
+    // Only the tail can still hold the marker, so the session's own scrollback
+    // never grows without bound before it arrives.
+    if (chatter.length > _chatterCap) {
+      final kept = chatter.toString().substring(chatter.length - _chatterRoom);
+      chatter
+        ..clear()
+        ..write(kept);
+    }
+    final at = chatter.toString().indexOf(begin);
+    if (at < 0) return;
+    began = true;
+    quiet?.cancel();
+    feed(chatter.toString().substring(at + begin.length));
+  }
 
-  /// How long a session is given to print the begin marker before its own words
-  /// are streamed instead of held back.
-  static const _beginTimeout = Duration(seconds: 15);
-
-  /// Leading blank lines and trailing blanks are the markers' own framing, not
-  /// the script's output.
-  static String _trimSessionNoise(String value) =>
-      value.replaceFirst(RegExp(r'^[\n\r]+'), '').trimRight();
+  final handle = await terminals.openTerminal(
+    server,
+    target,
+    onOutput: (chunk) => feed(decoder.convert(chunk)),
+    onExit: (exitCode) {
+      // A script that exits the shell (or a daemon that ends the session)
+      // ends the run without the marker; the session's own status stands in.
+      if (!ended.isCompleted) ended.complete(exitCode);
+    },
+  );
+  // A shell that never runs the payload — an allowlisted shell without POSIX
+  // assignments, say — never prints the begin marker, and holding its complaint
+  // back would leave the card empty with nothing to act on. After this long the
+  // run gives up on the quiet phase and streams what the session said.
+  quiet = Timer(_beginTimeout, () {
+    if (began) return;
+    began = true;
+    final said = chatter.toString();
+    chatter.clear();
+    gathered.write(said);
+    deliver();
+  });
+  final session = AgentExecutionSession(
+    sendLine: (line) => terminals.writeToTerminal(handle.id, '$line\n'),
+    terminate: () => unawaited(terminals.closeTerminal(handle.id)),
+  );
+  sink?.onSession?.call(session);
+  void abort() => session.stop();
+  cancelToken?.register(abort);
+  try {
+    for (final line in lines) {
+      terminals.writeToTerminal(handle.id, '$line\n');
+    }
+    final exitCode = await ended.future;
+    cancelToken?.throwIfCancelled();
+    // A script that exited the shell never printed the end marker, and its
+    // output was still inside the hold-back: the run is over, so the tail is
+    // the tail.
+    deliver(flush: true);
+    return DaemonShellResult(
+      output: _trimSessionNoise(settleTerminalOutput(output.toString())),
+      exitCode: exitCode,
+      stopped: session.isStopped,
+    );
+  } finally {
+    quiet.cancel();
+    session.markClosed();
+    cancelToken?.unregister(abort);
+    await terminals.closeTerminal(handle.id);
+  }
 }
+
+/// Bounds on the session's own chatter before the begin marker: only its tail
+/// can still hold the marker, and this is what keeps a chatty login banner
+/// from being held in memory for the whole run.
+const int _chatterCap = 8192;
+const int _chatterRoom = 512;
+
+/// How long a session is given to print the begin marker before its own words
+/// are streamed instead of held back.
+const Duration _beginTimeout = Duration(seconds: 15);
+
+/// Leading blank lines and trailing blanks are the markers' own framing, not
+/// the script's output.
+String _trimSessionNoise(String value) =>
+    value.replaceFirst(RegExp(r'^[\n\r]+'), '').trimRight();
 
 /// The prefix of every marker a run puts in the stream.
 const String _markerPrefix = '###MAIDKIT-AGENT-';

@@ -14,30 +14,26 @@ view. The older built-in Assistant chat tab (`AgentChatSessionTab`, `AgentPage`)
 is separate and unchanged. The control-plane layout and workflow take
 inspiration from Paseo (`paseo.sh`):
 
-* **Structured native CLI runtime (Paseo-style).** For `claude`, `codex`,
-  `opencode`, `pi` and `omp`, MaidKit can drive the CLI directly in native
-  headless JSONL streaming mode (`claude -p --output-format stream-json`,
-  `codex exec --json`, `opencode run --format json`, `pi/omp --mode json`)
-  over SSH—rendering structured messages, collapsible thinking blocks, live
-  expandable tool-call cards, todos and turn token/cost metrics while
-  preserving native session/thread ids for `--resume` and real `SIGINT`
-  interruption. Servers with a MaidCafe daemon route let the daemon own the
-  agent process instead.
-* **Periodic streaming with persistence.** For `omp` and `pi`, MaidAgent keeps
-  a long-lived `--mode rpc` process per conversation instead of spawning a
-  fresh `--mode json -p` process each message. That preserves in-process context,
-  captures the native session id for resume, publishes the agent's live slash
-  command catalog (`available_commands_update` → composer `/` picker, persisted
-  with the conversation), applies live `set_model`/`set_thinking_level` changes,
-  sends mid-turn `steer` messages, and aborts with the protocol `abort` command.
+* **Daemon-driven agents.** Every coding-agent session is started, observed and
+  controlled through the server's MaidCafe daemon `maidagent` module; MaidKit
+  opens no SSH session for agent work. The daemon drives each agent with its
+  own backend — persistent JSON-RPC for `pi`/`omp`, structured JSONL for
+  `claude`/`codex`/`opencode`, ACP for `antigravity`, or a PTY/tmux terminal —
+  and MaidKit renders the normalized event stream: structured messages,
+  collapsible thinking blocks, expandable tool-call cards, todos, token/cost
+  metrics, and terminal snapshots for TUI backends.
+* **Periodic streaming with persistence.** For `omp` and `pi`, the daemon keeps
+  a long-lived `--mode rpc` process per conversation. That preserves in-process
+  context, captures the native session id for resume, publishes the agent's
+  live slash command catalog (`available_commands_update` → composer `/`
+  picker), applies live `set_model`/`set_thinking_level` changes, sends
+  mid-turn `steer` messages, and aborts with the protocol `abort` command.
   Other structured CLIs still use one-shot JSONL turns.
-* **Persisted structured conversations.** Conversations created or resumed in
-  MaidAgent are saved per session under
-  `<application support>/maidagent_conversations/` (session metadata, model,
-  permission mode, provider session id and timeline events). The next app run
-  loads them, normalizes an interrupted `running` turn to `idle`, and resumes
-  the native CLI with its saved provider id. Closing a session removes its
-  stored file; native tmux sessions keep living on the host as before.
+* **Persisted structured conversations.** The daemon persists session metadata
+  and event logs under its configured `historyDir`; a running turn is reported
+  `idle` on daemon reload and its saved provider session id is used to resume.
+  Closing a session removes its stored history and ends its process/tmux
+  session.
 * **Agents home canvas.** The Agents home has no page header or conversation
   sidebar: it opens straight on server quick-start cards (every non-serial
   server), ordered by how often a chat was started from each
@@ -57,11 +53,13 @@ inspiration from Paseo (`paseo.sh`):
   running spinner. A draft tab is retargeted in place to the launched session's
   id on first send, and the title follows the session/topic updates. Closing a
   working conversation asks first; closing a draft discards it. The app-wide
-  `MaidAgentWorkspaceController` keeps scanning, structured streaming and loaded
-  history shared between the home canvas and every open conversation tab.
+  `MaidAgentWorkspaceController` keeps scanning and event streaming shared
+  between the home canvas and every open conversation tab.
 * **Isolated Git worktrees.** Starting a new agent can run directly in a project
   directory or create a sibling Git worktree on a new/existing branch, with an
-  optional opening prompt.
+  optional opening prompt. Because the daemon has no exec request, the
+  worktree is created by running `git worktree add` in one daemon terminal
+  session.
 * **Unified session workspace.** Switch between **Session** (live terminal +
   structured event timeline), **Changes** (built-in Git diff viewer with
   staged/unstaged/untracked files, +/- counts, `@path` mentions and quick review
@@ -73,40 +71,40 @@ inspiration from Paseo (`paseo.sh`):
 
 ## What it drives
 
-The module recognises `codex`, `claude` (Claude Code), `antigravity`,
+The daemon module recognises `codex`, `claude` (Claude Code), `antigravity`,
 `opencode`, `pi` and `omp` (Oh My Pi) from their executable, argv hints, the
 pane's process tree and the pane title. Detection is terminal-first, so every
 TUI agent works even without a structured event protocol.
 
-* **Discovery.** SSH hosts scan `tmux list-panes` plus one process table
-  snapshot in one remote command; daemons answer
-  `GET /api/v1/agent/sessions`. Agents running outside tmux are listed
-  read-only.
-* **Status.** A session's status is inferred from the pane row: `exited` when
-  the pane is dead, `idle` after 10 s of silence (the TUI "needs you" signal),
-  `running` otherwise; structured adapters report `waiting` through a `status`
-  hook event. A status watcher kept alive by the agent pane scans every 20 s
-  and raises a system notification when a session turns `waiting`, `idle` or
+* **Discovery.** Daemons answer `GET /api/v1/agent/sessions`; no SSH scan runs.
+  Managed sessions (started by `maidagent` or backed by a persisted daemon
+  session) are listed; sessions outside tmux stay read-only.
+* **Status.** A session's status comes from the daemon: `exited` when the pane
+  is dead, `idle` after 10 s of silence (the TUI "needs you" signal), `running`
+  otherwise; structured adapters report `waiting` through a `status` hook
+  event. A status watcher kept alive by the agent pane scans every 20 s and
+  raises a system notification when a session turns `waiting`, `idle` or
   `exited` while the user has left the app (window unfocused, like the
   terminal adapters); `idle` re-notifies at most once every two minutes, and
   a dead managed tmux session stays visible as exited.
-* **Live output.** A daemon watches a selected tmux pane at
-  `daemon.agent.captureInterval` (300 ms default) and serves changes over a
-  long-poll; SSH selections capture the pane every 450 ms. Only the selected
-  session is watched.
-* **Input and keys.** Text is pasted through `tmux load-buffer`/`paste-buffer`
-  (immune to shell quoting), followed by Enter; the key deck sends whitelisted
-  tmux key names (`Escape`, `Tab`, arrows, `C-c`, …).
+* **Live output.** The daemon watches a tmux pane at
+  `daemon.agent.captureInterval` (300 ms default) and emits terminal snapshots
+  as events; MaidKit follows the session's event stream over SSE (or the
+  long-poll fallback).
+* **Input and keys.** Prompts, steering, whitelisted keys and aborts go
+  through the daemon session API; a tmux backend pastes through `tmux
+  load-buffer`/`paste-buffer`, while structured backends receive JSON over
+  their control channel.
 * **Images.** The client parses iTerm2 OSC 1337 inline images, Kitty graphics
   APC chunks and tmux DCS passthrough from terminal snapshots, and renders
   hook-supplied images. Oh My Pi is marked as image-capable.
 * **Structured events.** `POST /api/v1/agent/hooks` appends message/tool/image
-  events to a hook session (or to an existing tmux session). The client also
-  understands Claude Code and Codex JSONL session records.
+  events to a hook session (or to an existing tmux session); the daemon
+  normalizes each backend's protocol into the same event stream.
 * **Files.** The composer supports file picker, drag-and-drop and paste-as-file
   uploads into the session working directory, `@`/`/` path autocomplete, and a
-  file browser with text and image preview. Paths are confined to the session
-  working directory.
+  file browser with text and image preview. All of it goes through the daemon's
+  agent file routes; paths are confined to the session working directory.
 
 ## MaidCafe daemon module
 
@@ -139,8 +137,8 @@ and add it as a normal **MaidCafe daemon** server with the loopback endpoint
 (`daemon.agent.secret`, then `daemon.terminal.secret`, then
 `daemon.metricsSecret` from its config). A `maidcafe` server row has no SSH
 transport, so its endpoint is dialed directly even when it is loopback. Folder
-browsing, `@` path completion, file lists, previews, uploads and Git status all
-go through that daemon route or the server's SSH connection.
+browsing, `@` path completion, file lists, previews, uploads, Git status and
+worktree creation all go through that daemon route.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -180,5 +178,6 @@ Session snapshots include a `hud` object with context usage
 (`context_used`/`context_window`/`context_ratio`), structured todos, queued
 message count and token rate; todo changes also emit a stable `todo:hud` event.
 
-Without a daemon route, the same UI falls back to the server's SSH connection;
-with no route at all, the host is reported with a short reason.
+A server needs a reachable MaidCafe daemon with the `daemon.agent` module
+enabled to run coding agents. Without a daemon route, the host is reported with
+a short reason and no agent operation falls back to SSH.

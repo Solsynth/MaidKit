@@ -286,7 +286,7 @@ class MaidAgentDraft {
     this.kind,
     this.model,
     this.reasoningEffort,
-    this.backend = MaidAgentBackend.structured,
+    this.useTmux = false,
     this.permissionMode = MaidAgentPermissionMode.standard,
     this.worktreeBranch,
     required this.createdAt,
@@ -310,7 +310,10 @@ class MaidAgentDraft {
 
   /// Optional reasoning/thinking effort level supported by the selected model.
   final String? reasoningEffort;
-  final MaidAgentBackend backend;
+
+  /// Run the agent in a tmux terminal on the daemon instead of its default
+  /// structured backend.
+  final bool useTmux;
   final MaidAgentPermissionMode permissionMode;
   final String? worktreeBranch;
   final DateTime createdAt;
@@ -329,7 +332,7 @@ class MaidAgentDraft {
     bool clearModel = false,
     String? reasoningEffort,
     bool clearReasoningEffort = false,
-    MaidAgentBackend? backend,
+    bool? useTmux,
     MaidAgentPermissionMode? permissionMode,
     String? worktreeBranch,
     bool clearWorktreeBranch = false,
@@ -346,7 +349,7 @@ class MaidAgentDraft {
     reasoningEffort: clearReasoningEffort
         ? null
         : (reasoningEffort ?? this.reasoningEffort),
-    backend: backend ?? this.backend,
+    useTmux: useTmux ?? this.useTmux,
     permissionMode: permissionMode ?? this.permissionMode,
     worktreeBranch: clearWorktreeBranch
         ? null

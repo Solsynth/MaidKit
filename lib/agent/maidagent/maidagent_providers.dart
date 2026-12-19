@@ -12,9 +12,9 @@ import 'maidagent_status_notifier.dart';
 /// history.
 final maidAgentServiceProvider = Provider<MaidAgentService>((ref) {
   final service = MaidAgentService(
-    manager: ref.watch(connectionManagerProvider),
     repository: ref.watch(serverRepositoryProvider),
     registry: ref.watch(maidCafeSessionRegistryProvider),
+    terminals: ref.watch(maidCafeTerminalConnectionManagerProvider),
   );
   ref.onDispose(service.dispose);
   return service;
@@ -22,9 +22,9 @@ final maidAgentServiceProvider = Provider<MaidAgentService>((ref) {
 
 /// App-wide agent status watcher, alive while any agent pane is mounted (the
 /// workspace keeps tabs mounted, so it keeps watching while the user is on
-/// another tab). Reuses the scan fallback chain — daemon snapshots and only
-/// already-connected SSH hosts — so it opens no new connections. Notifies
-/// through the system-notification path only while the user has left the app.
+/// another tab). It scans the same daemon-backed session list the workspace
+/// uses. Notifies through the system-notification path only while the user has
+/// left the app.
 final maidAgentStatusWatcherProvider =
     Provider.autoDispose<MaidAgentStatusWatcher>((ref) {
       final service = ref.watch(maidAgentServiceProvider);

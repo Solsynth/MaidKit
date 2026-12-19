@@ -72,16 +72,9 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
     }
   }
 
-  void _syncSignature(List<Server> servers, List<SshSessionInfo> sessions) {
-    final connected = {
-      for (final session in sessions)
-        if (session.status == SessionStatus.connected) session.serverId,
-    };
+  void _syncSignature(List<Server> servers) {
     final signature = servers
-        .map(
-          (s) =>
-              '${s.id}:${s.hasMaidCafeTerminalRoute}:${s.connectionType}:${connected.contains(s.id)}',
-        )
+        .map((s) => '${s.id}:${s.hasMaidCafeTerminalRoute}:${s.connectionType}')
         .join(',');
     if (signature == _serverSignature) return;
     _serverSignature = signature;
@@ -182,16 +175,11 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
 
   List<_MaidAgentMachine> _buildMachines({
     required List<Server> servers,
-    required List<SshSessionInfo> sshSessions,
     required List<MaidAgentSession> sessions,
     required Map<String, int> usage,
     required Map<String, MaidAgentMachineAgents> usedAgents,
     required bool hideAddresses,
   }) {
-    final connectedServerIds = {
-      for (final s in sshSessions)
-        if (s.status == SessionStatus.connected) s.serverId,
-    };
     final sessionsByHost = <String, List<MaidAgentSession>>{};
     for (final session in sessions) {
       sessionsByHost.putIfAbsent(session.hostKey, () => []).add(session);
@@ -211,9 +199,7 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
             name: server.name,
             subtitle: serverAddressLabel(server, hideAddresses: hideAddresses),
             icon: Symbols.dns,
-            connected:
-                connectedServerIds.contains(server.id) ||
-                server.hasMaidCafeTerminalRoute,
+            connected: server.hasMaidCafeTerminalRoute,
             sessions: sessionsByHost['server-${server.id}'] ?? const [],
             useCount: usage['server-${server.id}'] ?? 0,
             usedAgents: rememberedFor('server-${server.id}'),
@@ -235,14 +221,11 @@ class _MaidAgentViewState extends ConsumerState<MaidAgentView> {
     final workspace = ref.watch(maidAgentWorkspaceProvider);
     final servers =
         ref.watch(serversProvider).asData?.value ?? const <Server>[];
-    final sshSessions =
-        ref.watch(sessionsProvider).asData?.value ?? const <SshSessionInfo>[];
     final hideAddresses = ref.watch(hideServerAddressesProvider);
-    _syncSignature(servers, sshSessions);
+    _syncSignature(servers);
 
     final machines = _buildMachines(
       servers: servers,
-      sshSessions: sshSessions,
       sessions: workspace.sessions,
       usage: workspace.machineUsage,
       usedAgents: workspace.machineAgents,

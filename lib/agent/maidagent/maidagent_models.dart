@@ -4,12 +4,19 @@ import 'package:flutter/foundation.dart';
 
 enum MaidAgentKind { codex, claude, antigravity, opencode, pi, omp, unknown }
 
-enum MaidAgentSource { ssh, daemon }
-
 enum MaidAgentStatus { running, idle, waiting, exited, unknown }
 
-/// How MaidKit drives or observes a session.
-enum MaidAgentBackend { structured, tmux, daemon, process }
+/// How the MaidCafe daemon drives a coding-agent session.
+enum MaidAgentBackend {
+  rpc,
+  structured,
+  acp,
+  pty,
+  tmux,
+  hook,
+  process,
+  unknown,
+}
 
 /// Execution permission tier passed to native CLIs (modeled after Paseo's
 /// provider permission/sandbox modes).
@@ -47,13 +54,6 @@ class MaidAgentSlashCommand {
   final List<String> aliases;
   final String? source;
 
-  Map<String, Object?> toJson() => {
-    'name': name,
-    'description': description,
-    if (aliases.isNotEmpty) 'aliases': aliases,
-    if (source != null) 'source': source,
-  };
-
   factory MaidAgentSlashCommand.fromJson(Map<String, dynamic> json) {
     final rawName = json['name']?.toString() ?? '';
     final name = rawName.startsWith('/') ? rawName : '/$rawName';
@@ -71,23 +71,6 @@ class MaidAgentSlashCommand {
       aliases: aliases,
       source: json['source']?.toString(),
     );
-  }
-
-  /// Parses one entry of an omp/pi RPC `available_commands_update` catalog.
-  factory MaidAgentSlashCommand.fromRpcJson(Map<String, dynamic> json) {
-    final rawName = json['name']?.toString() ?? '';
-    if (rawName.isEmpty) return const MaidAgentSlashCommand('/unknown', '');
-    final input = json['input'];
-    final hint = input is Map ? input['hint']?.toString() : null;
-    final description = [
-      json['description']?.toString().trim() ?? '',
-      if (hint != null && hint.trim().isNotEmpty) hint.trim(),
-    ].where((part) => part.isNotEmpty).join(' · ');
-    return MaidAgentSlashCommand.fromJson({
-      ...json,
-      'name': rawName,
-      'description': description,
-    });
   }
 }
 
@@ -108,12 +91,6 @@ class MaidAgentTodoItem {
   bool get isInProgress => status == 'in_progress' || status == 'active';
   bool get isAbandoned =>
       status == 'abandoned' || status == 'dropped' || status == 'cancelled';
-
-  Map<String, Object?> toJson() => {
-    'content': content,
-    'status': status,
-    if (phase != null && phase!.isNotEmpty) 'phase': phase,
-  };
 
   factory MaidAgentTodoItem.fromJson(Map<String, dynamic> json) {
     final rawStatus = json['status']?.toString().trim().toLowerCase() ?? '';
@@ -203,15 +180,6 @@ class MaidAgentHud {
     tokensPerSecond: tokensPerSecond ?? this.tokensPerSecond,
   );
 
-  Map<String, Object?> toJson() => {
-    if (contextUsed != null) 'context_used': contextUsed,
-    if (contextWindow != null) 'context_window': contextWindow,
-    if (contextRatio != null) 'context_ratio': contextRatio,
-    if (todos.isNotEmpty) 'todos': [for (final todo in todos) todo.toJson()],
-    if (queuedMessages != null) 'queued_messages': queuedMessages,
-    if (tokensPerSecond != null) 'tokens_per_second': tokensPerSecond,
-  };
-
   factory MaidAgentHud.fromJson(Map<String, dynamic> json) {
     final rawTodos = json['todos'] ?? json['todo_phases'] ?? json['todoPhases'];
     final todos = <MaidAgentTodoItem>[];
@@ -263,9 +231,8 @@ class MaidAgentHud {
 
 /// One coding-agent session, discovered on a saved server.
 ///
-/// [remoteId] is the identifier the transport understands (the daemon's
-/// session id, or the `tmux:<base64>` / `proc:<pid>` id built over SSH); [id]
-/// is unique across hosts so the UI can select one.
+/// [remoteId] is the MaidCafe daemon's session id; [id] is unique across hosts
+/// so the UI can select one.
 @immutable
 class MaidAgentSession {
   const MaidAgentSession({
@@ -273,7 +240,6 @@ class MaidAgentSession {
     required this.remoteId,
     required this.kind,
     required this.title,
-    required this.source,
     required this.hostKey,
     required this.hostName,
     required this.serverId,
@@ -288,7 +254,7 @@ class MaidAgentSession {
     this.supportsImages = false,
     this.updatedAt,
     this.cursor = 0,
-    this.backend,
+    this.backend = MaidAgentBackend.unknown,
     this.providerSessionId,
     this.model,
     this.reasoningEffort,
@@ -300,7 +266,6 @@ class MaidAgentSession {
   final String remoteId;
   final MaidAgentKind kind;
   final String title;
-  final MaidAgentSource source;
 
   /// Stable host identity: `server-<id>`.
   final String hostKey;
@@ -317,29 +282,35 @@ class MaidAgentSession {
   final bool supportsImages;
   final DateTime? updatedAt;
   final int cursor;
-  final MaidAgentBackend? backend;
+  final MaidAgentBackend backend;
   final String? providerSessionId;
   final String? model;
   final String? reasoningEffort;
   final MaidAgentPermissionMode permissionMode;
   final MaidAgentHud? hud;
 
-  MaidAgentBackend get effectiveBackend {
-    if (backend != null) return backend!;
-    if (source == MaidAgentSource.daemon) return MaidAgentBackend.daemon;
-    if (tmuxSession != null && tmuxSession!.isNotEmpty) {
-      return MaidAgentBackend.tmux;
-    }
-    return MaidAgentBackend.process;
-  }
+  /// Structured-backend sessions stream a message/tool timeline; pty and tmux
+  /// sessions stream terminal snapshots.
+  bool get isStructured => switch (backend) {
+    MaidAgentBackend.rpc ||
+    MaidAgentBackend.structured ||
+    MaidAgentBackend.acp => true,
+    _ => false,
+  };
 
-  bool get isStructured => effectiveBackend == MaidAgentBackend.structured;
+  /// Hook and process sessions are read-only; the daemon drives every other
+  /// backend.
+  bool get isInteractive => switch (backend) {
+    MaidAgentBackend.rpc ||
+    MaidAgentBackend.structured ||
+    MaidAgentBackend.acp ||
+    MaidAgentBackend.pty ||
+    MaidAgentBackend.tmux => true,
+    MaidAgentBackend.hook || MaidAgentBackend.process => false,
+    MaidAgentBackend.unknown => tmuxPane != null,
+  };
 
-  bool get isInteractive =>
-      source == MaidAgentSource.daemon ||
-      isStructured ||
-      (tmuxSession != null && tmuxSession!.isNotEmpty && tmuxPane != null);
-  bool get isReadOnly => !isInteractive && source != MaidAgentSource.daemon;
+  bool get isReadOnly => !isInteractive;
 
   MaidAgentSession copyWith({
     String? title,
@@ -363,7 +334,6 @@ class MaidAgentSession {
     remoteId: remoteId,
     kind: kind,
     title: title ?? this.title,
-    source: source,
     hostKey: hostKey,
     hostName: hostName,
     cwd: cwd ?? this.cwd,
@@ -388,83 +358,6 @@ class MaidAgentSession {
     hud: clearHud ? null : (hud ?? this.hud),
   );
 
-  Map<String, Object?> toJson() => {
-    'id': id,
-    'remoteId': remoteId,
-    'kind': kind.name,
-    'title': title,
-    'source': source.name,
-    'hostKey': hostKey,
-    'hostName': hostName,
-    if (cwd != null) 'cwd': cwd,
-    'serverId': serverId,
-    'status': status.name,
-    if (tmuxSession != null) 'tmuxSession': tmuxSession,
-    if (tmuxPane != null) 'tmuxPane': tmuxPane,
-    if (command != null) 'command': command,
-    if (pid != null) 'pid': pid,
-    if (attached) 'attached': attached,
-    if (managed) 'managed': managed,
-    if (supportsImages) 'supportsImages': supportsImages,
-    if (updatedAt != null) 'updatedAt': updatedAt!.toIso8601String(),
-    if (cursor != 0) 'cursor': cursor,
-    if (backend != null) 'backend': backend!.name,
-    if (providerSessionId != null) 'providerSessionId': providerSessionId,
-    if (model != null) 'model': model,
-    if (reasoningEffort != null) 'reasoningEffort': reasoningEffort,
-    'permissionMode': permissionMode.name,
-    if (hud != null && hud!.hasAnything) 'hud': hud!.toJson(),
-  };
-
-  /// Restores a session saved by the app's own conversation store.
-  factory MaidAgentSession.fromStoredJson(Map<String, dynamic> json) {
-    final kind =
-        MaidAgentKind.values.asNameMap()[json['kind']] ?? MaidAgentKind.unknown;
-    final source =
-        MaidAgentSource.values.asNameMap()[json['source']] ??
-        MaidAgentSource.ssh;
-    final status =
-        MaidAgentStatus.values.asNameMap()[json['status']] ??
-        MaidAgentStatus.idle;
-    final backend = MaidAgentBackend.values.asNameMap()[json['backend']];
-    final permissionMode =
-        MaidAgentPermissionMode.values.asNameMap()[json['permissionMode']] ??
-        MaidAgentPermissionMode.standard;
-    final serverId = json['serverId'] is num
-        ? (json['serverId'] as num).toInt()
-        : null;
-    if (serverId == null) {
-      throw const FormatException('Agent session has no server.');
-    }
-    return MaidAgentSession(
-      id: json['id']?.toString() ?? '',
-      remoteId: json['remoteId']?.toString() ?? '',
-      kind: kind,
-      title: json['title']?.toString() ?? '',
-      source: source,
-      hostKey: json['hostKey']?.toString() ?? 'server-$serverId',
-      hostName: json['hostName']?.toString() ?? '',
-      cwd: _optionalString(json['cwd']),
-      serverId: serverId,
-      status: status,
-      tmuxSession: _optionalString(json['tmuxSession']),
-      tmuxPane: _optionalString(json['tmuxPane']),
-      command: _optionalString(json['command']),
-      pid: json['pid'] is num ? (json['pid'] as num).toInt() : null,
-      attached: json['attached'] == true,
-      managed: json['managed'] == true,
-      supportsImages: json['supportsImages'] == true,
-      updatedAt: _parseDate(json['updatedAt']),
-      cursor: json['cursor'] is num ? (json['cursor'] as num).toInt() : 0,
-      backend: backend,
-      providerSessionId: _optionalString(json['providerSessionId']),
-      model: _optionalString(json['model']),
-      reasoningEffort: _optionalString(json['reasoningEffort']),
-      permissionMode: permissionMode,
-      hud: _optionalHud(json['hud']),
-    );
-  }
-
   factory MaidAgentSession.fromDaemonJson(
     Map<String, dynamic> json, {
     required int serverId,
@@ -486,7 +379,6 @@ class MaidAgentSession {
       remoteId: remoteId,
       kind: kind,
       title: json['title']?.toString() ?? '',
-      source: MaidAgentSource.daemon,
       hostKey: hostKey,
       hostName: hostName,
       cwd: _optionalString(json['cwd']),
@@ -501,13 +393,29 @@ class MaidAgentSession {
       supportsImages:
           json['supports_images'] == true || kind == MaidAgentKind.omp,
       updatedAt: _parseDate(json['updated_at']),
+      backend: _parseAgentBackend(json['backend'] ?? json['source']),
       model: _optionalString(json['model']),
       reasoningEffort: _optionalString(json['reasoning_effort']),
+      permissionMode:
+          MaidAgentPermissionMode.values.asNameMap()[json['permission_mode']] ??
+          MaidAgentPermissionMode.standard,
       providerSessionId: _optionalString(json['provider_session_id']),
       hud: _optionalHud(json['hud']),
     );
   }
 }
+
+MaidAgentBackend _parseAgentBackend(Object? value) =>
+    switch (value?.toString().trim().toLowerCase()) {
+      'rpc' => MaidAgentBackend.rpc,
+      'structured' => MaidAgentBackend.structured,
+      'acp' => MaidAgentBackend.acp,
+      'pty' => MaidAgentBackend.pty,
+      'tmux' => MaidAgentBackend.tmux,
+      'hook' => MaidAgentBackend.hook,
+      'process' => MaidAgentBackend.process,
+      _ => MaidAgentBackend.unknown,
+    };
 
 MaidAgentHud? _optionalHud(Object? value) {
   if (value is! Map) return null;
@@ -678,127 +586,6 @@ class MaidAgentEvent {
 
   bool get isTerminal => kind == MaidAgentEventKind.terminal;
 
-  MaidAgentEvent copyWith({
-    String? text,
-    String? title,
-    List<MaidAgentImage>? images,
-    bool? streaming,
-    String? toolInput,
-    String? toolOutput,
-    MaidAgentToolStatus? toolStatus,
-    int? durationMs,
-    int? inputTokens,
-    int? outputTokens,
-    int? cachedTokens,
-    double? costUsd,
-    String? model,
-  }) => MaidAgentEvent(
-    id: id,
-    kind: kind,
-    role: role,
-    text: text ?? this.text,
-    title: title ?? this.title,
-    images: images ?? this.images,
-    timestamp: timestamp,
-    streaming: streaming ?? this.streaming,
-    toolCallId: toolCallId,
-    toolName: toolName,
-    toolInput: toolInput ?? this.toolInput,
-    toolOutput: toolOutput ?? this.toolOutput,
-    toolStatus: toolStatus ?? this.toolStatus,
-    durationMs: durationMs ?? this.durationMs,
-    inputTokens: inputTokens ?? this.inputTokens,
-    outputTokens: outputTokens ?? this.outputTokens,
-    cachedTokens: cachedTokens ?? this.cachedTokens,
-    costUsd: costUsd ?? this.costUsd,
-    model: model ?? this.model,
-  );
-
-  Map<String, Object?> toJson() => {
-    'id': id,
-    'kind': kind.name,
-    if (role != null) 'role': role,
-    'text': text,
-    if (title != null) 'title': title,
-    if (images.isNotEmpty)
-      'images': [
-        for (final image in images)
-          {
-            'dataUrl': image.dataUrl,
-            if (image.name != null) 'name': image.name,
-          },
-      ],
-    if (timestamp != null) 'timestamp': timestamp!.toIso8601String(),
-    if (streaming) 'streaming': true,
-    if (toolCallId != null) 'toolCallId': toolCallId,
-    if (toolName != null) 'toolName': toolName,
-    if (toolInput != null) 'toolInput': toolInput,
-    if (toolOutput != null) 'toolOutput': toolOutput,
-    if (toolStatus != null) 'toolStatus': toolStatus!.name,
-    if (durationMs != null) 'durationMs': durationMs,
-    if (inputTokens != null) 'inputTokens': inputTokens,
-    if (outputTokens != null) 'outputTokens': outputTokens,
-    if (cachedTokens != null) 'cachedTokens': cachedTokens,
-    if (costUsd != null) 'costUsd': costUsd,
-    if (model != null) 'model': model,
-  };
-
-  /// Restores an event saved by the app's own conversation store.
-  factory MaidAgentEvent.fromStoredJson(Map<String, dynamic> json) {
-    final kind =
-        MaidAgentEventKind.values.asNameMap()[json['kind']] ??
-        MaidAgentEventKind.message;
-    final images = <MaidAgentImage>[];
-    final rawImages = json['images'];
-    if (rawImages is List) {
-      for (final item in rawImages) {
-        if (item is! Map) continue;
-        try {
-          final dataUrl = item['dataUrl']?.toString() ?? '';
-          images.add(
-            MaidAgentImage.fromDataUrl(
-              dataUrl,
-              name: _optionalString(item['name']),
-            ),
-          );
-        } catch (_) {
-          // One malformed image must not discard the rest of the event.
-        }
-      }
-    }
-    return MaidAgentEvent(
-      id: json['id']?.toString() ?? '',
-      kind: kind,
-      role: _optionalString(json['role']),
-      text: json['text']?.toString() ?? '',
-      title: _optionalString(json['title']),
-      images: images,
-      timestamp: _parseDate(json['timestamp']),
-      streaming: json['streaming'] == true,
-      toolCallId: _optionalString(json['toolCallId']),
-      toolName: _optionalString(json['toolName']),
-      toolInput: json['toolInput']?.toString(),
-      toolOutput: json['toolOutput']?.toString(),
-      toolStatus: MaidAgentToolStatus.values.asNameMap()[json['toolStatus']],
-      durationMs: json['durationMs'] is num
-          ? (json['durationMs'] as num).toInt()
-          : null,
-      inputTokens: json['inputTokens'] is num
-          ? (json['inputTokens'] as num).toInt()
-          : null,
-      outputTokens: json['outputTokens'] is num
-          ? (json['outputTokens'] as num).toInt()
-          : null,
-      cachedTokens: json['cachedTokens'] is num
-          ? (json['cachedTokens'] as num).toInt()
-          : null,
-      costUsd: json['costUsd'] is num
-          ? (json['costUsd'] as num).toDouble()
-          : null,
-      model: _optionalString(json['model']),
-    );
-  }
-
   factory MaidAgentEvent.fromDaemonJson(Map<String, dynamic> json) {
     final kind = switch (json['kind']?.toString()) {
       'thinking' => MaidAgentEventKind.thinking,
@@ -871,11 +658,13 @@ class MaidAgentEventPage {
     required this.events,
     required this.cursor,
     this.hud,
+    this.commands = const [],
   });
 
   final List<MaidAgentEvent> events;
   final int cursor;
   final MaidAgentHud? hud;
+  final List<MaidAgentSlashCommand> commands;
 }
 
 @immutable
@@ -1166,96 +955,4 @@ class MaidAgentGitStatus {
   bool get hasChanges => files.isNotEmpty;
   int get totalAdditions => files.fold(0, (sum, f) => sum + f.additions);
   int get totalDeletions => files.fold(0, (sum, f) => sum + f.deletions);
-}
-
-/// Parses `git status --porcelain=v1 -b` plus `git diff --numstat` output.
-MaidAgentGitStatus parseMaidAgentGitStatus({
-  required String porcelain,
-  String numstat = '',
-  bool isWorktree = false,
-}) {
-  final stats = <String, (int, int)>{};
-  for (final rawLine in const LineSplitter().convert(numstat)) {
-    final parts = rawLine.split('\t');
-    if (parts.length < 3) continue;
-    final added = int.tryParse(parts[0]) ?? 0;
-    final deleted = int.tryParse(parts[1]) ?? 0;
-    final filePath = parts.sublist(2).join('\t').trim();
-    if (filePath.isEmpty) continue;
-    final prev = stats[filePath];
-    stats[filePath] = prev == null
-        ? (added, deleted)
-        : (prev.$1 + added, prev.$2 + deleted);
-  }
-
-  String? branch;
-  String? upstream;
-  var ahead = 0;
-  var behind = 0;
-  final files = <MaidAgentGitFile>[];
-
-  for (final rawLine in const LineSplitter().convert(porcelain)) {
-    if (rawLine.isEmpty) continue;
-    if (rawLine.startsWith('## ')) {
-      final header = rawLine.substring(3).trim();
-      final bracketIdx = header.indexOf(' [');
-      final branchPart = bracketIdx >= 0
-          ? header.substring(0, bracketIdx)
-          : header;
-      final trackPart = bracketIdx >= 0 ? header.substring(bracketIdx + 2) : '';
-      if (branchPart.startsWith('No commits yet on ')) {
-        branch = branchPart.substring('No commits yet on '.length).trim();
-      } else if (branchPart.startsWith('HEAD (')) {
-        branch = 'HEAD';
-      } else {
-        final dots = branchPart.indexOf('...');
-        if (dots >= 0) {
-          branch = branchPart.substring(0, dots).trim();
-          upstream = branchPart.substring(dots + 3).trim();
-        } else {
-          branch = branchPart.trim();
-        }
-      }
-      final aheadMatch = RegExp(r'ahead (\d+)').firstMatch(trackPart);
-      final behindMatch = RegExp(r'behind (\d+)').firstMatch(trackPart);
-      if (aheadMatch != null) ahead = int.tryParse(aheadMatch.group(1)!) ?? 0;
-      if (behindMatch != null) {
-        behind = int.tryParse(behindMatch.group(1)!) ?? 0;
-      }
-      continue;
-    }
-    if (rawLine.length < 4) continue;
-    final indexStatus = rawLine[0];
-    final workTreeStatus = rawLine[1];
-    var path = rawLine.substring(3).trim();
-    // Handle renames: `old -> new`
-    final arrow = path.indexOf(' -> ');
-    if (arrow >= 0) {
-      path = path.substring(arrow + 4).trim();
-    }
-    if (path.startsWith('"') && path.endsWith('"') && path.length >= 2) {
-      path = path.substring(1, path.length - 1);
-    }
-    if (path.isEmpty) continue;
-    final counts = stats[path];
-    files.add(
-      MaidAgentGitFile(
-        path: path,
-        indexStatus: indexStatus,
-        workTreeStatus: workTreeStatus,
-        additions: counts?.$1 ?? 0,
-        deletions: counts?.$2 ?? 0,
-      ),
-    );
-  }
-
-  return MaidAgentGitStatus(
-    isGitRepo: true,
-    branch: branch,
-    upstream: upstream,
-    ahead: ahead,
-    behind: behind,
-    isWorktree: isWorktree,
-    files: files,
-  );
 }
