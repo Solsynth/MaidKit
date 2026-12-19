@@ -32,6 +32,11 @@ class _StubConnectionManager extends SshConnectionManager {
 }
 
 class _FakeTerminalAdapter implements TerminalSessionAdapter {
+  _FakeTerminalAdapter({this.cwd});
+
+  String? cwd;
+  VoidCallback? lastOpenFileManagement;
+
   @override
   Stream<Uint8List> get outgoingBytes => const Stream.empty();
 
@@ -52,7 +57,7 @@ class _FakeTerminalAdapter implements TerminalSessionAdapter {
       const TerminalTaskActivity(running: false);
 
   @override
-  String? get currentDirectory => null;
+  String? get currentDirectory => cwd;
 
   @override
   int get bufferRows => 0;
@@ -89,10 +94,14 @@ class _FakeTerminalAdapter implements TerminalSessionAdapter {
     bool autofocus = false,
     bool readOnly = false,
     bool showCursor = true,
+    VoidCallback? onOpenFileManagement,
     bool? transparentBackground,
     TerminalColorScheme? colorScheme,
     FocusOnKeyEventCallback? onKeyEvent,
-  }) => const SizedBox(key: ValueKey('sidebar-test-terminal'));
+  }) {
+    lastOpenFileManagement = onOpenFileManagement;
+    return const SizedBox(key: ValueKey('sidebar-test-terminal'));
+  }
 
   @override
   int find(String query, {bool caseSensitive = false}) => 0;
@@ -125,11 +134,15 @@ Server _server(int id, String name) => Server(
   maidCafeTerminalViaCloud: false,
 );
 
-TerminalTab _terminalTab(int serverId, String serverName) => TerminalTab(
+TerminalTab _terminalTab(
+  int serverId,
+  String serverName, {
+  _FakeTerminalAdapter? adapter,
+}) => TerminalTab(
   id: 'terminal-$serverId',
   serverId: serverId,
   serverName: serverName,
-  terminal: _FakeTerminalAdapter(),
+  terminal: adapter ?? _FakeTerminalAdapter(),
   transport: TerminalTransport.ssh,
 );
 
@@ -224,11 +237,16 @@ void main() {
   }
 
   testWidgets(
-    'auto follow tracks the active terminal and keeps the last host',
+    'starts collapsed on dashboard, auto-opens for terminals, and auto-collapses back',
     (tester) async {
       final first = _server(1, 'Alpha');
       final second = _server(2, 'Beta');
       final container = await pumpWorkspace(tester, servers: [first, second]);
+
+      // Starts collapsed when no terminal is active.
+      expect(container.read(workspaceSidebarProvider).visible, isFalse);
+      expect(find.text('sidebarFiles'.tr()), findsNothing);
+
       final notifier = container.read(terminalTabsProvider.notifier);
       final dashboard = _tab('dashboard', const DashboardTab());
       final alpha = _tab('alpha-tab', _terminalTab(1, 'Alpha'));
@@ -239,11 +257,22 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // Auto-opens when a terminal tab becomes active and follows its host.
+      expect(container.read(workspaceSidebarProvider).visible, isTrue);
       expect(
         find.text('sidebarFileFollowing'.tr(args: ['Alpha'])),
         findsOneWidget,
       );
       expect(find.text('sidebarFileConnectTitle'.tr()), findsOneWidget);
+
+      // No close button inside the sidebar — universal toggle lives in tab bar.
+      expect(
+        find.descendant(
+          of: find.byType(WorkspaceSidebar),
+          matching: find.byTooltip('sidebarHide'.tr()),
+        ),
+        findsNothing,
+      );
 
       notifier.selectTab(beta.id);
       await tester.pumpAndSettle();
@@ -252,8 +281,14 @@ void main() {
         findsOneWidget,
       );
 
-      // A non-terminal tab keeps the last followed host instead of blanking.
+      // Switching back to dashboard auto-collapses an auto-opened sidebar,
+      // while remembering the last followed host when reopened manually.
       notifier.selectTab(dashboard.id);
+      await tester.pumpAndSettle();
+      expect(container.read(workspaceSidebarProvider).visible, isFalse);
+      expect(find.text('sidebarFiles'.tr()), findsNothing);
+
+      await tester.tap(find.byTooltip('sidebarShow'.tr()));
       await tester.pumpAndSettle();
       expect(
         find.text('sidebarFileFollowing'.tr(args: ['Beta'])),
@@ -277,73 +312,131 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('sidebarFileFixed'.tr()));
+    // Pin the currently followed server via the compact pin toggle.
+    await tester.tap(find.byTooltip('sidebarFileFixed'.tr()));
     await tester.pumpAndSettle();
     expect(
-      tester
-          .widget<DropdownButton<int>>(find.byType(DropdownButton<int>))
-          .value,
-      first.id,
+      container.read(workspaceSidebarProvider).transferMode,
+      FileTransferServerMode.fixed,
+    );
+    expect(container.read(workspaceSidebarProvider).fixedServerId, first.id);
+    expect(
+      find.descendant(
+        of: find.byType(WorkspaceSidebar),
+        matching: find.text(first.name),
+      ),
+      findsOneWidget,
     );
 
-    await tester.tap(find.byType(DropdownButton<int>));
+    // Switch pinned server via the host picker menu.
+    await tester.tap(
+      find.descendant(
+        of: find.byType(WorkspaceSidebar),
+        matching: find.text(first.name),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text(second.name).last);
     await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<DropdownButton<int>>(find.byType(DropdownButton<int>))
-          .value,
-      second.id,
-    );
+    expect(container.read(workspaceSidebarProvider).fixedServerId, second.id);
 
-    // Following another terminal does not move the pinned server.
+    // Pinned mode keeps the sidebar open and pinned on non-terminal tabs.
     notifier.selectTab(dashboard.id);
     await tester.pumpAndSettle();
+    expect(container.read(workspaceSidebarProvider).visible, isTrue);
+    expect(container.read(workspaceSidebarProvider).fixedServerId, second.id);
     expect(
-      tester
-          .widget<DropdownButton<int>>(find.byType(DropdownButton<int>))
-          .value,
-      second.id,
+      find.descendant(
+        of: find.byType(WorkspaceSidebar),
+        matching: find.text(second.name),
+      ),
+      findsOneWidget,
     );
   });
 
-  testWidgets('the sidebar collapses, reopens, and keeps its agent chat', (
-    tester,
-  ) async {
-    await pumpWorkspace(
-      tester,
-      withAgentProviders: true,
-      viewSize: const Size(1024, 800),
-    );
+  testWidgets(
+    'animates open/close via tab bar toggle, keeps agent chat, and opens history as a sheet',
+    (tester) async {
+      await pumpWorkspace(
+        tester,
+        withAgentProviders: true,
+        viewSize: const Size(1024, 800),
+      );
 
-    await tester.tap(
-      find.descendant(
+      // Starts closed on dashboard.
+      expect(find.text('sidebarFiles'.tr()), findsNothing);
+
+      // Tap tabbar toggle and verify mid-flight animation width is between 0 and full.
+      await tester.tap(find.byTooltip('sidebarShow'.tr()));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final sidebarBox = find.ancestor(
         of: find.byType(WorkspaceSidebar),
-        matching: find.byTooltip('sidebarHide'.tr()),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('sidebarFiles'.tr()), findsNothing);
+        matching: find.byType(ClipRect),
+      );
+      final midWidth = tester.getSize(sidebarBox.first).width;
+      expect(midWidth, greaterThan(0));
+      expect(midWidth, lessThan(320));
 
-    await tester.tap(find.byTooltip('sidebarShow'.tr()));
-    await tester.pumpAndSettle();
-    expect(find.text('sidebarFiles'.tr()), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.text('sidebarFiles'.tr()), findsOneWidget);
 
-    await tester.tap(find.text('sidebarAgent'.tr()));
-    await tester.pumpAndSettle();
-    expect(find.byType(AgentChatView), findsOneWidget);
+      await tester.tap(find.text('sidebarAgent'.tr()));
+      await tester.pumpAndSettle();
+      expect(find.byType(AgentChatView), findsOneWidget);
 
-    await tester.tap(
-      find.descendant(
-        of: find.byType(WorkspaceSidebar),
-        matching: find.byTooltip('sidebarHide'.tr()),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('sidebarShow'.tr()));
-    await tester.pumpAndSettle();
-    expect(find.byType(AgentChatView), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+      // History button opens a bottom sheet instead of a nested sidebar.
+      await tester.tap(find.byTooltip('agentConversations'.tr()));
+      await tester.pumpAndSettle();
+      expect(find.text('agentChats'.tr()), findsOneWidget);
+      Navigator.of(tester.element(find.text('agentChats'.tr()))).pop();
+      await tester.pumpAndSettle();
+
+      // Collapse and reopen via tabbar button; AgentChatView stays preserved.
+      await tester.tap(find.byTooltip('sidebarHide'.tr()));
+      await tester.pumpAndSettle();
+      expect(find.text('sidebarFiles'.tr()), findsNothing);
+
+      await tester.tap(find.byTooltip('sidebarShow'.tr()));
+      await tester.pumpAndSettle();
+      expect(find.byType(AgentChatView), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'terminal right-click open file management opens the sidebar at terminal cwd',
+    (tester) async {
+      final server = _server(1, 'Alpha');
+      final adapter = _FakeTerminalAdapter(cwd: '/var/log/app');
+      final container = await pumpWorkspace(tester, servers: [server]);
+      final notifier = container.read(terminalTabsProvider.notifier);
+      final dashboard = _tab('dashboard', const DashboardTab());
+      final alpha = _tab(
+        'alpha-tab',
+        _terminalTab(1, 'Alpha', adapter: adapter),
+      );
+      notifier.state = TerminalTabsState(
+        tabs: [dashboard, alpha],
+        selectedTabId: alpha.id,
+      );
+      await tester.pumpAndSettle();
+
+      // Dismiss the sidebar manually first.
+      await tester.tap(find.byTooltip('sidebarHide'.tr()));
+      await tester.pumpAndSettle();
+      expect(container.read(workspaceSidebarProvider).visible, isFalse);
+
+      // Invoke the terminal context menu action.
+      expect(adapter.lastOpenFileManagement, isNotNull);
+      adapter.lastOpenFileManagement!();
+      await tester.pumpAndSettle();
+
+      final sidebarState = container.read(workspaceSidebarProvider);
+      expect(sidebarState.visible, isTrue);
+      expect(sidebarState.section, WorkspaceSidebarSection.files);
+      expect(sidebarState.fileNavigationRequest?.serverId, server.id);
+      expect(sidebarState.fileNavigationRequest?.path, '/var/log/app');
+    },
+  );
 }

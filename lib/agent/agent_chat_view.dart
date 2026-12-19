@@ -94,6 +94,7 @@ class AgentChatView extends ConsumerStatefulWidget {
     required this.autofocus,
     required this.onTitleChanged,
     required this.onWorkingChanged,
+    this.historyAsSheet = false,
   });
 
   final String tabId;
@@ -103,6 +104,10 @@ class AgentChatView extends ConsumerStatefulWidget {
 
   final ValueChanged<String> onTitleChanged;
   final ValueChanged<bool> onWorkingChanged;
+
+  /// When true, conversation history opens as a modal bottom sheet instead of
+  /// a nested sidebar (used when embedded inside the workspace sidebar).
+  final bool historyAsSheet;
 
   @override
   ConsumerState<AgentChatView> createState() => _AgentChatViewState();
@@ -1493,6 +1498,93 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
     builder: (_) => const _AgentCapabilitiesSheet(),
   );
 
+  Future<void> _showConversationHistorySheet() => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    useRootNavigator: true,
+    builder: (sheetContext) => Consumer(
+      builder: (context, sheetRef, _) {
+        final conversations =
+            sheetRef.watch(agentConversationsProvider).asData?.value ??
+            const <AgentConversation>[];
+        final scheme = Theme.of(context).colorScheme;
+        return StatefulBuilder(
+          builder: (context, setSheetState) => SheetScaffold(
+            titleText: 'agentChats'.tr(),
+            heightFactor: 0.75,
+            actions: [
+              IconButton(
+                tooltip: 'agentNewConversation'.tr(),
+                onPressed: _working
+                    ? null
+                    : () {
+                        _startNewConversation();
+                        if (sheetContext.mounted) Navigator.pop(sheetContext);
+                      },
+                icon: const Icon(Symbols.add),
+              ),
+            ],
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 4, 12, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'agentGhostConversation'.tr(),
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ),
+                      Switch(
+                        value: _ghost,
+                        onChanged: _working
+                            ? null
+                            : (value) {
+                                _setGhost(value);
+                                setSheetState(() {});
+                              },
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: MaidKitSpace.xs),
+                Expanded(
+                  child: conversations.isEmpty
+                      ? Center(
+                          child: Text(
+                            'agentNoConversations'.tr(),
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: scheme.onSurfaceVariant),
+                          ),
+                        )
+                      : ListView.separated(
+                          itemCount: conversations.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 4),
+                          itemBuilder: (_, index) {
+                            final conversation = conversations[index];
+                            return _ConversationTile(
+                              conversation: conversation,
+                              selected: conversation.id == _conversationId,
+                              onTap: () {
+                                Navigator.pop(sheetContext);
+                                unawaited(_loadConversation(conversation.id));
+                              },
+                              onDelete: () => _deleteConversation(conversation),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
+
   Future<void> _deleteProvider(AgentProvider provider) async {
     final confirmed = await showMaidKitConfirmAlert(
       'agentDeleteProviderConfirm'.tr(args: [provider.name]),
@@ -1640,7 +1732,9 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
         );
         final historyButton = IconButton(
           tooltip: 'agentConversations'.tr(),
-          onPressed: () => _showSidebar.value = !_showSidebar.value,
+          onPressed: widget.historyAsSheet
+              ? () => unawaited(_showConversationHistorySheet())
+              : () => _showSidebar.value = !_showSidebar.value,
           visualDensity: VisualDensity.compact,
           icon: const Icon(Symbols.history),
         );
@@ -1652,59 +1746,58 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
         );
         return MaidKitAppScaffold(
           appBar: AppBar(
-            actions: [
-              if (compact)
-                // AppBar lays actions out in a shrink-wrapped Row, which gives
-                // a scroll view unbounded width; cap it to the pane so a narrow
-                // sidebar scrolls the selectors instead of overflowing.
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: (constraints.maxWidth - 24).clamp(0.0, 400.0),
-                  ),
-                  child: SingleChildScrollView(
+            automaticallyImplyLeading: !compact,
+            titleSpacing: compact ? MaidKitSpace.sm : null,
+            title: compact
+                ? SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
-                      children: [
-                        ...selectors,
-                        historyButton,
-                        capabilitiesButton,
-                      ],
+                      children: selectors,
                     ),
-                  ),
-                )
-              else ...[
-                ...selectors,
-                historyButton,
-                capabilitiesButton,
-              ],
+                  )
+                : null,
+            actions: [
+              if (!compact) ...selectors,
+              historyButton,
+              capabilitiesButton,
               const SizedBox(width: 8),
             ],
           ),
-          body: ResponsiveSidebar(
-            isLeft: false,
-            showSidebar: _showSidebar,
-            sidebarWidth: 360,
-            minWideSidebarWidth: 300,
-            maxWideSidebarWidth: 400,
-            minMainContentWidth: 480,
-            // The pane's sheet, not the window paper: this chat lives inside a
-            // panel, and the sidebar is a quiet edge of that same surface.
-            sidebarBackgroundColor: Theme.of(context).scaffoldBackgroundColor,
-            sidebarElevation: 0,
-            sidebarContent: _buildConversationSidebar(
-              conversations: conversations,
-              scheme: scheme,
-            ),
-            mainContent: _buildChat(
-              servers: servers,
-              mcpServers: mcpServers,
-              mentionCandidates: mentionCandidates,
-              scheme: scheme,
-              compact: compact,
-              windowTokens: windowTokens,
-            ),
-          ),
+          body: widget.historyAsSheet
+              ? _buildChat(
+                  servers: servers,
+                  mcpServers: mcpServers,
+                  mentionCandidates: mentionCandidates,
+                  scheme: scheme,
+                  compact: compact,
+                  windowTokens: windowTokens,
+                )
+              : ResponsiveSidebar(
+                  isLeft: false,
+                  showSidebar: _showSidebar,
+                  sidebarWidth: 360,
+                  minWideSidebarWidth: 300,
+                  maxWideSidebarWidth: 400,
+                  minMainContentWidth: 480,
+                  // The pane's sheet, not the window paper: this chat lives inside a
+                  // panel, and the sidebar is a quiet edge of that same surface.
+                  sidebarBackgroundColor: Theme.of(context)
+                      .scaffoldBackgroundColor,
+                  sidebarElevation: 0,
+                  sidebarContent: _buildConversationSidebar(
+                    conversations: conversations,
+                    scheme: scheme,
+                  ),
+                  mainContent: _buildChat(
+                    servers: servers,
+                    mcpServers: mcpServers,
+                    mentionCandidates: mentionCandidates,
+                    scheme: scheme,
+                    compact: compact,
+                    windowTokens: windowTokens,
+                  ),
+                ),
         );
       },
     );

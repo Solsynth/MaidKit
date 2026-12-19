@@ -132,11 +132,21 @@ class _FileDragData {
 class FileManagementTabView extends ConsumerStatefulWidget {
   const FileManagementTabView({
     required this.tab,
+    this.requestedPath,
+    this.requestedPathVersion,
     @visibleForTesting this.fileClientFactory,
     super.key,
   });
 
   final FileManagementTab tab;
+
+  /// Optional external directory navigation request (e.g. when a terminal's
+  /// context menu opens the workspace sidebar at its current working directory).
+  final String? requestedPath;
+
+  /// Monotonically increasing version paired with [requestedPath] so repeating
+  /// a request for the same directory still navigates back to it.
+  final int? requestedPathVersion;
 
   /// Optional test hook to supply a fake [RemoteFileClient] without an SSH
   /// socket.
@@ -401,8 +411,10 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
     // The starting path and favorite folders come from the server row, which a
     // browser reads over HTTP too.
     final server = _serverRecord();
-    _remotePath =
-        widget.tab.initialPath ?? server?.fileManagementInitialPath ?? '.';
+    final requested = widget.requestedPath?.trim();
+    _remotePath = (requested != null && requested.isNotEmpty)
+        ? requested
+        : (widget.tab.initialPath ?? server?.fileManagementInitialPath ?? '.');
     _favoritePaths = decodeStringList(server?.fileManagementFavorites);
     _leftRemotePathController = TextEditingController(text: _leftRemotePath);
     _leftRemotePathFocusNode = FocusNode()
@@ -426,6 +438,17 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       debugLabel: 'file-management-right-search',
     );
     _refreshRemote();
+  }
+
+  @override
+  void didUpdateWidget(covariant FileManagementTabView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final requested = widget.requestedPath?.trim();
+    if (requested != null &&
+        requested.isNotEmpty &&
+        widget.requestedPathVersion != oldWidget.requestedPathVersion) {
+      unawaited(_navigateRemote(requested));
+    }
   }
 
   bool get _leftIsRemote => _leftServerId != null;

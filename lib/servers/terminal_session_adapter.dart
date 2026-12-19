@@ -17,6 +17,7 @@ Menu terminalContextMenu({
   required VoidCallback onCopy,
   required VoidCallback onPaste,
   required VoidCallback onSelectAll,
+  VoidCallback? onOpenFileManagement,
 }) => Menu(
   children: [
     MenuAction(
@@ -37,6 +38,14 @@ Menu terminalContextMenu({
       image: MenuImage.icon(Symbols.select_all),
       callback: onSelectAll,
     ),
+    if (onOpenFileManagement != null) ...[
+      MenuSeparator(),
+      MenuAction(
+        title: 'sessionsOpenFileManagement'.tr(),
+        image: MenuImage.icon(Symbols.folder_open),
+        callback: onOpenFileManagement,
+      ),
+    ],
   ],
 );
 
@@ -214,6 +223,7 @@ abstract interface class TerminalSessionAdapter {
     bool autofocus = false,
     bool readOnly = false,
     bool showCursor = true,
+    VoidCallback? onOpenFileManagement,
     bool? transparentBackground,
     TerminalColorScheme? colorScheme,
     FocusOnKeyEventCallback? onKeyEvent,

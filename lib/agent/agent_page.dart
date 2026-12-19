@@ -10,12 +10,17 @@ class AgentPage extends StatelessWidget {
     required this.autofocus,
     required this.onTitleChanged,
     required this.onWorkingChanged,
+    this.historyAsSheet = false,
   });
 
   final String tabId;
   final bool autofocus;
   final ValueChanged<String> onTitleChanged;
   final ValueChanged<bool> onWorkingChanged;
+
+  /// When true, conversation history opens as a modal bottom sheet instead of
+  /// a nested sidebar (used when embedded inside the workspace sidebar).
+  final bool historyAsSheet;
 
   @override
   Widget build(BuildContext context) {
@@ -24,6 +29,7 @@ class AgentPage extends StatelessWidget {
       autofocus: autofocus,
       onTitleChanged: onTitleChanged,
       onWorkingChanged: onWorkingChanged,
+      historyAsSheet: historyAsSheet,
     );
   }
 }

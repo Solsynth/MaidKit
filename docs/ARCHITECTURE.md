@@ -151,11 +151,16 @@ File transfer section reuses `FileManagementTabView` from
 `file_management_tab.dart`; it has two server modes — auto follow, which tracks
 the server of the selected tab's terminal (remembering the last host across
 non-terminal tabs), and fixed, which pins one server from a dropdown. The
-Agent section reuses `AgentPage`/`AgentChatView`. The sidebar collapses from
-its own header or the tab bar toggle, stays mounted offstage so a chat or file
-browser keeps its state, and hides below 1024 logical pixels. A terminal's
-context menu is clipboard-only; it no longer opens a file manager beside the
-shell.
+Agent section reuses `AgentPage`/`AgentChatView` with conversation history
+presented as a bottom sheet rather than a nested sidebar. The sidebar starts
+collapsed when no terminal is active, opens automatically when a terminal tab
+becomes active (unless dismissed by the user), animates smoothly as a
+dividerless Island card separated from the main pane by workspace canvas space,
+toggles from the universal tab bar button, stays mounted offstage so a chat or
+file browser keeps its state, and hides below 1024 logical pixels. A terminal's
+context menu retains *Open File Management*, which opens the sidebar to the
+terminal's server and navigates the file browser to the shell's current working
+directory.
 
 The home dashboard (`canSplitTab`) never splits: it is the workspace's floor
 and fills the pane area it occupies. It is also the only tab that cannot be

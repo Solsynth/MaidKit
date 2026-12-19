@@ -34,6 +34,10 @@ class MaidKitPanel extends StatelessWidget {
   /// card border (used for desktop split-view layouts).
   final bool flat;
 
+  /// Optional corner radius override (e.g. rounded dividerless Island panes
+  /// inside a split tab when combined with `flat: true`).
+  final BorderRadius? borderRadius;
+
   const MaidKitPanel({
     super.key,
     this.child,
@@ -46,6 +50,7 @@ class MaidKitPanel extends StatelessWidget {
     this.emphasized = true,
     this.highlighted = false,
     this.flat = false,
+    this.borderRadius,
   });
 
   /// Brightness an idle panel's content keeps, as a fraction of its own.
@@ -68,18 +73,11 @@ class MaidKitPanel extends StatelessWidget {
     // hairline, so it still reads as a pane: a body that paints no surface of
     // its own — the file manager, a settings page — must not become a hole
     // with no edge, which only a terminal's own dark backdrop can survive.
-    final color = emphasized
+    final isIslandPane = flat && borderRadius != null;
+    final color = (emphasized || isIslandPane)
         ? scheme.surfaceContainerLow
         : scheme.surfaceContainerLowest;
-    // Inside a pane the sheet *is* the page paper: a tab body that paints its
-    // own surface — a page scaffold, a pushed detail page, an editor — fills
-    // the panel's tone instead of cutting a paper-coloured hole in the card.
-    // Cards inside step one tone off the sheet (`surfaceContainer` on a live
-    // `surfaceContainerLow` pane, `surfaceContainerLow` on an idle
-    // `surfaceContainerLowest` pane), leaving `surfaceContainerHigh` and
-    // `surfaceContainerHighest` available for nested surfaces, inputs and
-    // tracks inside those cards.
-    final cardColor = emphasized
+    final cardColor = (emphasized || isIslandPane)
         ? scheme.surfaceContainer
         : scheme.surfaceContainerLow;
     final body = child ?? const SizedBox.shrink();
@@ -97,7 +95,9 @@ class MaidKitPanel extends StatelessWidget {
         // dimmed pane's filter both end on the card's corner.
         clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
-          borderRadius: flat ? BorderRadius.zero : MaidKitRadius.cardRadius,
+          borderRadius:
+              borderRadius ??
+              (flat ? BorderRadius.zero : MaidKitRadius.cardRadius),
           // One hairline around the live pane: enough to name it at a glance,
           // quiet enough to stay a sheet rather than a boxed control. A drag
           // hovering this slot takes the same hairline at full strength. An

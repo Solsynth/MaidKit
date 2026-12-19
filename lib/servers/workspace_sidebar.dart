@@ -31,18 +31,34 @@ enum FileTransferServerMode {
   fixed,
 }
 
+/// One-shot directory navigation request targeting a server's sidebar file
+/// browser (e.g. from a terminal's context menu "Open File Management").
+class SidebarFileNavigationRequest {
+  const SidebarFileNavigationRequest({
+    required this.id,
+    required this.serverId,
+    required this.path,
+  });
+
+  final int id;
+  final int serverId;
+  final String path;
+}
+
 class WorkspaceSidebarState {
   const WorkspaceSidebarState({
-    this.visible = true,
+    this.visible = false,
     this.section = WorkspaceSidebarSection.files,
     this.transferMode = FileTransferServerMode.follow,
     this.fixedServerId,
+    this.fileNavigationRequest,
   });
 
   final bool visible;
   final WorkspaceSidebarSection section;
   final FileTransferServerMode transferMode;
   final int? fixedServerId;
+  final SidebarFileNavigationRequest? fileNavigationRequest;
 
   WorkspaceSidebarState copyWith({
     bool? visible,
@@ -50,6 +66,7 @@ class WorkspaceSidebarState {
     FileTransferServerMode? transferMode,
     int? fixedServerId,
     bool clearFixedServer = false,
+    SidebarFileNavigationRequest? fileNavigationRequest,
   }) => WorkspaceSidebarState(
     visible: visible ?? this.visible,
     section: section ?? this.section,
@@ -57,6 +74,7 @@ class WorkspaceSidebarState {
     fixedServerId: clearFixedServer
         ? null
         : fixedServerId ?? this.fixedServerId,
+    fileNavigationRequest: fileNavigationRequest ?? this.fileNavigationRequest,
   );
 }
 
@@ -67,6 +85,9 @@ final workspaceSidebarProvider =
 
 class WorkspaceSidebarNotifier extends Notifier<WorkspaceSidebarState> {
   int? _lastFollowServerId;
+  bool _autoOpened = false;
+  bool _dismissedByUser = false;
+  int _navigationSeq = 0;
 
   /// The most recent terminal server the follow mode saw, kept while the
   /// selected tab is something other than a terminal.
@@ -75,20 +96,38 @@ class WorkspaceSidebarNotifier extends Notifier<WorkspaceSidebarState> {
   @override
   WorkspaceSidebarState build() {
     final tabs = ref.read(terminalTabsProvider);
+    final activeTerminalServerId = ref.read(followedTerminalServerIdProvider);
     final initial =
-        ref.read(followedTerminalServerIdProvider) ??
+        activeTerminalServerId ??
         tabs.tabs
             .map(terminalServerIdForWorkspaceTab)
             .whereType<int>()
             .firstOrNull;
     if (initial != null) _lastFollowServerId = initial;
+    _autoOpened = activeTerminalServerId != null;
+    _dismissedByUser = false;
+
     ref.listen<int?>(followedTerminalServerIdProvider, (_, next) {
-      if (next != null) _lastFollowServerId = next;
+      if (next != null) {
+        _lastFollowServerId = next;
+        if (!state.visible && !_dismissedByUser) {
+          _autoOpened = true;
+          state = state.copyWith(visible: true);
+        }
+      } else if (state.visible &&
+          _autoOpened &&
+          state.section == WorkspaceSidebarSection.files &&
+          state.transferMode == FileTransferServerMode.follow) {
+        _autoOpened = false;
+        state = state.copyWith(visible: false);
+      }
     });
-    return const WorkspaceSidebarState();
+    return WorkspaceSidebarState(visible: activeTerminalServerId != null);
   }
 
   void setVisible(bool value) {
+    _autoOpened = false;
+    _dismissedByUser = !value;
     if (state.visible == value) return;
     state = state.copyWith(visible: value);
   }
@@ -96,11 +135,17 @@ class WorkspaceSidebarNotifier extends Notifier<WorkspaceSidebarState> {
   void toggleVisible() => setVisible(!state.visible);
 
   void setSection(WorkspaceSidebarSection section) {
+    if (section == WorkspaceSidebarSection.agent) {
+      _autoOpened = false;
+    }
     if (state.section == section) return;
     state = state.copyWith(section: section);
   }
 
   void setTransferMode(FileTransferServerMode mode) {
+    if (mode == FileTransferServerMode.fixed) {
+      _autoOpened = false;
+    }
     if (state.transferMode == mode) return;
     state = state.copyWith(transferMode: mode);
   }
@@ -110,6 +155,31 @@ class WorkspaceSidebarNotifier extends Notifier<WorkspaceSidebarState> {
     state = serverId == null
         ? state.copyWith(clearFixedServer: true)
         : state.copyWith(fixedServerId: serverId);
+  }
+
+  /// Opens the sidebar to the file-transfer section for [serverId], optionally
+  /// navigating its file browser to [path] (such as a terminal's current
+  /// working directory).
+  void openFilesForServer(int serverId, {String? path}) {
+    _dismissedByUser = false;
+    _autoOpened = false;
+    _lastFollowServerId = serverId;
+    final trimmedPath = path?.trim();
+    final request = (trimmedPath != null && trimmedPath.isNotEmpty)
+        ? SidebarFileNavigationRequest(
+            id: ++_navigationSeq,
+            serverId: serverId,
+            path: trimmedPath,
+          )
+        : state.fileNavigationRequest;
+    state = state.copyWith(
+      visible: true,
+      section: WorkspaceSidebarSection.files,
+      fixedServerId: state.transferMode == FileTransferServerMode.fixed
+          ? serverId
+          : state.fixedServerId,
+      fileNavigationRequest: request,
+    );
   }
 }
 
@@ -139,6 +209,10 @@ final followedTerminalServerIdProvider = Provider<int?>((ref) {
 /// a terminal: the sidebar stays put across tab switches, while the file panel
 /// can follow whichever host the active terminal is connected to or stay
 /// pinned to one server.
+///
+/// Styled as a dividerless Island card matching Solian's `AccountScreen`
+/// two-pane pattern: separated from the main pane by workspace canvas space
+/// and rounded top corners rather than a border rule.
 class WorkspaceSidebar extends ConsumerStatefulWidget {
   const WorkspaceSidebar({super.key, required this.width});
 
@@ -175,84 +249,104 @@ class _WorkspaceSidebarState extends ConsumerState<WorkspaceSidebar> {
         .where((server) => server.id == followedId)
         .firstOrNull;
 
-    return Container(
+    final sheetColor = scheme.surfaceContainerLow;
+    return SizedBox(
       width: widget.width,
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerLowest,
-        border: Border(
-          left: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5)),
+      child: Theme(
+        data: theme.copyWith(
+          scaffoldBackgroundColor: sheetColor,
+          canvasColor: sheetColor,
+          cardTheme: theme.cardTheme.copyWith(color: scheme.surfaceContainer),
         ),
-      ),
-      child: Column(
-        children: [
-          SizedBox(
-            height: 40,
-            child: Row(
-              children: [
-                Expanded(
-                  child: _SidebarSectionButton(
-                    icon: Symbols.folder_open,
-                    label: 'sidebarFiles'.tr(),
-                    selected: state.section == WorkspaceSidebarSection.files,
-                    onTap: () =>
-                        notifier.setSection(WorkspaceSidebarSection.files),
-                  ),
-                ),
-                Expanded(
-                  child: _SidebarSectionButton(
-                    icon: Symbols.smart_toy,
-                    label: 'sidebarAgent'.tr(),
-                    selected: state.section == WorkspaceSidebarSection.agent,
-                    onTap: () =>
-                        notifier.setSection(WorkspaceSidebarSection.agent),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'sidebarHide'.tr(),
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(
-                    minWidth: 36,
-                    minHeight: 36,
-                  ),
-                  onPressed: () => notifier.setVisible(false),
-                  icon: const Icon(Symbols.close, size: 18),
-                ),
-              ],
-            ),
+        child: Card(
+          elevation: 0,
+          surfaceTintColor: Colors.transparent,
+          color: sheetColor,
+          margin: EdgeInsets.zero,
+          clipBehavior: Clip.antiAlias,
+          shape: const RoundedRectangleBorder(
+            borderRadius: MaidKitRadius.cardRadius,
           ),
-          Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                for (final section in WorkspaceSidebarSection.values)
-                  if (_visited.contains(section))
-                    Offstage(
-                      offstage: state.section != section,
-                      child: ExcludeFocus(
-                        excluding: state.section != section,
-                        child: TickerMode(
-                          enabled: state.section == section,
-                          child: switch (section) {
-                            WorkspaceSidebarSection.files =>
-                              _SidebarFilesSection(
-                                state: state,
-                                notifier: notifier,
-                                servers: servers,
-                                followedId: followedId,
-                                followedServer: followedServer,
-                                transferServer: transferServer,
-                              ),
-                            WorkspaceSidebarSection.agent =>
-                              const _SidebarAgentSection(),
-                          },
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  MaidKitSpace.sm,
+                  MaidKitSpace.sm,
+                  MaidKitSpace.sm,
+                  MaidKitSpace.xs,
+                ),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainer,
+                    borderRadius: BorderRadius.circular(MaidKitRadius.md),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(3),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: _SidebarSectionButton(
+                            icon: Symbols.folder_open,
+                            label: 'sidebarFiles'.tr(),
+                            selected:
+                                state.section == WorkspaceSidebarSection.files,
+                            onTap: () => notifier.setSection(
+                              WorkspaceSidebarSection.files,
+                            ),
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 3),
+                        Expanded(
+                          child: _SidebarSectionButton(
+                            icon: Symbols.smart_toy,
+                            label: 'sidebarAgent'.tr(),
+                            selected:
+                                state.section == WorkspaceSidebarSection.agent,
+                            onTap: () => notifier.setSection(
+                              WorkspaceSidebarSection.agent,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-              ],
-            ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    for (final section in WorkspaceSidebarSection.values)
+                      if (_visited.contains(section))
+                        Offstage(
+                          offstage: state.section != section,
+                          child: ExcludeFocus(
+                            excluding: state.section != section,
+                            child: TickerMode(
+                              enabled: state.section == section,
+                              child: switch (section) {
+                                WorkspaceSidebarSection.files =>
+                                  _SidebarFilesSection(
+                                    state: state,
+                                    notifier: notifier,
+                                    servers: servers,
+                                    followedId: followedId,
+                                    followedServer: followedServer,
+                                    transferServer: transferServer,
+                                  ),
+                                WorkspaceSidebarSection.agent =>
+                                  const _SidebarAgentSection(),
+                              },
+                            ),
+                          ),
+                        ),
+                  ],
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -275,44 +369,46 @@ class _SidebarSectionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final foreground = selected
+        ? scheme.onSecondaryContainer
+        : scheme.onSurfaceVariant;
     return Tooltip(
       message: label,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
-          height: 40,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(
-                color: selected ? scheme.primary : Colors.transparent,
-                width: 2,
-              ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            height: 32,
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: MaidKitSpace.sm),
+            decoration: BoxDecoration(
+              color: selected ? scheme.secondaryContainer : Colors.transparent,
+              borderRadius: BorderRadius.circular(MaidKitRadius.sm),
             ),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                size: 16,
-                color: selected ? scheme.primary : scheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                    color: selected
-                        ? scheme.onSurface
-                        : scheme.onSurfaceVariant,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 16, color: foreground),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: foreground,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -339,12 +435,14 @@ class _SidebarFilesSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     final server = transferServer;
     final fixedId = state.fixedServerId;
     final fixedValue = servers.any((server) => server.id == fixedId)
         ? fixedId
+        : null;
+    final navRequest =
+        server != null && state.fileNavigationRequest?.serverId == server.id
+        ? state.fileNavigationRequest
         : null;
 
     return Column(
@@ -352,104 +450,18 @@ class _SidebarFilesSection extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(
             MaidKitSpace.sm,
-            MaidKitSpace.sm,
+            MaidKitSpace.xs,
             MaidKitSpace.sm,
             MaidKitSpace.xs,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SegmentedButton<FileTransferServerMode>(
-                segments: [
-                  ButtonSegment(
-                    value: FileTransferServerMode.follow,
-                    icon: const Icon(Symbols.sync, size: 16),
-                    label: Text('sidebarFileFollow'.tr()),
-                  ),
-                  ButtonSegment(
-                    value: FileTransferServerMode.fixed,
-                    icon: const Icon(Symbols.push_pin, size: 16),
-                    label: Text('sidebarFileFixed'.tr()),
-                  ),
-                ],
-                selected: {state.transferMode},
-                showSelectedIcon: false,
-                style: const ButtonStyle(
-                  visualDensity: VisualDensity.compact,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                onSelectionChanged: (selection) {
-                  final mode = selection.first;
-                  if (mode == FileTransferServerMode.fixed &&
-                      fixedValue == null) {
-                    notifier.setFixedServerId(
-                      followedId ?? servers.firstOrNull?.id,
-                    );
-                  }
-                  notifier.setTransferMode(mode);
-                },
-              ),
-              const SizedBox(height: 6),
-              if (state.transferMode == FileTransferServerMode.follow)
-                Row(
-                  children: [
-                    Icon(
-                      Symbols.link,
-                      size: 16,
-                      color: followedServer == null
-                          ? scheme.onSurfaceVariant
-                          : scheme.primary,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        followedServer == null
-                            ? 'sidebarFileNoTerminal'.tr()
-                            : 'sidebarFileFollowing'.tr(
-                                args: [followedServer!.name],
-                              ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: followedServer == null
-                              ? scheme.onSurfaceVariant
-                              : scheme.onSurface,
-                        ),
-                      ),
-                    ),
-                  ],
-                )
-              else
-                InputDecorator(
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: MaidKitSpace.sm,
-                      vertical: 4,
-                    ),
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<int>(
-                      isDense: true,
-                      isExpanded: true,
-                      value: fixedValue,
-                      hint: Text('sidebarFileSelectServer'.tr()),
-                      items: [
-                        for (final server in servers)
-                          DropdownMenuItem(
-                            value: server.id,
-                            child: Text(
-                              server.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                      ],
-                      onChanged: (id) => notifier.setFixedServerId(id),
-                    ),
-                  ),
-                ),
-            ],
+          child: _SidebarFileTargetBar(
+            mode: state.transferMode,
+            servers: servers,
+            followedId: followedId,
+            followedServer: followedServer,
+            transferServer: server,
+            fixedValue: fixedValue,
+            notifier: notifier,
           ),
         ),
         Expanded(
@@ -468,6 +480,8 @@ class _SidebarFilesSection extends StatelessWidget {
               : _SidebarFileBrowser(
                   key: ValueKey('sidebar-files-${server.id}'),
                   server: server,
+                  requestedPath: navRequest?.path,
+                  requestedPathVersion: navRequest?.id,
                 ),
         ),
       ],
@@ -475,12 +489,228 @@ class _SidebarFilesSection extends StatelessWidget {
   }
 }
 
+sealed class _SidebarHostChoice {
+  const _SidebarHostChoice();
+}
+
+final class _FollowTerminalChoice extends _SidebarHostChoice {
+  const _FollowTerminalChoice();
+}
+
+final class _PinServerChoice extends _SidebarHostChoice {
+  const _PinServerChoice(this.serverId);
+
+  final int serverId;
+}
+
+/// Compact, borderless host target bar for the sidebar file browser.
+///
+/// Combines the current host readout, server picker menu (auto-follow or any
+/// pinned server), and a one-click pin toggle into a single tonal row.
+class _SidebarFileTargetBar extends StatelessWidget {
+  const _SidebarFileTargetBar({
+    required this.mode,
+    required this.servers,
+    required this.followedId,
+    required this.followedServer,
+    required this.transferServer,
+    required this.fixedValue,
+    required this.notifier,
+  });
+
+  final FileTransferServerMode mode;
+  final List<Server> servers;
+  final int? followedId;
+  final Server? followedServer;
+  final Server? transferServer;
+  final int? fixedValue;
+  final WorkspaceSidebarNotifier notifier;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isFollow = mode == FileTransferServerMode.follow;
+    final activeServer = transferServer;
+    final label = isFollow
+        ? (followedServer == null
+              ? 'sidebarFileNoTerminal'.tr()
+              : 'sidebarFileFollowing'.tr(args: [followedServer!.name]))
+        : (activeServer?.name ?? 'sidebarFileSelectServer'.tr());
+
+    return Material(
+      color: scheme.surfaceContainer,
+      borderRadius: BorderRadius.circular(MaidKitRadius.md),
+      clipBehavior: Clip.antiAlias,
+      child: SizedBox(
+        height: 34,
+        child: Row(
+          children: [
+            Expanded(
+              child: PopupMenuButton<_SidebarHostChoice>(
+                tooltip: isFollow
+                    ? 'sidebarFileFollow'.tr()
+                    : 'sidebarFileSelectServer'.tr(),
+                position: PopupMenuPosition.under,
+                onSelected: (choice) {
+                  switch (choice) {
+                    case _FollowTerminalChoice():
+                      notifier.setTransferMode(FileTransferServerMode.follow);
+                    case _PinServerChoice(:final serverId):
+                      notifier.setFixedServerId(serverId);
+                      notifier.setTransferMode(FileTransferServerMode.fixed);
+                  }
+                },
+                itemBuilder: (context) => [
+                  PopupMenuItem<_SidebarHostChoice>(
+                    value: const _FollowTerminalChoice(),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Symbols.sync,
+                          size: 16,
+                          color: isFollow
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: MaidKitSpace.sm),
+                        Expanded(
+                          child: Text(
+                            'sidebarFileFollow'.tr(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (isFollow)
+                          Icon(Symbols.check, size: 16, color: scheme.primary),
+                      ],
+                    ),
+                  ),
+                  if (servers.isNotEmpty) const PopupMenuDivider(height: 8),
+                  for (final s in servers)
+                    PopupMenuItem<_SidebarHostChoice>(
+                      value: _PinServerChoice(s.id),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Symbols.dns,
+                            size: 16,
+                            color: !isFollow && fixedValue == s.id
+                                ? scheme.primary
+                                : scheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: MaidKitSpace.sm),
+                          Expanded(
+                            child: Text(
+                              s.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (!isFollow && fixedValue == s.id)
+                            Icon(
+                              Symbols.check,
+                              size: 16,
+                              color: scheme.primary,
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+                child: Padding(
+                  padding: const EdgeInsets.only(
+                    left: MaidKitSpace.md - 2,
+                    right: MaidKitSpace.xs,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        isFollow ? Symbols.link : Symbols.push_pin,
+                        size: 15,
+                        color: activeServer == null
+                            ? scheme.onSurfaceVariant
+                            : scheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w500,
+                            color: activeServer == null
+                                ? scheme.onSurfaceVariant
+                                : scheme.onSurface,
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        Symbols.unfold_more,
+                        size: 15,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: (isFollow ? 'sidebarFileFixed' : 'sidebarFileFollow')
+                  .tr(),
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              style: isFollow
+                  ? null
+                  : IconButton.styleFrom(
+                      backgroundColor: scheme.secondaryContainer,
+                      foregroundColor: scheme.onSecondaryContainer,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+                      ),
+                    ),
+              onPressed: () {
+                if (isFollow) {
+                  if (fixedValue == null) {
+                    notifier.setFixedServerId(
+                      followedId ?? servers.firstOrNull?.id,
+                    );
+                  }
+                  notifier.setTransferMode(FileTransferServerMode.fixed);
+                } else {
+                  notifier.setTransferMode(FileTransferServerMode.follow);
+                }
+              },
+              icon: Icon(
+                Symbols.push_pin,
+                size: 15,
+                color: isFollow
+                    ? scheme.onSurfaceVariant
+                    : scheme.onSecondaryContainer,
+              ),
+            ),
+            const SizedBox(width: 2),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Reuses the file manager's own tab render for the sidebar, connecting the
 /// host first when its transport is not up yet.
 class _SidebarFileBrowser extends ConsumerStatefulWidget {
-  const _SidebarFileBrowser({super.key, required this.server});
+  const _SidebarFileBrowser({
+    super.key,
+    required this.server,
+    this.requestedPath,
+    this.requestedPathVersion,
+  });
 
   final Server server;
+  final String? requestedPath;
+  final int? requestedPathVersion;
 
   @override
   ConsumerState<_SidebarFileBrowser> createState() =>
@@ -538,17 +768,21 @@ class _SidebarFileBrowserState extends ConsumerState<_SidebarFileBrowser> {
       id: 'sidebar-files-${server.id}',
       serverId: server.id,
       serverName: server.name,
+      initialPath: widget.requestedPath,
     );
     return ClipRect(
       child: FileManagementTabView(
         key: ValueKey('sidebar-files-view-${server.id}'),
         tab: tab,
+        requestedPath: widget.requestedPath,
+        requestedPathVersion: widget.requestedPathVersion,
       ),
     );
   }
 }
 
-/// Reuses the agent chat's own tab render inside the sidebar.
+/// Reuses the agent chat's own tab render inside the sidebar, presenting
+/// conversation history as a bottom sheet rather than a nested sidebar.
 class _SidebarAgentSection extends StatelessWidget {
   const _SidebarAgentSection();
 
@@ -556,6 +790,7 @@ class _SidebarAgentSection extends StatelessWidget {
   Widget build(BuildContext context) => const AgentPage(
     tabId: 'workspace-sidebar-agent',
     autofocus: false,
+    historyAsSheet: true,
     onTitleChanged: _noopTitle,
     onWorkingChanged: _noopWorking,
   );

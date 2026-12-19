@@ -368,6 +368,7 @@ class MaidTermSessionAdapter implements TerminalSessionAdapter {
     bool autofocus = false,
     bool readOnly = false,
     bool showCursor = true,
+    VoidCallback? onOpenFileManagement,
     bool? transparentBackground,
     TerminalColorScheme? colorScheme,
     FocusOnKeyEventCallback? onKeyEvent,
@@ -446,6 +447,7 @@ class MaidTermSessionAdapter implements TerminalSessionAdapter {
     if (readOnly) return terminal;
     return AppContextMenuRegion(
       menuBuilder: () => terminalContextMenu(
+        onOpenFileManagement: onOpenFileManagement,
         hasSelection: _controller.hasSelection,
         canPaste: true,
         onCopy: _copySelectionToClipboard,

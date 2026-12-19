@@ -18,6 +18,7 @@ class TerminalFindHost extends StatefulWidget {
     this.transparentBackground,
     this.colorScheme,
     this.onKeyEvent,
+    this.onOpenFileManagement,
   });
 
   final TerminalSessionAdapter adapter;
@@ -30,6 +31,7 @@ class TerminalFindHost extends StatefulWidget {
   /// caller passes the current one on every rebuild.
   final TerminalColorScheme? colorScheme;
   final FocusOnKeyEventCallback? onKeyEvent;
+  final VoidCallback? onOpenFileManagement;
 
   @override
   State<TerminalFindHost> createState() => _TerminalFindHostState();
@@ -200,6 +202,7 @@ class _TerminalFindHostState extends State<TerminalFindHost> {
                 autofocus: widget.autofocus,
                 readOnly: widget.readOnly,
                 showCursor: widget.showCursor,
+                onOpenFileManagement: widget.onOpenFileManagement,
                 transparentBackground: widget.transparentBackground,
                 colorScheme: widget.colorScheme,
                 onKeyEvent: widget.onKeyEvent,

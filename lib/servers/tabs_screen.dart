@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
@@ -66,8 +67,14 @@ class SessionsWorkspace extends ConsumerWidget {
     final sessions = ref.watch(sessionsProvider);
     final servers = ref.watch(serversProvider);
     final sidebar = ref.watch(workspaceSidebarProvider);
+    final scheme = Theme.of(context).colorScheme;
 
     return MaidKitAppScaffold(
+      // The workspace canvas shares the tab bar's `surfaceContainerLowest`
+      // paper so the main pane and the right sidebar read as two dividerless
+      // Island sheets separated by canvas space (matching Solian's
+      // AccountScreen).
+      backgroundColor: scheme.surfaceContainerLowest,
       // The workspace paints edge to edge. The top inset is owned by the tab
       // bar (and by the intro when no tabs are open); the bottom inset is
       // owned by whatever ends up on the bottom edge — a pane's terminal
@@ -84,57 +91,35 @@ class SessionsWorkspace extends ConsumerWidget {
             320.0,
             380.0,
           );
-          // The sidebar stays mounted while collapsed so its agent chat and
-          // file browser keep their state; offstage it takes no layout space.
-          final sidebarView = SizedBox(
-            width: showSidebar ? sidebarWidth : 0,
-            child: Offstage(
-              offstage: !showSidebar,
-              child: ExcludeFocus(
-                excluding: !showSidebar,
-                child: TickerMode(
-                  enabled: showSidebar,
-                  child: OverflowBox(
-                    alignment: Alignment.topLeft,
-                    minWidth: sidebarWidth,
-                    maxWidth: sidebarWidth,
-                    child: WorkspaceSidebar(width: sidebarWidth),
-                  ),
-                ),
-              ),
-            ),
-          );
+          final sidebarWidget = WorkspaceSidebar(width: sidebarWidth);
           if (tabs.isEmpty) {
-            return Row(
-              children: [
-                const Expanded(
-                  child: SafeArea(
-                    top: true,
-                    bottom: false,
-                    // With no tab open there is nothing to mount into, so the
-                    // same launcher opens a tab of its own.
-                    child: PaneLauncher(paneId: null),
-                  ),
-                ),
-                sidebarView,
-              ],
+            return _AnimatedWorkspaceSidebarSplit(
+              showSidebar: showSidebar,
+              sidebarWidth: sidebarWidth,
+              mainContent: const SafeArea(
+                top: true,
+                bottom: false,
+                // With no tab open there is nothing to mount into, so the
+                // same launcher opens a tab of its own.
+                child: PaneLauncher(paneId: null),
+              ),
+              sidebar: sidebarWidget,
             );
           }
           return Column(
             children: [
               _WorkspaceTabBar(tabs: tabs),
               Expanded(
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: _SessionLayoutView(
-                        tabs: tabs,
-                        servers: servers,
-                        sessions: sessions,
-                      ),
-                    ),
-                    sidebarView,
-                  ],
+                child: _AnimatedWorkspaceSidebarSplit(
+                  showSidebar: showSidebar,
+                  sidebarWidth: sidebarWidth,
+                  hasSplits: tabs.selectedTab?.hasSplits ?? false,
+                  mainContent: _SessionLayoutView(
+                    tabs: tabs,
+                    servers: servers,
+                    sessions: sessions,
+                  ),
+                  sidebar: sidebarWidget,
                 ),
               ),
             ],
@@ -143,6 +128,200 @@ class SessionsWorkspace extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Animates the workspace's dividerless Island split between [mainContent] and
+/// [sidebar].
+///
+/// While open, both sides sit as rounded sheets separated by an 8 dp canvas
+/// gap (mirroring Solian's `AccountScreen`). When collapsed, the sidebar stays
+/// mounted offstage at zero width so its agent chat and file browser preserve
+/// their state without ticking or holding focus.
+class _AnimatedWorkspaceSidebarSplit extends StatefulWidget {
+  const _AnimatedWorkspaceSidebarSplit({
+    required this.showSidebar,
+    required this.sidebarWidth,
+    required this.mainContent,
+    required this.sidebar,
+    this.hasSplits = false,
+  });
+
+  final bool showSidebar;
+  final double sidebarWidth;
+  final Widget mainContent;
+  final Widget sidebar;
+  final bool hasSplits;
+
+  @override
+  State<_AnimatedWorkspaceSidebarSplit> createState() =>
+      _AnimatedWorkspaceSidebarSplitState();
+}
+
+class _AnimatedWorkspaceSidebarSplitState
+    extends State<_AnimatedWorkspaceSidebarSplit>
+    with TickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    value: widget.showSidebar ? 1.0 : 0.0,
+    duration: const Duration(milliseconds: 240),
+    reverseDuration: const Duration(milliseconds: 200),
+  );
+  late final Animation<double> _animation = CurvedAnimation(
+    parent: _controller,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
+  );
+  late final AnimationController _splitController = AnimationController(
+    vsync: this,
+    value: widget.hasSplits ? 1.0 : 0.0,
+    duration: const Duration(milliseconds: 240),
+    reverseDuration: const Duration(milliseconds: 200),
+  );
+  late final Animation<double> _splitAnimation = CurvedAnimation(
+    parent: _splitController,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
+  );
+  late final Listenable _combined = Listenable.merge([
+    _animation,
+    _splitAnimation,
+  ]);
+
+  @override
+  void didUpdateWidget(covariant _AnimatedWorkspaceSidebarSplit oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (widget.showSidebar != oldWidget.showSidebar) {
+      if (reduceMotion) {
+        _controller.value = widget.showSidebar ? 1.0 : 0.0;
+      } else if (widget.showSidebar) {
+        _controller.forward();
+      } else {
+        _controller.reverse();
+      }
+    }
+    if (widget.hasSplits != oldWidget.hasSplits) {
+      if (reduceMotion) {
+        _splitController.value = widget.hasSplits ? 1.0 : 0.0;
+      } else if (widget.hasSplits) {
+        _splitController.forward();
+      } else {
+        _splitController.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _splitController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _combined,
+      child: widget.sidebar,
+      builder: (context, sidebarChild) {
+        final t = _animation.value;
+        final s = _splitAnimation.value;
+        final collapsed = t == 0.0;
+        final outerInset = MaidKitSpace.sm * t;
+        final gap = MaidKitSpace.sm * t;
+        final frameProgress = math.max(t, s);
+        final mainLeftInset = MaidKitSpace.sm * frameProgress;
+        final mainRightInset = MaidKitSpace.sm * s * (1.0 - t);
+        final mainBottomInset = MaidKitSpace.sm * frameProgress;
+        final cornerRadius = MaidKitRadius.card * t * (1.0 - s);
+
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  mainLeftInset,
+                  0,
+                  mainRightInset,
+                  mainBottomInset,
+                ),
+                // Always keep ClipRRect in the tree (with Clip.none when square)
+                // so animating the sidebar or toggling splits never reparents
+                // mainContent and remounts live terminal/editor subtrees.
+                child: ClipRRect(
+                  clipBehavior: cornerRadius > 0 ? Clip.antiAlias : Clip.none,
+                  borderRadius: cornerRadius > 0
+                      ? BorderRadius.circular(cornerRadius)
+                      : BorderRadius.zero,
+                  child: widget.mainContent,
+                ),
+              ),
+            ),
+            if (gap > 0) SizedBox(width: gap),
+            Padding(
+              padding: EdgeInsets.only(right: outerInset, bottom: outerInset),
+              child: ClipRect(
+                child: SizedBox(
+                  width: widget.sidebarWidth * t,
+                  child: Offstage(
+                    offstage: collapsed,
+                    child: ExcludeFocus(
+                      excluding: !widget.showSidebar,
+                      child: TickerMode(
+                        enabled: !collapsed,
+                        child: Opacity(
+                          opacity: t.clamp(0.0, 1.0),
+                          child: OverflowBox(
+                            alignment: Alignment.topLeft,
+                            minWidth: widget.sidebarWidth,
+                            maxWidth: widget.sidebarWidth,
+                            child: sidebarChild,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Opens the workspace sidebar's file browser on [tab]'s server and navigates
+/// it to the terminal's current working directory.
+///
+/// On viewports narrower than [workspaceSidebarMinBreakpoint] (where the
+/// sidebar is hidden), falls back to opening a standalone file-management tab.
+void _openFilesForTerminal(
+  BuildContext context,
+  WidgetRef ref,
+  TerminalTab tab,
+) {
+  // A right-click does not focus a pane, so select this terminal first so the
+  // sidebar follows its host cleanly.
+  ref.read(terminalTabsProvider.notifier).select(tab.id);
+  final cwd = tab.terminal.currentDirectory;
+  if (MediaQuery.sizeOf(context).width >= workspaceSidebarMinBreakpoint) {
+    ref
+        .read(workspaceSidebarProvider.notifier)
+        .openFilesForServer(tab.serverId, path: cwd);
+    return;
+  }
+  final server = ref
+      .read(serversProvider)
+      .asData
+      ?.value
+      .where((item) => item.id == tab.serverId)
+      .firstOrNull;
+  if (server == null) return;
+  ref
+      .read(terminalTabsProvider.notifier)
+      .openFileManagement(server, initialPath: cwd);
 }
 
 SshSessionInfo? _sessionForTab(
@@ -289,11 +468,12 @@ class _ResizableSplit extends StatefulWidget {
 }
 
 class _ResizableSplitState extends State<_ResizableSplit> {
-  /// Visual width of the splitter line between two panes.
-  static const double _dividerWidth = 1.0;
+  /// Canvas gutter between split Island panes — matches the dividerless gap
+  /// between the main workspace and the right sidebar.
+  static const double _gutterExtent = MaidKitSpace.sm;
 
-  /// Hit target width centered over the divider line for easy pointer grabbing.
-  static const double _hitTargetExtent = 10.0;
+  /// Hit target centered over the gutter for easy pointer grabbing.
+  static const double _hitTargetExtent = 12.0;
 
   double? _dragRatio;
   bool _hovering = false;
@@ -321,13 +501,17 @@ class _ResizableSplitState extends State<_ResizableSplit> {
   Widget build(BuildContext context) {
     final isHorizontal = widget.axis == SessionSplitAxis.horizontal;
     final scheme = Theme.of(context).colorScheme;
+    final active = _hovering || _dragRatio != null;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxExtent = isHorizontal
             ? constraints.maxWidth
             : constraints.maxHeight;
-        final available = maxExtent - _dividerWidth;
+        final available = (maxExtent - _gutterExtent).clamp(
+          120.0,
+          double.infinity,
+        );
         final firstExtent = (available * _ratio).clamp(60.0, available - 60.0);
         final secondExtent = available - firstExtent;
 
@@ -338,32 +522,45 @@ class _ResizableSplitState extends State<_ResizableSplit> {
             child: widget.first,
           ),
           SizedBox(
-            width: isHorizontal ? _dividerWidth : double.infinity,
-            height: isHorizontal ? double.infinity : _dividerWidth,
+            width: isHorizontal ? _gutterExtent : double.infinity,
+            height: isHorizontal ? double.infinity : _gutterExtent,
             child: Stack(
               clipBehavior: Clip.none,
               alignment: Alignment.center,
               children: [
-                Positioned.fill(
-                  child: ColoredBox(
-                    color: (_hovering || _dragRatio != null)
-                        ? scheme.primary
-                        : scheme.outlineVariant.withValues(alpha: 0.6),
+                // Quiet at rest (pure workspace canvas, no divider rule);
+                // reveals a small capsule handle only while hovered or dragged.
+                IgnorePointer(
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 140),
+                    opacity: active ? 1.0 : 0.0,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 140),
+                      curve: Curves.easeOut,
+                      width: isHorizontal ? 3 : (_dragRatio != null ? 44 : 32),
+                      height: isHorizontal ? (_dragRatio != null ? 44 : 32) : 3,
+                      decoration: BoxDecoration(
+                        color: _dragRatio != null
+                            ? scheme.primary
+                            : scheme.outline.withValues(alpha: 0.7),
+                        borderRadius: BorderRadius.circular(MaidKitRadius.pill),
+                      ),
+                    ),
                   ),
                 ),
                 Positioned(
                   left: isHorizontal
-                      ? -(_hitTargetExtent - _dividerWidth) / 2
+                      ? -(_hitTargetExtent - _gutterExtent) / 2
                       : 0,
                   right: isHorizontal
-                      ? -(_hitTargetExtent - _dividerWidth) / 2
+                      ? -(_hitTargetExtent - _gutterExtent) / 2
                       : 0,
                   top: isHorizontal
                       ? 0
-                      : -(_hitTargetExtent - _dividerWidth) / 2,
+                      : -(_hitTargetExtent - _gutterExtent) / 2,
                   bottom: isHorizontal
                       ? 0
-                      : -(_hitTargetExtent - _dividerWidth) / 2,
+                      : -(_hitTargetExtent - _gutterExtent) / 2,
                   child: MouseRegion(
                     cursor: isHorizontal
                         ? SystemMouseCursors.resizeColumn
@@ -527,13 +724,24 @@ class _SessionPaneView extends ConsumerWidget {
           if (event.buttons & kPrimaryButton == 0) return;
           ref.read(terminalTabsProvider.notifier).focusPane(paneId);
         },
-        child: MaidKitPanel(
-          margin: EdgeInsets.zero,
-          flat: true,
-          // The focused pane reads as the live one; the others dim, the same
-          // way an unfocused window does.
-          emphasized: focused,
-          highlighted: highlighted,
+        child: TweenAnimationBuilder<double>(
+          tween: Tween<double>(end: movable ? 1.0 : 0.0),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          builder: (context, radiusT, panelChild) => MaidKitPanel(
+            margin: EdgeInsets.zero,
+            flat: true,
+            borderRadius: radiusT > 0
+                ? BorderRadius.circular(MaidKitRadius.card * radiusT)
+                : null,
+            // The focused pane reads as the live one; the others dim, the same
+            // way an unfocused window does.
+            emphasized: focused,
+            highlighted: highlighted,
+            child: panelChild,
+          ),
           child: Column(
             children: [
               if (terminal != null)
@@ -543,7 +751,6 @@ class _SessionPaneView extends ConsumerWidget {
                   terminal: terminal,
                   focused: focused,
                   movable: movable,
-                  accepting: highlighted,
                 ),
               Expanded(
                 // The workspace bar owns the top safe area; strip it here so
@@ -601,7 +808,6 @@ class _TerminalPaneHeader extends ConsumerWidget {
     required this.terminal,
     required this.focused,
     required this.movable,
-    required this.accepting,
   });
 
   final WorkspaceTab tab;
@@ -609,107 +815,127 @@ class _TerminalPaneHeader extends ConsumerWidget {
   final TerminalTab terminal;
   final bool focused;
   final bool movable;
-  final bool accepting;
+
+  /// Short press-and-hold debounce so clicking the header to focus a pane or
+  /// tapping its action buttons never accidentally starts a pane drag.
+  static const _dragDebounce = Duration(milliseconds: 160);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final title = terminal.serverName.isNotEmpty
+        ? terminal.serverName
+        : 'terminalPaneTitle'.tr();
 
-    return Container(
+    final header = Container(
       height: 38,
-      color: scheme.surfaceContainerLowest,
-      padding: const EdgeInsets.symmetric(horizontal: MaidKitSpace.sm),
-      // The grab handle is the pane's, so it sits on the header's own centre
-      // line. In a Row it could only centre inside whatever gap the title left
-      // over, which drifts right as the server name grows; a Stack centres it
-      // in the header instead, and the row keeps clear of it on both sides.
-      child: Stack(
-        alignment: Alignment.center,
+      color: Colors.transparent,
+      padding: const EdgeInsets.fromLTRB(
+        MaidKitSpace.lg,
+        0,
+        MaidKitSpace.sm,
+        0,
+      ),
+      child: Row(
         children: [
-          Padding(
-            padding: EdgeInsets.only(left: 8, right: 4),
-            child: Row(
-              children: [
-                Icon(
-                  Symbols.terminal,
-                  size: 16,
-                  color: focused ? scheme.primary : scheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    terminal.serverName.isNotEmpty
-                        ? terminal.serverName
-                        : 'terminalPaneTitle'.tr(),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      fontWeight: focused ? FontWeight.w600 : FontWeight.w500,
-                      color: focused
-                          ? scheme.onSurface
-                          : scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'terminalRunSnippetTooltip'.tr(),
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(
-                    minWidth: 28,
-                    minHeight: 28,
-                  ),
-                  icon: const Icon(Symbols.code, size: 16),
-                  onPressed: () => unawaited(
-                    _showTerminalSnippetPopover(
-                      context,
-                      ref,
-                      terminalId: terminal.id,
-                      anchorRect: terminal.terminal.cursorGlobalRect,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'terminalSplitRightTooltip'.tr(),
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(
-                    minWidth: 28,
-                    minHeight: 28,
-                  ),
-                  icon: const Icon(Symbols.splitscreen, size: 16),
-                  onPressed: () => ref
-                      .read(terminalTabsProvider.notifier)
-                      .splitSelectedTab(SessionSplitAxis.horizontal),
-                ),
-                if (movable)
-                  IconButton(
-                    tooltip: 'terminalClosePaneTooltip'.tr(),
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(
-                      minWidth: 28,
-                      minHeight: 28,
-                    ),
-                    icon: const Icon(Symbols.close, size: 16),
-                    onPressed: () => ref
-                        .read(terminalTabsProvider.notifier)
-                        .closePaneInTab(tab.id, paneId),
-                  ),
-              ],
+          Icon(
+            Symbols.terminal,
+            size: 16,
+            color: focused ? scheme.primary : scheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: focused ? FontWeight.w600 : FontWeight.w500,
+                color: focused ? scheme.onSurface : scheme.onSurfaceVariant,
+              ),
             ),
           ),
+          IconButton(
+            tooltip: 'terminalRunSnippetTooltip'.tr(),
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            icon: const Icon(Symbols.code, size: 16),
+            onPressed: () => unawaited(
+              _showTerminalSnippetPopover(
+                context,
+                ref,
+                terminalId: terminal.id,
+                anchorRect: terminal.terminal.cursorGlobalRect,
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'terminalSplitRightTooltip'.tr(),
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            icon: const Icon(Symbols.splitscreen, size: 16),
+            onPressed: () => ref
+                .read(terminalTabsProvider.notifier)
+                .splitSelectedTab(SessionSplitAxis.horizontal),
+          ),
           if (movable)
-            _PaneDragHandle(
-              paneId: paneId,
-              active: focused,
-              accepting: accepting,
-              onClose: () => ref
+            IconButton(
+              tooltip: 'terminalClosePaneTooltip'.tr(),
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+              icon: const Icon(Symbols.close, size: 16),
+              onPressed: () => ref
                   .read(terminalTabsProvider.notifier)
                   .closePaneInTab(tab.id, paneId),
             ),
         ],
+      ),
+    );
+
+    if (!movable) return header;
+
+    final feedback = Material(
+      elevation: 4,
+      color: scheme.surfaceContainerHigh,
+      borderRadius: BorderRadius.circular(MaidKitRadius.sm),
+      child: SizedBox(
+        height: 32,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Symbols.terminal, size: 16, color: scheme.primary),
+              const SizedBox(width: 6),
+              Text(title, style: theme.textTheme.labelMedium),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    return Listener(
+      onPointerDown: (event) {
+        if (event.buttons & kMiddleMouseButton != 0) {
+          ref
+              .read(terminalTabsProvider.notifier)
+              .closePaneInTab(tab.id, paneId);
+        }
+      },
+      child: MouseRegion(
+        cursor: SystemMouseCursors.grab,
+        child: LongPressDraggable<String>(
+          data: paneId,
+          delay: _dragDebounce,
+          dragAnchorStrategy: pointerDragAnchorStrategy,
+          feedback: feedback,
+          childWhenDragging: Opacity(opacity: 0.4, child: header),
+          child: header,
+        ),
       ),
     );
   }
@@ -1581,6 +1807,8 @@ class _SessionTabBody extends ConsumerWidget {
             autofocus: autofocus,
             transparentBackground: transparent,
             colorScheme: colorScheme,
+            onOpenFileManagement: () =>
+                _openFilesForTerminal(context, ref, terminalTab),
             onKeyEvent: (_, event) {
               // Where Ctrl is the command modifier the renderer would encode
               // Ctrl+T as `^T` and keep it, so the new-tab chord has to be

@@ -265,6 +265,7 @@ class Xterm3SessionAdapter implements TerminalSessionAdapter {
     bool autofocus = false,
     bool readOnly = false,
     bool showCursor = true,
+    VoidCallback? onOpenFileManagement,
     bool? transparentBackground,
     TerminalColorScheme? colorScheme,
     FocusOnKeyEventCallback? onKeyEvent,
@@ -307,6 +308,7 @@ class Xterm3SessionAdapter implements TerminalSessionAdapter {
 
     return AppContextMenuRegion(
       menuBuilder: () => terminalContextMenu(
+        onOpenFileManagement: onOpenFileManagement,
         hasSelection: _controller.selection != null,
         canPaste: true,
         onCopy: _copySelectionToClipboard,

@@ -474,16 +474,29 @@ void main() {
     expect(adapter.currentDirectory, '/tmp/project folder');
   });
 
-  test('terminal context menu stays clipboard-only', () {
-    final menu = terminalContextMenu(
+  test('terminal context menu includes open file management when provided', () {
+    final clipboardOnly = terminalContextMenu(
       hasSelection: false,
       canPaste: true,
       onCopy: () {},
       onPaste: () {},
       onSelectAll: () {},
     );
+    expect(clipboardOnly.children.whereType<MenuAction>(), hasLength(3));
 
-    expect(menu.children.whereType<MenuAction>(), hasLength(3));
+    var opened = false;
+    final withFiles = terminalContextMenu(
+      hasSelection: false,
+      canPaste: true,
+      onCopy: () {},
+      onPaste: () {},
+      onSelectAll: () {},
+      onOpenFileManagement: () => opened = true,
+    );
+    final actions = withFiles.children.whereType<MenuAction>().toList();
+    expect(actions, hasLength(4));
+    actions.last.callback();
+    expect(opened, isTrue);
   });
 
   test('Ghostty adapter encodes cursor keys for the remote shell', () async {
