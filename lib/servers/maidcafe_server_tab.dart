@@ -30,6 +30,7 @@ import 'maidcafe_service.dart';
 import 'server_models.dart';
 import 'terminal_tabs_provider.dart';
 import 'server_providers.dart';
+
 import 'package:solsynth_express/solsynth_express.dart';
 
 final maidCafeActionsProvider =
@@ -577,9 +578,8 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
     }
     final scriptTimeout = _newActionTimeoutController.text.trim();
     if (scriptTimeout.isNotEmpty &&
-        !RegExp(
-          r'^(\d+(\.\d+)?(ns|us|µs|ms|s|m|h))+$',
-        ).hasMatch(scriptTimeout)) {
+        !RegExp(r'^(\d+(\.\d+)?(ns|us|µs|ms|s|m|h))+$')
+            .hasMatch(scriptTimeout)) {
       setState(() => _message = 'maidCafeActionTimeoutInvalid'.tr());
       return;
     }
@@ -789,18 +789,35 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
   /// Opens the tabbed install sheet: channel → what the script does → the
   /// exact script. Returns the chosen channel name, or null when cancelled.
   Future<String?> _showInstallSheet({
+    required MaidCafeDistributionTarget target,
     required bool updating,
     required int port,
     required String apiSecret,
   }) async {
+    if (target.platform != 'linux') {
+      throw StateError(
+        'maidCafeUnsupportedPlatform'.tr(
+          args: [target.platform, target.architecture],
+        ),
+      );
+    }
     final channels = await fetchMaidCafeDistributionChannels();
     final installable = channels
         .where(
-          (channel) => channel.latest?.artifactFor('linux', 'amd64') != null,
+          (channel) =>
+              channel.latest?.artifactFor(
+                target.platform,
+                target.architecture,
+              ) !=
+              null,
         )
         .toList();
     if (installable.isEmpty) {
-      throw StateError('maidCafeNoInstallableChannels'.tr());
+      throw StateError(
+        'maidCafeNoInstallableChannels'.tr(
+          args: [target.platform, target.architecture],
+        ),
+      );
     }
     if (!mounted) return null;
     return showModalBottomSheet<String>(
@@ -813,6 +830,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
         transport: _transport,
         scriptBuilder: (channel) => _buildInstallPreviewScript(
           channel: channel,
+          target: target,
           port: port,
           apiSecret: apiSecret,
         ),
@@ -824,11 +842,16 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
   /// sheet can show it before anything touches the server.
   Future<String> _buildInstallPreviewScript({
     required String channel,
+    required MaidCafeDistributionTarget target,
     required int port,
     required String apiSecret,
     bool updating = false,
   }) async {
-    final artifact = await fetchMaidCafeDistributionArtifact(channel: channel);
+    final artifact = await fetchMaidCafeDistributionArtifact(
+      channel: channel,
+      platform: target.platform,
+      architecture: target.architecture,
+    );
     return buildMaidCafeDaemonInstallScript(
       daemonId: _configText(_daemonIdController, 'maidkit-${widget.server.id}'),
       cloudUrl: _cloudUrlController.text.trim(),
@@ -873,13 +896,18 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
           : generateMaidCafeApiSecret();
       final port = await _resolveMaidCafePort(refreshRemote: updating);
       if (!mounted) return;
+      final manager = ref.read(connectionManagerProvider);
+      final target = await detectMaidCafeDistributionTarget(
+        manager: manager,
+        serverId: widget.server.id,
+      ).timeout(const Duration(seconds: 20));
       final channel = await _showInstallSheet(
+        target: target,
         updating: updating,
         port: port,
         apiSecret: apiSecret,
       );
       if (channel == null) return;
-      final manager = ref.read(connectionManagerProvider);
       final existing = await detectMaidCafeInstallation(
         manager: manager,
         serverId: widget.server.id,
@@ -926,6 +954,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
         alarms: List.unmodifiable(_alarms),
         fileRoots: _fileRootsForSave,
         updateOnly: updating,
+        target: target,
       );
       await _cacheMaidCafePort(port);
       final opened = await _openStream(port: port, force: true);
@@ -1242,7 +1271,15 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
       _message = null;
     });
     try {
-      final latest = await fetchMaidCafeLatestVersion();
+      final manager = ref.read(connectionManagerProvider);
+      final target = await detectMaidCafeDistributionTarget(
+        manager: manager,
+        serverId: widget.server.id,
+      ).timeout(const Duration(seconds: 20));
+      final latest = await fetchMaidCafeLatestVersion(
+        platform: target.platform,
+        architecture: target.architecture,
+      );
       final current = _stream?.version;
       if (mounted) {
         setState(() {
@@ -2059,9 +2096,8 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
             const SizedBox(height: 6),
             Text(
               'maidCafeActionScriptHint'.tr(),
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: scheme.onSurfaceVariant),
             ),
             const SizedBox(height: 16),
             _MaidCafeExecutionSection(
@@ -2832,9 +2868,8 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
     keyboardType: keyboardType,
     style: readOnly
         ? TextStyle(
-            color: Theme.of(
-              context,
-            ).colorScheme.onSurface.withValues(alpha: 0.5),
+            color: Theme.of(context).colorScheme.onSurface
+                .withValues(alpha: 0.5),
           )
         : null,
     onChanged: onChanged,

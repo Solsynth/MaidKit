@@ -304,7 +304,45 @@ class _MaidCafeArtifact {
   final String version;
 }
 
-/// A published MaidCafe daemon bundle for the Linux amd64 platform.
+/// The remote host's platform and CPU architecture, normalized to the names
+/// Solsynth Express artifacts use (`linux`/`amd64`, `linux`/`arm64`, ...).
+class MaidCafeDistributionTarget {
+  const MaidCafeDistributionTarget({
+    required this.platform,
+    required this.architecture,
+  });
+
+  final String platform;
+  final String architecture;
+
+  @override
+  String toString() => '$platform/$architecture';
+}
+
+/// Maps `uname -s` output to the distribution platform name.
+String maidCafePlatformForUname(String uname) {
+  final value = uname.trim().toLowerCase();
+  return switch (value) {
+    'linux' => 'linux',
+    'darwin' => 'macos',
+    'windows' || 'mingw' || 'msys' || 'cygwin' => 'windows',
+    _ => value,
+  };
+}
+
+/// Maps `uname -m` output to the distribution architecture name.
+String maidCafeArchitectureForUname(String machine) {
+  final value = machine.trim().toLowerCase();
+  return switch (value) {
+    'x86_64' || 'amd64' || 'x64' => 'amd64',
+    'aarch64' || 'arm64' || 'armv8l' || 'armv8b' => 'arm64',
+    'armv7l' || 'armv7' || 'armhf' => 'armv7',
+    'i386' || 'i486' || 'i586' || 'i686' || 'x86' => 'x86',
+    _ => value,
+  };
+}
+
+/// A published MaidCafe daemon bundle for a remote platform/architecture.
 class MaidCafeDistributionArtifact {
   const MaidCafeDistributionArtifact({
     required this.downloadUrl,
@@ -364,9 +402,10 @@ Future<List<String>> detectMaidCafeInstallation({
 
 /// Installs the published MaidCafe daemon bundle on [server].
 ///
-/// The bundle is fetched from Solsynth Express (internally the
-/// DistributionCenter service); the remote host does not
-/// need Go or a source checkout.
+/// The bundle matching the remote host's platform and architecture is fetched
+/// from Solsynth Express (internally the DistributionCenter service); the
+/// remote host does not need Go or a source checkout. [target] skips the
+/// remote architecture probe when the caller already resolved it.
 Future<void> installMaidCafeDaemon({
   required WidgetRef ref,
   required Server server,
@@ -382,6 +421,7 @@ Future<void> installMaidCafeDaemon({
   MaidCafeFirewallGrant? firewall,
   int port = 8747,
   String? apiSecret,
+  MaidCafeDistributionTarget? target,
 }) => _installMaidCafeDaemon(
   ref: ref,
   server: server,
@@ -399,6 +439,7 @@ Future<void> installMaidCafeDaemon({
   firewall: firewall,
   port: port,
   apiSecret: apiSecret ?? generateMaidCafeApiSecret(),
+  target: target,
 );
 
 /// Installs MaidCafe as a systemd-managed local HTTP daemon without cloud
@@ -428,6 +469,7 @@ Future<void> installMaidCafeApplication({
   int maxBodyBytes = 65536,
   int maxConcurrentRuns = 4,
   bool updateOnly = false,
+  MaidCafeDistributionTarget? target,
 }) => _installMaidCafeDaemon(
   ref: ref,
   server: server,
@@ -455,6 +497,7 @@ Future<void> installMaidCafeApplication({
   port: port,
   apiSecret: apiSecret ?? generateMaidCafeApiSecret(),
   updateOnly: updateOnly,
+  target: target,
 );
 
 Future<void> _installMaidCafeDaemon({
@@ -493,11 +536,24 @@ Future<void> _installMaidCafeDaemon({
   required int port,
   required String apiSecret,
   bool updateOnly = false,
+  MaidCafeDistributionTarget? target,
 }) async {
   final manager = ref.read(connectionManagerProvider);
-  final packageManager = (await manager.getPackageManagerStatus(
-    server.id,
-  )).preferred;
+  final distributionTarget =
+      target ??
+      await detectMaidCafeDistributionTarget(
+        manager: manager,
+        serverId: server.id,
+      );
+  if (distributionTarget.platform != 'linux') {
+    throw StateError(
+      'maidCafeUnsupportedPlatform'.tr(
+        args: [distributionTarget.platform, distributionTarget.architecture],
+      ),
+    );
+  }
+  final packageManager = (await manager.getPackageManagerStatus(server.id))
+      .preferred;
   void Function()? cancelScript;
   await runWithDeployTerminal(
     ref: ref,
@@ -510,7 +566,11 @@ Future<void> _installMaidCafeDaemon({
         : 'download · install · systemctl enable --now maidcafe-daemon',
     onCancel: () => cancelScript?.call(),
     run: (onOutput) async {
-      final artifact = await _fetchMaidCafeArtifact(channel: channel);
+      final artifact = await _fetchMaidCafeArtifact(
+        channel: channel,
+        platform: distributionTarget.platform,
+        architecture: distributionTarget.architecture,
+      );
       if (packageManager != null) {
         await manager.runPackageAction(
           server.id,
@@ -755,9 +815,9 @@ fi
   // `version` line is touched) so /health reports the new build; the value
   // is base64-embedded to keep arbitrary version strings out of the shell
   // and sed-escaped so the replacement cannot be misread.
-  final sedEscapedVersion = _tomlString(
-    version.trim(),
-  ).replaceAll('\\', '\\\\').replaceAll('&', '\\&');
+  final sedEscapedVersion = _tomlString(version.trim())
+      .replaceAll('\\', '\\\\')
+      .replaceAll('&', '\\&');
   final versionBump = version.trim().isEmpty
       ? ''
       : '''
@@ -920,9 +980,8 @@ String patchMaidCafeConfigText(
     for (final entry in values.entries) {
       if (RegExp(r'^\s*' + RegExp.escape(entry.key) + r'\s*=').hasMatch(line)) {
         // Keep a trailing comment (`key = "v" # note`) attached to the line.
-        final comment = RegExp(
-          r'^(?:[^#]|"(?:[^"\\]|\\.)*")*(#.*)$',
-        ).firstMatch(line.trimLeft());
+        final comment = RegExp(r'^(?:[^#]|"(?:[^"\\]|\\.)*")*(#.*)$')
+            .firstMatch(line.trimLeft());
         final suffix = comment == null ? '' : ' ${comment.group(1)}';
         result.add('${entry.key} = ${entry.value}$suffix');
         missing.remove(entry.key);
@@ -1183,22 +1242,24 @@ systemctl daemon-reload
 # ExecReload fall back to a restart, which picks the config up anyway.
 systemctl reload maidcafe-daemon 2>/dev/null || systemctl restart maidcafe-daemon
 ''';
-  var patched =
-      patchMaidCafeConfigText(stripMaidCafeInlineActions(currentConfig), {
-        'id': _tomlString(daemonId.trim()),
-        'transport': _tomlString(transport.trim()),
-        if (transport != 'stdio') 'listen': _tomlString('$listenHost:$port'),
-        if (apiSecret.trim().isNotEmpty)
-          'metricsSecret': _tomlString(apiSecret.trim()),
-        'cloudUrl': _tomlString(cloudUrl.trim()),
-        'cloudSecret': _tomlString(cloudSecret),
-        'metricsInterval': _tomlString(metricsInterval.trim()),
-        'logsInterval': _tomlString(logsInterval.trim()),
-        'requestTimeout': _tomlString(requestTimeout.trim()),
-        'scriptTimeout': _tomlString(scriptTimeout.trim()),
-        'maxBodyBytes': '$maxBodyBytes',
-        'maxConcurrentRuns': '$maxConcurrentRuns',
-      });
+  var patched = patchMaidCafeConfigText(
+    stripMaidCafeInlineActions(currentConfig),
+    {
+      'id': _tomlString(daemonId.trim()),
+      'transport': _tomlString(transport.trim()),
+      if (transport != 'stdio') 'listen': _tomlString('$listenHost:$port'),
+      if (apiSecret.trim().isNotEmpty)
+        'metricsSecret': _tomlString(apiSecret.trim()),
+      'cloudUrl': _tomlString(cloudUrl.trim()),
+      'cloudSecret': _tomlString(cloudSecret),
+      'metricsInterval': _tomlString(metricsInterval.trim()),
+      'logsInterval': _tomlString(logsInterval.trim()),
+      'requestTimeout': _tomlString(requestTimeout.trim()),
+      'scriptTimeout': _tomlString(scriptTimeout.trim()),
+      'maxBodyBytes': '$maxBodyBytes',
+      'maxConcurrentRuns': '$maxConcurrentRuns',
+    },
+  );
   // The terminal endpoint lives in its own table; only what the caller knows is
   // written, so a daemon configured by hand keeps the rest of its section.
   //
@@ -1456,6 +1517,47 @@ $filesSection$privBlock'''
       .replaceAll('\n ', '\n');
 }
 
+/// Detects the remote host's platform and CPU architecture and maps them to
+/// the distribution artifact names.
+Future<MaidCafeDistributionTarget> detectMaidCafeDistributionTarget({
+  required SshConnectionManager manager,
+  required int serverId,
+}) => manager.withClient(serverId, (client) async {
+  final session = await client.execute(
+    r'''printf 'MAIDKIT_OS=%s\n' "$(uname -s 2>/dev/null)"
+printf 'MAIDKIT_ARCH=%s\n' "$(uname -m 2>/dev/null)"''',
+  );
+  try {
+    final output = await utf8.decoder
+        .bind(session.stdout)
+        .join()
+        .timeout(const Duration(seconds: 15));
+    await session.done.timeout(const Duration(seconds: 5));
+    String? os;
+    String? arch;
+    for (final rawLine in output.split('\n')) {
+      final line = rawLine.trim();
+      if (line.startsWith('MAIDKIT_OS=')) {
+        os = line.substring('MAIDKIT_OS='.length);
+      } else if (line.startsWith('MAIDKIT_ARCH=')) {
+        arch = line.substring('MAIDKIT_ARCH='.length);
+      }
+    }
+    if (os == null || os.isEmpty || arch == null || arch.isEmpty) {
+      throw StateError(
+        'Could not determine the remote host platform and architecture '
+        '(uname returned: ${output.trim()}).',
+      );
+    }
+    return MaidCafeDistributionTarget(
+      platform: maidCafePlatformForUname(os),
+      architecture: maidCafeArchitectureForUname(arch),
+    );
+  } finally {
+    session.close();
+  }
+});
+
 /// Returns the currently published MaidCafe channels.
 Future<List<DistributionChannel>> fetchMaidCafeDistributionChannels() async {
   final endpoint = Uri.parse(
@@ -1477,25 +1579,44 @@ Future<List<DistributionChannel>> fetchMaidCafeDistributionChannels() async {
   }
 }
 
-/// Returns the latest published MaidCafe release tag for [channel].
-Future<String> fetchMaidCafeLatestVersion({String? channel}) async =>
-    (await fetchMaidCafeDistributionArtifact(channel: channel)).version;
+/// Returns the latest published MaidCafe release tag for [channel] on
+/// [platform]/[architecture].
+Future<String> fetchMaidCafeLatestVersion({
+  String? channel,
+  required String platform,
+  required String architecture,
+}) async => (await fetchMaidCafeDistributionArtifact(
+  channel: channel,
+  platform: platform,
+  architecture: architecture,
+)).version;
 
-/// Resolves the latest published MaidCafe bundle for [channel].
+/// Resolves the latest published MaidCafe bundle for [channel] on
+/// [platform]/[architecture].
 ///
 /// Used by the install preview so the script shown to the user matches the
 /// artifact the install flow will actually download.
 Future<MaidCafeDistributionArtifact> fetchMaidCafeDistributionArtifact({
   String? channel,
+  required String platform,
+  required String architecture,
 }) async {
-  final artifact = await _fetchMaidCafeArtifact(channel: channel);
+  final artifact = await _fetchMaidCafeArtifact(
+    channel: channel,
+    platform: platform,
+    architecture: architecture,
+  );
   return MaidCafeDistributionArtifact(
     downloadUrl: artifact.url,
     version: artifact.version,
   );
 }
 
-Future<_MaidCafeArtifact> _fetchMaidCafeArtifact({String? channel}) async {
+Future<_MaidCafeArtifact> _fetchMaidCafeArtifact({
+  String? channel,
+  required String platform,
+  required String architecture,
+}) async {
   final api = SolsynthExpressApi(
     baseUrl: _maidCafeDistributionApiBaseUrl,
     productId: _maidCafeDistributionProductId,
@@ -1530,7 +1651,7 @@ Future<_MaidCafeArtifact> _fetchMaidCafeArtifact({String? channel}) async {
     }
   } else {
     for (final channel in channels) {
-      if (channel.latest?.artifactFor('linux', 'amd64') != null) {
+      if (channel.latest?.artifactFor(platform, architecture) != null) {
         selectedChannel = channel;
         break;
       }
@@ -1538,7 +1659,8 @@ Future<_MaidCafeArtifact> _fetchMaidCafeArtifact({String? channel}) async {
   }
   if (selectedChannel == null) {
     throw StateError(
-      'No MaidCafe distribution channel has a Linux amd64 artifact. '
+      'MaidCafe is not available on your platform ($platform $architecture) '
+      'yet, so no distribution channel publishes a matching artifact. '
       'Available channels: ${channels.map((channel) => channel.name).join(', ')}.\n'
       'URL: $channelsEndpoint',
     );
@@ -1552,8 +1674,8 @@ Future<_MaidCafeArtifact> _fetchMaidCafeArtifact({String? channel}) async {
       ).replace(
         queryParameters: {
           'channel': channelName,
-          'platform': 'linux',
-          'architecture': 'amd64',
+          'platform': platform,
+          'architecture': architecture,
           'limit': '1',
           'offset': '0',
         },
@@ -1562,8 +1684,8 @@ Future<_MaidCafeArtifact> _fetchMaidCafeArtifact({String? channel}) async {
   try {
     release = await api.fetchLatestRelease(
       channel: channelName,
-      platform: 'linux',
-      architecture: 'amd64',
+      platform: platform,
+      architecture: architecture,
     );
   } on DioException catch (error) {
     final status = error.response?.statusCode;
@@ -1574,11 +1696,11 @@ Future<_MaidCafeArtifact> _fetchMaidCafeArtifact({String? channel}) async {
     );
   }
   final releaseInfo = release;
-  final artifact = releaseInfo?.artifactFor('linux', 'amd64');
+  final artifact = releaseInfo?.artifactFor(platform, architecture);
   if (artifact == null || releaseInfo == null) {
     throw StateError(
-      'No MaidCafe Linux amd64 artifact is available in the '
-      '"$channelName" channel.\n'
+      'MaidCafe is not available on your platform ($platform $architecture) '
+      'yet, so the "$channelName" channel has no matching artifact.\n'
       'URL: $endpoint',
     );
   }

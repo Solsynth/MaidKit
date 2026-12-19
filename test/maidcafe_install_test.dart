@@ -39,9 +39,8 @@ String decodeMaidCafeConfigFromScript(String script) {
   if (install != null) {
     return utf8.decode(base64Decode(install.group(1)!));
   }
-  final update = RegExp(
-    r'''printf '%s' '([^']+)' \| base64 -d \| install''',
-  ).firstMatch(script);
+  final update = RegExp(r'''printf '%s' '([^']+)' \| base64 -d \| install''')
+      .firstMatch(script);
   if (update != null) {
     return utf8.decode(base64Decode(update.group(1)!));
   }
@@ -364,9 +363,8 @@ void main() {
       }),
     );
     expect(script, contains('install -o root -g maidcafe -m 0660 /dev/stdin '));
-    final match = RegExp(
-      "printf '%s' '([^']+)' \\| base64 -d",
-    ).firstMatch(script);
+    final match = RegExp("printf '%s' '([^']+)' \\| base64 -d")
+        .firstMatch(script);
     if (match == null) {
       fail('no embedded config in generated script');
     }
@@ -1473,6 +1471,16 @@ enabled = true
       final configInstall = script.indexOf('-m 0660 "\$work_dir/config.toml"');
       expect(extraction, greaterThan(-1));
       expect(configInstall, greaterThan(extraction));
+    });
+  });
+
+  group('distribution target names', () {
+    test('maps uname platform and architecture to artifact names', () {
+      expect(maidCafePlatformForUname('Linux\n'), 'linux');
+      expect(maidCafePlatformForUname('Darwin'), 'macos');
+      expect(maidCafeArchitectureForUname('x86_64'), 'amd64');
+      expect(maidCafeArchitectureForUname('aarch64'), 'arm64');
+      expect(maidCafeArchitectureForUname('armv7l'), 'armv7');
     });
   });
 }
