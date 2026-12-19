@@ -2799,5 +2799,8 @@
   "maidCafeRawConfigSaved": "Configuration written; the daemon will reload it.",
   "maidCafeRawConfigSavedRestarted": "Configuration written and the daemon restarted.",
   "maidCafeRawConfigDiscardTitle": "Discard configuration changes?",
-  "maidCafeRawConfigDiscardBody": "Your edits to the TOML file have not been saved."
+  "maidCafeRawConfigDiscardBody": "Your edits to the TOML file have not been saved.",
+  "maidCafeGenerateSecret": "Generate secret",
+  "maidCafeShowSecret": "Show secret",
+  "maidCafeHideSecret": "Hide secret"
 }

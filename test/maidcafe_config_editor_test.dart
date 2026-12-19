@@ -38,30 +38,58 @@ void main() {
         ),
       );
 
-  testWidgets('structured editor exposes modules, sections and raw action', (
-    tester,
-  ) async {
-    var rawTapped = false;
-    final config = MaidCafeDaemonConfig()
-      ..id = 'host-1'
-      ..modules.enabled = ['metrics', 'agent'];
-    await tester.pumpWidget(
-      shell(
-        MaidCafeConfigEditor(
-          config: config,
-          busy: false,
-          onSave: (_) async {},
-          onEditRaw: () => rawTapped = true,
+  testWidgets(
+    'structured editor omits module section, supports raw action, and generates secrets',
+    (tester) async {
+      var rawTapped = false;
+      MaidCafeDaemonConfig? saved;
+      final config = MaidCafeDaemonConfig()
+        ..id = 'host-1'
+        ..metricsSecret = '';
+      await tester.pumpWidget(
+        shell(
+          MaidCafeConfigEditor(
+            config: config,
+            busy: false,
+            onSave: (draft) async => saved = draft,
+            onEditRaw: () => rawTapped = true,
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.text('maidCafeModulesTitle'.tr()), findsOneWidget);
-    expect(find.text('maidCafeEditRawConfig'.tr()), findsWidgets);
-    await tester.tap(find.byType(ActionChip));
-    expect(rawTapped, isTrue);
-  });
+      expect(find.text('maidCafeModulesTitle'.tr()), findsNothing);
+      expect(find.text('maidCafeEditRawConfig'.tr()), findsWidgets);
+      await tester.tap(find.byType(ActionChip));
+      expect(rawTapped, isTrue);
+
+      // cloudSecret is cloud-issued and has no generate button; metricsSecret does.
+      final generateMetrics = find.byKey(
+        const ValueKey('generate-metricsSecret'),
+      );
+      await tester.scrollUntilVisible(
+        generateMetrics,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('generate-cloudSecret')), findsNothing);
+      await tester.tap(generateMetrics);
+      await tester.pumpAndSettle();
+
+      final metricsField = tester.widget<TextField>(
+        find.byKey(const ValueKey('field-metricsSecret')),
+      );
+      expect(metricsField.controller?.text, isNotEmpty);
+      expect(metricsField.obscureText, isFalse);
+
+      await tester.tap(
+        find.widgetWithText(FilledButton, 'maidCafeSaveConfigButton'.tr()),
+      );
+      await tester.pumpAndSettle();
+      expect(saved?.metricsSecret, equals(metricsField.controller?.text));
+    },
+  );
 
   testWidgets(
     'raw editor validates TOML before writing and applies a valid edit',

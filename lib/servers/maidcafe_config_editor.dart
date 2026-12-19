@@ -12,6 +12,7 @@ import 'package:maid_kit/shared/presentation/maidkit_alert.dart';
 import 'package:maid_kit/theme.dart';
 
 import 'maidcafe_config.dart';
+import 'maidcafe_install.dart';
 import 'maidcafe_priv.dart';
 import 'structured_document.dart';
 
@@ -41,6 +42,7 @@ class MaidCafeConfigEditor extends StatefulWidget {
 class _MaidCafeConfigEditorState extends State<MaidCafeConfigEditor> {
   late final MaidCafeDaemonConfig _draft;
   final Map<String, TextEditingController> _controllers = {};
+  final Set<String> _revealedSecrets = {};
   String? _error;
 
   @override
@@ -112,7 +114,6 @@ class _MaidCafeConfigEditorState extends State<MaidCafeConfigEditor> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final activeCount = _draft.modules.active.length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -120,7 +121,7 @@ class _MaidCafeConfigEditorState extends State<MaidCafeConfigEditor> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
             children: [
-              _configHeader(context, activeCount),
+              _configHeader(context),
               if (_error != null) ...[
                 const SizedBox(height: 12),
                 _InlineError(message: _error!),
@@ -130,7 +131,6 @@ class _MaidCafeConfigEditorState extends State<MaidCafeConfigEditor> {
                 widget.extraSection!,
                 const SizedBox(height: 12),
               ],
-              _moduleSection(context),
               _section(
                 context,
                 title: 'maidCafeGroupIdentity'.tr(),
@@ -244,6 +244,7 @@ class _MaidCafeConfigEditorState extends State<MaidCafeConfigEditor> {
                     ),
                     label: 'maidCafeMetricsSecret'.tr(),
                     obscureText: true,
+                    canGenerate: true,
                     onChanged: (v) => _draft.metricsSecret = v.trim(),
                   ),
                   _dropdown<String>(
@@ -603,6 +604,7 @@ class _MaidCafeConfigEditorState extends State<MaidCafeConfigEditor> {
                     label: 'maidCafeTerminalSecret'.tr(),
                     helper: 'maidCafeTerminalSecretHint'.tr(),
                     obscureText: true,
+                    canGenerate: true,
                     onChanged: (v) => _draft.terminal.secret = v.trim(),
                   ),
                   _listField(
@@ -729,6 +731,7 @@ class _MaidCafeConfigEditorState extends State<MaidCafeConfigEditor> {
                     controller: _controller('filesSecret', _draft.files.secret),
                     label: 'maidCafeFilesSecret'.tr(),
                     obscureText: true,
+                    canGenerate: true,
                     onChanged: (v) => _draft.files.secret = v.trim(),
                   ),
                   _switchField(
@@ -862,6 +865,7 @@ class _MaidCafeConfigEditorState extends State<MaidCafeConfigEditor> {
                     controller: _controller('agentSecret', _draft.agent.secret),
                     label: 'maidCafeAgentSecret'.tr(),
                     obscureText: true,
+                    canGenerate: true,
                     onChanged: (v) => _draft.agent.secret = v.trim(),
                   ),
                   _textField(
@@ -1051,7 +1055,7 @@ class _MaidCafeConfigEditorState extends State<MaidCafeConfigEditor> {
     );
   }
 
-  Widget _configHeader(BuildContext context, int activeCount) {
+  Widget _configHeader(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return Container(
@@ -1073,14 +1077,13 @@ class _MaidCafeConfigEditorState extends State<MaidCafeConfigEditor> {
                 'maidCafeConfigOverviewTitle'.tr(),
                 style: theme.textTheme.titleMedium,
               ),
-              Text(
-                'maidCafeConfigOverviewSubtitle'.tr(
-                  args: ['$activeCount', '${maidCafeModuleNames.length}'],
+              if (_draft.id.isNotEmpty)
+                Text(
+                  _draft.id,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
             ],
           ),
           ActionChip(
@@ -1089,106 +1092,6 @@ class _MaidCafeConfigEditorState extends State<MaidCafeConfigEditor> {
             onPressed: widget.busy ? null : widget.onEditRaw,
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _moduleSection(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final allowlist = _draft.modules.allowlistMode;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: MaidKitSpace.md),
-      child: Card(
-        margin: EdgeInsets.zero,
-        child: ExpansionTile(
-          initiallyExpanded: true,
-          shape: const Border(),
-          collapsedShape: const Border(),
-          tilePadding: const EdgeInsets.symmetric(horizontal: 16),
-          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          leading: Icon(Symbols.extension, color: scheme.primary),
-          title: Text('maidCafeModulesTitle'.tr()),
-          subtitle: Text(
-            allowlist
-                ? 'maidCafeModulesAllowlistHint'.tr()
-                : 'maidCafeModulesAllHint'.tr(),
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-          children: [
-            SegmentedButton<bool>(
-              segments: [
-                ButtonSegment(
-                  value: false,
-                  icon: const Icon(Symbols.select_all, size: 16),
-                  label: Text('maidCafeModulesAllMode'.tr()),
-                ),
-                ButtonSegment(
-                  value: true,
-                  icon: const Icon(Symbols.checklist, size: 16),
-                  label: Text('maidCafeModulesAllowlistMode'.tr()),
-                ),
-              ],
-              selected: {allowlist},
-              onSelectionChanged: widget.busy
-                  ? null
-                  : (selection) {
-                      final next = selection.first;
-                      if (next) {
-                        _draft.modules.setAllowlistMode();
-                      } else {
-                        _draft.modules.setAllMode();
-                      }
-                      _refresh();
-                    },
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final module in maidCafeModuleCatalog)
-                  Tooltip(
-                    message: module.description,
-                    child: FilterChip(
-                      label: Text(module.label),
-                      selected: _draft.modules.allows(module.id),
-                      onSelected: widget.busy
-                          ? null
-                          : (selected) {
-                              final deps =
-                                  _maidCafeModuleDependencies[module.id] ??
-                                  const <String>[];
-                              if (selected) {
-                                for (final dep in deps) {
-                                  _draft.modules.toggle(dep, true);
-                                }
-                              } else {
-                                for (final entry
-                                    in _maidCafeModuleDependencies.entries) {
-                                  if (entry.value.contains(module.id)) {
-                                    _draft.modules.toggle(entry.key, false);
-                                  }
-                                }
-                              }
-                              _draft.modules.toggle(module.id, selected);
-                              _refresh();
-                            },
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'maidCafeModulesRestartHint'.tr(),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -1210,7 +1113,7 @@ class _MaidCafeConfigEditorState extends State<MaidCafeConfigEditor> {
           shape: const Border(),
           collapsedShape: const Border(),
           tilePadding: const EdgeInsets.symmetric(horizontal: 16),
-          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
           leading: Icon(icon, color: scheme.primary),
           title: Text(title),
           children: [_fieldGrid(context, children)],
@@ -1227,9 +1130,10 @@ class _MaidCafeConfigEditorState extends State<MaidCafeConfigEditor> {
         final rows = <Widget>[];
         for (var start = 0; start < fields.length; start += columns) {
           final count = (fields.length - start).clamp(0, columns);
+          final isLastRow = start + columns >= fields.length;
           rows.add(
             Padding(
-              padding: const EdgeInsets.only(bottom: 12),
+              padding: EdgeInsets.only(bottom: isLastRow ? 0 : 16),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -1262,14 +1166,59 @@ class _MaidCafeConfigEditorState extends State<MaidCafeConfigEditor> {
     String? helper,
     bool readOnly = false,
     bool obscureText = false,
+    bool canGenerate = false,
     TextInputType? keyboardType,
     int? maxLines,
   }) {
+    final revealed = _revealedSecrets.contains(keyName);
+    final effectiveObscure = obscureText && !revealed;
+    Widget? suffixIcon;
+    if (obscureText || canGenerate) {
+      suffixIcon = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (obscureText)
+            IconButton(
+              key: ValueKey('toggle-$keyName'),
+              tooltip: (revealed ? 'maidCafeHideSecret' : 'maidCafeShowSecret')
+                  .tr(),
+              icon: Icon(
+                revealed ? Symbols.visibility_off : Symbols.visibility,
+                size: 18,
+              ),
+              onPressed: () {
+                setState(() {
+                  if (revealed) {
+                    _revealedSecrets.remove(keyName);
+                  } else {
+                    _revealedSecrets.add(keyName);
+                  }
+                });
+              },
+            ),
+          if (canGenerate)
+            IconButton(
+              key: ValueKey('generate-$keyName'),
+              tooltip: 'maidCafeGenerateSecret'.tr(),
+              icon: const Icon(Symbols.casino, size: 18),
+              onPressed: widget.busy
+                  ? null
+                  : () {
+                      final secret = generateMaidCafeApiSecret();
+                      controller.text = secret;
+                      onChanged(secret);
+                      setState(() => _revealedSecrets.add(keyName));
+                    },
+            ),
+        ],
+      );
+    }
     return TextField(
+      key: ValueKey('field-$keyName'),
       controller: controller,
       enabled: !widget.busy,
       readOnly: readOnly,
-      obscureText: obscureText,
+      obscureText: effectiveObscure,
       keyboardType: keyboardType,
       maxLines: obscureText ? 1 : maxLines,
       onChanged: onChanged,
@@ -1277,6 +1226,7 @@ class _MaidCafeConfigEditorState extends State<MaidCafeConfigEditor> {
         labelText: label,
         helperText: helper,
         helperMaxLines: 3,
+        suffixIcon: suffixIcon,
       ),
     );
   }
@@ -1367,13 +1317,6 @@ class _MaidCafeConfigEditorState extends State<MaidCafeConfigEditor> {
     );
   }
 }
-
-const _maidCafeModuleDependencies = <String, List<String>>{
-  'logs': ['containers'],
-  'updates': ['containers'],
-  'compose': ['containers'],
-  'alarms': ['metrics', 'notifications'],
-};
 
 class _InlineError extends StatelessWidget {
   const _InlineError({required this.message});

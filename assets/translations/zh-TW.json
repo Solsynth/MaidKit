@@ -2757,5 +2757,8 @@
   "maidCafeRawConfigSaved": "設定已寫入，守護程序將重新載入。",
   "maidCafeRawConfigSavedRestarted": "設定已寫入並重啟了守護程序。",
   "maidCafeRawConfigDiscardTitle": "捨棄設定修改？",
-  "maidCafeRawConfigDiscardBody": "你對 TOML 檔案的修改尚未儲存。"
+  "maidCafeRawConfigDiscardBody": "你對 TOML 檔案的修改尚未儲存。",
+  "maidCafeGenerateSecret": "產生金鑰",
+  "maidCafeShowSecret": "顯示金鑰",
+  "maidCafeHideSecret": "隱藏金鑰"
 }

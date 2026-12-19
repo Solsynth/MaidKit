@@ -2799,5 +2799,8 @@
   "maidCafeRawConfigSaved": "配置已写入，守护进程将重新加载。",
   "maidCafeRawConfigSavedRestarted": "配置已写入并重启了守护进程。",
   "maidCafeRawConfigDiscardTitle": "放弃配置修改？",
-  "maidCafeRawConfigDiscardBody": "你对 TOML 文件的修改尚未保存。"
+  "maidCafeRawConfigDiscardBody": "你对 TOML 文件的修改尚未保存。",
+  "maidCafeGenerateSecret": "生成密钥",
+  "maidCafeShowSecret": "显示密钥",
+  "maidCafeHideSecret": "隐藏密钥"
 }
