@@ -1426,25 +1426,31 @@ class _EditorToolbar extends StatelessWidget {
                   visualDensity: VisualDensity.compact,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   padding: WidgetStatePropertyAll(
-                    EdgeInsets.symmetric(horizontal: 10),
+                    EdgeInsets.symmetric(horizontal: 8),
                   ),
                 ),
                 segments: [
                   ButtonSegment(
                     value: _EditorDisplayMode.code,
-                    label: Text('fileEditorModeCode'.tr()),
+                    tooltip: 'fileEditorModeCode'.tr(),
+                    icon: const Icon(Symbols.code, size: 16),
                   ),
                   if (viewKind != FileViewKind.csv)
                     ButtonSegment(
                       value: _EditorDisplayMode.split,
-                      label: Text('fileEditorModeSplit'.tr()),
+                      tooltip: 'fileEditorModeSplit'.tr(),
+                      icon: const Icon(Symbols.vertical_split, size: 16),
                     ),
                   ButtonSegment(
                     value: _EditorDisplayMode.preview,
-                    label: Text(
+                    tooltip: viewKind == FileViewKind.csv
+                        ? 'fileEditorModeTable'.tr()
+                        : 'fileEditorModePreview'.tr(),
+                    icon: Icon(
                       viewKind == FileViewKind.csv
-                          ? 'fileEditorModeTable'.tr()
-                          : 'fileEditorModePreview'.tr(),
+                          ? Symbols.table_chart
+                          : Symbols.preview,
+                      size: 16,
                     ),
                   ),
                 ],
@@ -1476,48 +1482,41 @@ class _EditorToolbar extends StatelessWidget {
                 ),
             ],
             if (kind != null && !_isBinaryOrImage) ...[
-              const SizedBox(width: 4),
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                ),
+              IconButton(
+                tooltip: 'fileEditorFormat'.tr(),
+                visualDensity: VisualDensity.compact,
                 onPressed: canFormat ? onFormat : null,
-                icon: const Icon(Symbols.data_object, size: 16),
-                label: Text('fileEditorFormat'.tr()),
+                icon: const Icon(Symbols.data_object, size: 18),
               ),
-              const SizedBox(width: 6),
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                ),
+              IconButton(
+                tooltip: issueCount > 0
+                    ? 'fileEditorLintCount'.tr(args: ['$issueCount'])
+                    : 'fileEditorLint'.tr(),
+                visualDensity: VisualDensity.compact,
                 onPressed: loading || saving ? null : onLint,
-                icon: Icon(
-                  issueCount > 0 ? Symbols.error : Symbols.checklist,
-                  size: 16,
-                  color: issueCount > 0 ? scheme.error : null,
-                ),
-                label: Text(
-                  issueCount > 0
-                      ? 'fileEditorLintCount'.tr(args: ['$issueCount'])
-                      : 'fileEditorLint'.tr(),
+                icon: Badge.count(
+                  count: issueCount,
+                  isLabelVisible: issueCount > 0,
+                  child: Icon(
+                    issueCount > 0 ? Symbols.error : Symbols.checklist,
+                    size: 18,
+                    color: issueCount > 0 ? scheme.error : null,
+                  ),
                 ),
               ),
             ],
-            if (onOpenExternal != null) ...[
-              const SizedBox(width: 6),
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                ),
+            if (onOpenExternal != null)
+              IconButton(
+                tooltip: 'fileEditorOpenExternal'.tr(),
+                visualDensity: VisualDensity.compact,
+                isSelected: externalWatching,
                 onPressed: loading ? null : onOpenExternal,
                 icon: Icon(
                   externalWatching ? Symbols.sync : Symbols.open_in_new,
-                  size: 16,
+                  size: 18,
+                  color: externalWatching ? scheme.primary : null,
                 ),
-                label: Text('fileEditorOpenExternal'.tr()),
               ),
-            ],
-            const SizedBox(width: 4),
             PopupMenuButton<String>(
               tooltip: 'fileEditorMoreOptions'.tr(),
               icon: const Icon(Symbols.more_vert, size: 18),
@@ -1620,19 +1619,22 @@ class _EditorToolbar extends StatelessWidget {
             ),
             if (!_isBinaryOrImage) ...[
               const SizedBox(width: 4),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
+              IconButton.filled(
+                tooltip: 'commonSave'.tr(),
+                style: IconButton.styleFrom(
                   visualDensity: VisualDensity.compact,
                 ),
                 onPressed: loading || saving || !dirty ? null : onSave,
                 icon: saving
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                    ? SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: scheme.onPrimary,
+                        ),
                       )
-                    : const Icon(Symbols.save, size: 16),
-                label: Text('commonSave'.tr()),
+                    : const Icon(Symbols.save, size: 18),
               ),
             ],
           ],
@@ -1726,29 +1728,23 @@ class _ExternalSyncBanner extends StatelessWidget {
               ),
             ),
             if (isError)
-              TextButton(
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  foregroundColor: fgColor,
-                ),
+              IconButton(
+                tooltip: 'fileEditorRetrySync'.tr(),
+                visualDensity: VisualDensity.compact,
                 onPressed: onRetrySync,
-                child: Text('fileEditorRetrySync'.tr()),
+                icon: Icon(Symbols.sync, size: 16, color: fgColor),
               ),
-            TextButton(
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                foregroundColor: fgColor,
-              ),
+            IconButton(
+              tooltip: 'fileEditorOpenAgain'.tr(),
+              visualDensity: VisualDensity.compact,
               onPressed: onReopen,
-              child: Text('fileEditorOpenAgain'.tr()),
+              icon: Icon(Symbols.open_in_new, size: 16, color: fgColor),
             ),
-            TextButton(
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                foregroundColor: fgColor,
-              ),
+            IconButton(
+              tooltip: 'fileEditorRevealLocal'.tr(),
+              visualDensity: VisualDensity.compact,
               onPressed: onReveal,
-              child: Text('fileEditorRevealLocal'.tr()),
+              icon: Icon(Symbols.folder_open, size: 16, color: fgColor),
             ),
             IconButton(
               tooltip: 'fileEditorStopWatching'.tr(),
@@ -1952,21 +1948,18 @@ class _FindReplaceBar extends StatelessWidget {
                       onSubmitted: (_) => onReplace(),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    onPressed: matchCount > 0 ? onReplace : null,
-                    child: Text('fileEditorReplace'.tr()),
-                  ),
                   const SizedBox(width: 6),
-                  OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                    ),
+                  IconButton(
+                    tooltip: 'fileEditorReplace'.tr(),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: matchCount > 0 ? onReplace : null,
+                    icon: const Icon(Symbols.find_replace, size: 18),
+                  ),
+                  IconButton(
+                    tooltip: 'fileEditorReplaceAll'.tr(),
+                    visualDensity: VisualDensity.compact,
                     onPressed: matchCount > 0 ? onReplaceAll : null,
-                    child: Text('fileEditorReplaceAll'.tr()),
+                    icon: const Icon(Symbols.published_with_changes, size: 18),
                   ),
                 ],
               ),
@@ -2037,18 +2030,17 @@ class _GotoLineBar extends StatelessWidget {
                 },
               ),
             ),
-            const SizedBox(width: 8),
-            FilledButton.tonal(
-              style: FilledButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-              ),
+            const SizedBox(width: 6),
+            IconButton.filledTonal(
+              tooltip: 'fileEditorJump'.tr(),
+              style: IconButton.styleFrom(visualDensity: VisualDensity.compact),
               onPressed: () {
                 final parsed = int.tryParse(controller.text.trim());
                 if (parsed != null && parsed >= 1) {
                   onSubmit(parsed.clamp(1, maxLines));
                 }
               },
-              child: Text('fileEditorJump'.tr()),
+              icon: const Icon(Symbols.keyboard_return, size: 18),
             ),
             const Spacer(),
             IconButton(

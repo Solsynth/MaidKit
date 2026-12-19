@@ -19,6 +19,10 @@ import 'terminal_tabs_provider.dart';
 /// document area into an unusable strip.
 const double workspaceSidebarMinBreakpoint = 1024.0;
 
+/// Minimum and maximum widths for the user-resizable workspace sidebar.
+const double workspaceSidebarMinWidth = 260.0;
+const double workspaceSidebarMaxWidth = 640.0;
+
 /// Which tool the workspace sidebar is showing.
 enum WorkspaceSidebarSection { files, agent }
 
@@ -52,6 +56,7 @@ class WorkspaceSidebarState {
     this.transferMode = FileTransferServerMode.follow,
     this.fixedServerId,
     this.fileNavigationRequest,
+    this.width,
   });
 
   final bool visible;
@@ -59,6 +64,7 @@ class WorkspaceSidebarState {
   final FileTransferServerMode transferMode;
   final int? fixedServerId;
   final SidebarFileNavigationRequest? fileNavigationRequest;
+  final double? width;
 
   WorkspaceSidebarState copyWith({
     bool? visible,
@@ -67,6 +73,8 @@ class WorkspaceSidebarState {
     int? fixedServerId,
     bool clearFixedServer = false,
     SidebarFileNavigationRequest? fileNavigationRequest,
+    double? width,
+    bool clearWidth = false,
   }) => WorkspaceSidebarState(
     visible: visible ?? this.visible,
     section: section ?? this.section,
@@ -75,6 +83,7 @@ class WorkspaceSidebarState {
         ? null
         : fixedServerId ?? this.fixedServerId,
     fileNavigationRequest: fileNavigationRequest ?? this.fileNavigationRequest,
+    width: clearWidth ? null : width ?? this.width,
   );
 }
 
@@ -155,6 +164,20 @@ class WorkspaceSidebarNotifier extends Notifier<WorkspaceSidebarState> {
     state = serverId == null
         ? state.copyWith(clearFixedServer: true)
         : state.copyWith(fixedServerId: serverId);
+  }
+
+  void setWidth(double width) {
+    final clamped = width.clamp(
+      workspaceSidebarMinWidth,
+      workspaceSidebarMaxWidth,
+    );
+    if (state.width == clamped) return;
+    state = state.copyWith(width: clamped);
+  }
+
+  void resetWidth() {
+    if (state.width == null) return;
+    state = state.copyWith(clearWidth: true);
   }
 
   /// Opens the sidebar to the file-transfer section for [serverId], optionally

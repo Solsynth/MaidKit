@@ -87,15 +87,37 @@ class SessionsWorkspace extends ConsumerWidget {
           final showSidebar =
               sidebar.visible &&
               constraints.maxWidth >= workspaceSidebarMinBreakpoint;
-          final sidebarWidth = (constraints.maxWidth * 0.30).clamp(
+          final defaultSidebarWidth = (constraints.maxWidth * 0.30).clamp(
             320.0,
             380.0,
           );
+          final maxSidebarWidth = math.min(
+            workspaceSidebarMaxWidth,
+            math.max(workspaceSidebarMinWidth, constraints.maxWidth - 420.0),
+          );
+          final sidebarWidth = (sidebar.width ?? defaultSidebarWidth).clamp(
+            workspaceSidebarMinWidth,
+            maxSidebarWidth,
+          );
           final sidebarWidget = WorkspaceSidebar(width: sidebarWidth);
+          void onResizeSidebar(double nextWidth) {
+            ref
+                .read(workspaceSidebarProvider.notifier)
+                .setWidth(
+                  nextWidth.clamp(workspaceSidebarMinWidth, maxSidebarWidth),
+                );
+          }
+
+          void onResetSidebarWidth() {
+            ref.read(workspaceSidebarProvider.notifier).resetWidth();
+          }
+
           if (tabs.isEmpty) {
             return _AnimatedWorkspaceSidebarSplit(
               showSidebar: showSidebar,
               sidebarWidth: sidebarWidth,
+              onResizeSidebar: onResizeSidebar,
+              onResetSidebarWidth: onResetSidebarWidth,
               mainContent: const SafeArea(
                 top: true,
                 bottom: false,
@@ -113,6 +135,8 @@ class SessionsWorkspace extends ConsumerWidget {
                 child: _AnimatedWorkspaceSidebarSplit(
                   showSidebar: showSidebar,
                   sidebarWidth: sidebarWidth,
+                  onResizeSidebar: onResizeSidebar,
+                  onResetSidebarWidth: onResetSidebarWidth,
                   hasSplits: tabs.selectedTab?.hasSplits ?? false,
                   mainContent: _SessionLayoutView(
                     tabs: tabs,
@@ -143,6 +167,8 @@ class _AnimatedWorkspaceSidebarSplit extends StatefulWidget {
     required this.sidebarWidth,
     required this.mainContent,
     required this.sidebar,
+    this.onResizeSidebar,
+    this.onResetSidebarWidth,
     this.hasSplits = false,
   });
 
@@ -150,6 +176,8 @@ class _AnimatedWorkspaceSidebarSplit extends StatefulWidget {
   final double sidebarWidth;
   final Widget mainContent;
   final Widget sidebar;
+  final ValueChanged<double>? onResizeSidebar;
+  final VoidCallback? onResetSidebarWidth;
   final bool hasSplits;
 
   @override
@@ -160,6 +188,12 @@ class _AnimatedWorkspaceSidebarSplit extends StatefulWidget {
 class _AnimatedWorkspaceSidebarSplitState
     extends State<_AnimatedWorkspaceSidebarSplit>
     with TickerProviderStateMixin {
+  static const double _handleHitWidth = 14.0;
+
+  bool _hoveringHandle = false;
+  bool _draggingHandle = false;
+  double _dragStartWidth = 0.0;
+  double _dragDeltaX = 0.0;
   late final AnimationController _controller = AnimationController(
     vsync: this,
     value: widget.showSidebar ? 1.0 : 0.0,
@@ -258,7 +292,75 @@ class _AnimatedWorkspaceSidebarSplitState
                 ),
               ),
             ),
-            if (gap > 0) SizedBox(width: gap),
+            if (gap > 0)
+              SizedBox(
+                width: gap,
+                child: widget.showSidebar && widget.onResizeSidebar != null
+                    ? Stack(
+                        clipBehavior: Clip.none,
+                        alignment: Alignment.center,
+                        children: [
+                          IgnorePointer(
+                            child: AnimatedOpacity(
+                              duration: const Duration(milliseconds: 140),
+                              opacity: (_hoveringHandle || _draggingHandle)
+                                  ? 1.0
+                                  : 0.0,
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 140),
+                                curve: Curves.easeOut,
+                                width: 3,
+                                height: _draggingHandle ? 44 : 32,
+                                decoration: BoxDecoration(
+                                  color: _draggingHandle
+                                      ? Theme.of(context).colorScheme.primary
+                                      : Theme.of(context).colorScheme.outline
+                                            .withValues(alpha: 0.7),
+                                  borderRadius: BorderRadius.circular(
+                                    MaidKitRadius.pill,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            left: -(_handleHitWidth - gap) / 2,
+                            right: -(_handleHitWidth - gap) / 2,
+                            top: 0,
+                            bottom: 0,
+                            child: MouseRegion(
+                              cursor: SystemMouseCursors.resizeColumn,
+                              onEnter: (_) =>
+                                  setState(() => _hoveringHandle = true),
+                              onExit: (_) =>
+                                  setState(() => _hoveringHandle = false),
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onDoubleTap: widget.onResetSidebarWidth,
+                                onHorizontalDragStart: (_) {
+                                  setState(() {
+                                    _draggingHandle = true;
+                                    _dragStartWidth = widget.sidebarWidth;
+                                    _dragDeltaX = 0.0;
+                                  });
+                                },
+                                onHorizontalDragUpdate: (details) {
+                                  _dragDeltaX += details.delta.dx;
+                                  widget.onResizeSidebar!(
+                                    _dragStartWidth - _dragDeltaX,
+                                  );
+                                },
+                                onHorizontalDragEnd: (_) =>
+                                    setState(() => _draggingHandle = false),
+                                onHorizontalDragCancel: () =>
+                                    setState(() => _draggingHandle = false),
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    : null,
+              ),
             Padding(
               padding: EdgeInsets.only(right: outerInset, bottom: outerInset),
               child: ClipRect(

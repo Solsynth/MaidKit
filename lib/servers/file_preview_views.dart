@@ -476,10 +476,11 @@ class _BinaryHexPreviewState extends State<BinaryHexPreview> {
                     ),
                   ),
                   if (widget.onOpenExternal != null)
-                    OutlinedButton.icon(
+                    IconButton(
+                      tooltip: 'fileEditorOpenExternal'.tr(),
+                      visualDensity: VisualDensity.compact,
                       onPressed: widget.onOpenExternal,
-                      icon: const Icon(Symbols.open_in_new, size: 16),
-                      label: Text('fileEditorOpenExternal'.tr()),
+                      icon: const Icon(Symbols.open_in_new, size: 18),
                     ),
                 ],
               ),

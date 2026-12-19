@@ -402,9 +402,13 @@ class _AgentComposerState extends State<AgentComposer> {
           ),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
+            mainAxisAlignment: .center,
             children: [
               IconButton(
                 tooltip: 'agentAttachFiles'.tr(),
+                style: IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
                 onPressed: widget.enabled ? widget.onAttach : null,
                 icon: const Icon(Symbols.attach_file),
               ),
@@ -443,7 +447,7 @@ class _AgentComposerState extends State<AgentComposer> {
                     isDense: true,
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 8,
-                      vertical: 12,
+                      vertical: 14,
                     ),
                   ),
                 ),
@@ -451,6 +455,9 @@ class _AgentComposerState extends State<AgentComposer> {
               if (widget.working)
                 IconButton(
                   tooltip: 'commonStop'.tr(),
+                  style: IconButton.styleFrom(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
                   onPressed: widget.onStop,
                   icon: const Icon(Symbols.stop),
                 ),
@@ -476,6 +483,9 @@ class _AgentComposerState extends State<AgentComposer> {
                         : widget.working
                         ? 'agentQueueMessage'.tr()
                         : 'agentSendMessage'.tr(),
+                    style: IconButton.styleFrom(
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
                     onPressed: canSend ? widget.onSubmit : null,
                     icon: Icon(
                       widget.working ? Symbols.schedule : Symbols.send,
@@ -485,7 +495,7 @@ class _AgentComposerState extends State<AgentComposer> {
               ),
             ],
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 8),
           // A narrow sidebar gives this row less width than the reasoning pill
           // and context meter need together, so they wrap instead of clipping.
           Wrap(

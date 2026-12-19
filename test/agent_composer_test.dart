@@ -9,6 +9,7 @@ import 'package:maid_kit/agent/agent_attachment.dart';
 import 'package:maid_kit/agent/agent_composer.dart';
 import 'package:maid_kit/agent/agent_mention.dart';
 import 'package:maid_kit/agent/agent_reasoning.dart';
+import 'package:maid_kit/theme.dart';
 
 void main() {
   setUpAll(() async {
@@ -545,9 +546,8 @@ void main() {
         controller: TextEditingController(),
         onReasoningChanged: chosen.add,
       );
-      final scheme = Theme.of(
-        tester.element(find.byType(AgentComposer)),
-      ).colorScheme;
+      final scheme = Theme.of(tester.element(find.byType(AgentComposer)))
+          .colorScheme;
 
       await tester.tap(find.text('agentReasoningHigh'.tr()));
       await tester.pumpAndSettle();
@@ -577,6 +577,44 @@ void main() {
       expect(chosen, [AgentReasoning.modelDefault]);
       expect(chipColor(tester, 'agentReasoningHigh'.tr()), Colors.transparent);
     });
+  });
+
+  testWidgets('hint text aligns vertically with the attach icon', (
+    tester,
+  ) async {
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      EasyLocalization(
+        supportedLocales: const [Locale('en', 'US')],
+        path: 'assets/translations',
+        fallbackLocale: const Locale('en', 'US'),
+        useFallbackTranslations: true,
+        child: MaterialApp(
+          theme: createMaidKitTheme(Brightness.dark),
+          home: _Harness(
+            controller: controller,
+            attachments: const [],
+            working: false,
+            enabled: true,
+            reasoning: AgentReasoning.modelDefault,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final attachRect = tester.getRect(find.byIcon(Symbols.attach_file));
+    final sendRect = tester.getRect(find.byIcon(Symbols.send));
+    final hintRect = tester.getRect(find.text('agentPromptHint'.tr()));
+    expect(
+      (hintRect.center.dy - attachRect.center.dy).abs(),
+      lessThanOrEqualTo(1.5),
+    );
+    expect(
+      (hintRect.center.dy - sendRect.center.dy).abs(),
+      lessThanOrEqualTo(1.5),
+    );
   });
 }
 
