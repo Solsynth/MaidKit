@@ -29,6 +29,7 @@ class MaidAgentGitReviewView extends ConsumerStatefulWidget {
 class _MaidAgentGitReviewViewState
     extends ConsumerState<MaidAgentGitReviewView> {
   var _refreshKey = 0;
+  var _loadRequested = false;
 
   @override
   Widget build(BuildContext context) {
@@ -39,6 +40,14 @@ class _MaidAgentGitReviewViewState
         .sessionById(widget.sessionId);
 
     if (session == null) {
+      if (!_loadRequested) {
+        _loadRequested = true;
+        Future<void>.microtask(() async {
+          await ref
+              .read(maidAgentWorkspaceProvider.notifier)
+              .loadSession(widget.sessionId);
+        });
+      }
       return MaidKitEmptyState(
         compact: true,
         icon: Symbols.difference,

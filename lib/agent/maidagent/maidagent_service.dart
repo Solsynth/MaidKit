@@ -339,6 +339,8 @@ class MaidAgentService {
       await for (final page in client.eventsStream(
         session.remoteId,
         since: cursor,
+        serverId: session.serverId,
+        hostName: session.hostName,
       )) {
         cursor = page.cursor;
         yield page;
@@ -349,11 +351,32 @@ class MaidAgentService {
           session.remoteId,
           since: cursor,
           wait: const Duration(seconds: 8),
+          serverId: session.serverId,
+          hostName: session.hostName,
         );
         cursor = page.cursor;
         yield page;
       }
     }
+  }
+
+  /// Loads one session snapshot from MaidCafe, filtered through the daemon
+  /// route of its saved server. Used when a restored conversation tab is not in
+  /// the scanned session list yet (or was dropped from it).
+  Future<MaidAgentSession> fetchSession({
+    required int serverId,
+    required String hostName,
+    required String remoteId,
+  }) async {
+    final server = await repository.serverById(serverId);
+    if (server == null) {
+      throw const MaidAgentUnavailableException('The server no longer exists.');
+    }
+    final client = await _daemonClientFor(server);
+    if (client == null || !await client.probe()) {
+      throw MaidAgentUnavailableException('agentHostDaemonDisabled'.tr());
+    }
+    return client.session(remoteId, serverId: server.id, hostName: server.name);
   }
 
   /// Updates model, reasoning effort, title or permission mode on [session]
@@ -613,9 +636,10 @@ class MaidAgentService {
     String name,
     Uint8List bytes, {
     String dir = '',
+    bool temp = false,
   }) async {
     final client = await _requireSessionDaemon(session);
-    return client.upload(session.remoteId, name, bytes, dir: dir);
+    return client.upload(session.remoteId, name, bytes, dir: dir, temp: temp);
   }
 
   Future<Server> _serverFor(MaidAgentSession session) async {

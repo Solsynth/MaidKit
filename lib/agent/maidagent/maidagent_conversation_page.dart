@@ -24,7 +24,6 @@ import 'maidagent_controller.dart';
 import 'maidagent_draft_view.dart';
 import 'maidagent_files_panel.dart';
 import 'maidagent_folder_picker.dart';
-import 'maidagent_hud.dart';
 import 'maidagent_models.dart';
 import 'maidagent_providers.dart';
 import 'maidagent_service.dart';
@@ -88,6 +87,8 @@ class _MaidAgentConversationPageState
   final List<MaidAgentQueuedPrompt> _queue = [];
   int _queueSeq = 0;
   bool _launchingDraft = false;
+  final Set<String> _requestedSessionLoads = {};
+  String? _missingSessionId;
 
   @override
   void initState() {
@@ -291,6 +292,9 @@ class _MaidAgentConversationPageState
     if (events.length > 200) {
       events.removeRange(0, events.length - 200);
     }
+    if (page.session != null) {
+      _workspaceController.upsertSession(page.session!);
+    }
     setState(() {
       _terminalRaw = terminalRaw;
       _terminalParsed = terminalParsed;
@@ -413,7 +417,7 @@ class _MaidAgentConversationPageState
     Uint8List bytes,
   ) async {
     try {
-      final path = await _agentService.upload(session, name, bytes);
+      final path = await _agentService.upload(session, name, bytes, temp: true);
       if (!mounted) return;
       setState(() {
         _uploaded.add((name, path));
@@ -726,8 +730,17 @@ class _MaidAgentConversationPageState
 
     final session = workspace.sessionById(widget.tab.conversationId);
     if (session == null) {
+      if (_missingSessionId == widget.tab.conversationId) {
+        return MaidKitEmptyState(
+          compact: true,
+          icon: Symbols.hub,
+          title: 'agentHostSessionNotFound'.tr(),
+        );
+      }
+      _ensureSessionLoaded(widget.tab.conversationId);
       return const Center(child: CircularProgressIndicator(strokeWidth: 2));
     }
+    if (_missingSessionId != null) _missingSessionId = null;
     if (_boundSessionId != session.id) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && widget.tab.conversationId == session.id) {
@@ -758,6 +771,17 @@ class _MaidAgentConversationPageState
         },
       ),
     );
+  }
+
+  void _ensureSessionLoaded(String conversationId) {
+    if (!_requestedSessionLoads.add(conversationId)) return;
+    Future<void>.microtask(() async {
+      final loaded = await _workspaceController.loadSession(conversationId);
+      if (!mounted) return;
+      if (loaded == null && widget.tab.conversationId == conversationId) {
+        setState(() => _missingSessionId = conversationId);
+      }
+    });
   }
 
   Future<void> _showSessionDetailsSheet(MaidAgentSession session) async {
@@ -1091,7 +1115,6 @@ class _MaidAgentConversationPageState
           session: session,
           interactive: interactive,
           narrow: narrow,
-          hud: _daemonHud ?? session.hud,
         ),
       ],
     );
@@ -1104,7 +1127,6 @@ class _MaidAgentConversationPageState
     required MaidAgentSession session,
     required bool interactive,
     required bool narrow,
-    MaidAgentHud? hud,
   }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -1135,17 +1157,6 @@ class _MaidAgentConversationPageState
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (hud != null && hud.hasAnything) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        MaidKitSpace.sm,
-                        0,
-                        MaidKitSpace.sm,
-                        MaidKitSpace.xs,
-                      ),
-                      child: MaidAgentHudBar(hud: hud),
-                    ),
-                  ],
                   if (!interactive)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(
@@ -1270,6 +1281,7 @@ class _MaidAgentConversationPageState
     String terminalText,
     List<MaidAgentImage> terminalImages,
   ) {
+    final hud = _daemonHud ?? session.hud;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     if (_detailLoading && !hasTerminal && !hasEvents) {
@@ -1303,6 +1315,7 @@ class _MaidAgentConversationPageState
             flex: hasTerminal ? 1 : 2,
             child: MaidAgentTimeline(
               events: _events,
+              hud: hud,
               isRunning: session.status == MaidAgentStatus.running,
             ),
           ),

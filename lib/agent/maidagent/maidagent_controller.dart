@@ -522,6 +522,74 @@ class MaidAgentWorkspaceController extends Notifier<MaidAgentWorkspaceState> {
       ],
     );
   }
+
+  /// Merges one live snapshot from a daemon event page or a direct session
+  /// fetch, so restored conversations pick up their agent, model and working
+  /// directory from MaidCafe without waiting for the next scan.
+  void upsertSession(MaidAgentSession session) {
+    final index = state.sessions.indexWhere((s) => s.id == session.id);
+    if (index < 0) {
+      state = state.copyWith(sessions: [session, ...state.sessions]);
+      return;
+    }
+    if (_sameSession(state.sessions[index], session)) return;
+    state = state.copyWith(
+      sessions: [
+        for (final existing in state.sessions)
+          if (existing.id == session.id) session else existing,
+      ],
+    );
+  }
+
+  bool _sameSession(MaidAgentSession left, MaidAgentSession right) =>
+      left.title == right.title &&
+      left.kind == right.kind &&
+      left.cwd == right.cwd &&
+      left.status == right.status &&
+      left.backend == right.backend &&
+      left.model == right.model &&
+      left.reasoningEffort == right.reasoningEffort &&
+      left.permissionMode == right.permissionMode &&
+      left.providerSessionId == right.providerSessionId &&
+      left.tmuxSession == right.tmuxSession &&
+      left.tmuxPane == right.tmuxPane &&
+      left.command == right.command &&
+      left.updatedAt == right.updatedAt &&
+      left.managed == right.managed &&
+      left.hud?.cacheHitRate == right.hud?.cacheHitRate &&
+      left.hud?.contextUsed == right.hud?.contextUsed &&
+      left.hud?.contextWindow == right.hud?.contextWindow &&
+      left.hud?.queuedMessages == right.hud?.queuedMessages &&
+      left.hud?.tokensPerSecond == right.hud?.tokensPerSecond &&
+      left.hud?.todos.length == right.hud?.todos.length;
+
+  /// Fetches one session snapshot directly from MaidCafe when a restored
+  /// conversation tab is not present in the scanned session list.
+  Future<MaidAgentSession?> loadSession(String sessionId) async {
+    final existing = state.sessionById(sessionId);
+    if (existing != null) return existing;
+    if (!sessionId.startsWith('server-')) return null;
+    final colon = sessionId.indexOf(':', 'server-'.length);
+    if (colon <= 0) return null;
+    final serverId = int.tryParse(sessionId.substring('server-'.length, colon));
+    if (serverId == null) return null;
+    final remoteId = sessionId.substring(colon + 1);
+    if (remoteId.isEmpty) return null;
+    try {
+      final servers = await ref.read(serversProvider.future);
+      final server = _serverForHostKey('server-$serverId', servers);
+      if (server == null) return null;
+      final fetched = await service.fetchSession(
+        serverId: server.id,
+        hostName: server.name,
+        remoteId: remoteId,
+      );
+      upsertSession(fetched);
+      return fetched;
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
 final maidAgentWorkspaceProvider =

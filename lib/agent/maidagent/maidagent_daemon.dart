@@ -165,10 +165,31 @@ class MaidAgentDaemonClient {
     );
   }
 
+  /// Reads one session snapshot, including historic conversations restored
+  /// from the daemon's history directory.
+  Future<MaidAgentSession> session(
+    String id, {
+    required int serverId,
+    required String hostName,
+  }) async {
+    final payload = await _get(_sessionPath(id));
+    final raw = payload['session'];
+    if (raw is! Map) {
+      throw StateError('The daemon did not return the session.');
+    }
+    return MaidAgentSession.fromDaemonJson(
+      Map<String, dynamic>.from(raw),
+      serverId: serverId,
+      hostName: hostName,
+    );
+  }
+
   Future<MaidAgentEventPage> events(
     String id, {
     int since = 0,
     Duration wait = Duration.zero,
+    int? serverId,
+    String? hostName,
   }) async {
     // The Dio client's receive timeout is 10s, so cap the long-poll under it.
     final effectiveWait = wait > const Duration(seconds: 8)
@@ -183,13 +204,23 @@ class MaidAgentDaemonClient {
         ? path
         : '$path?${Uri(queryParameters: query).query}';
     final payload = await _get(uri);
-    return _parseEventPage(payload, since: since);
+    return _parseEventPage(
+      payload,
+      since: since,
+      serverId: serverId,
+      hostName: hostName,
+    );
   }
 
   /// Opens the daemon's Server-Sent Events stream for one session. Each
   /// `events` frame is a page with the same shape as [events]. The stream ends
   /// when the session closes or the connection drops.
-  Stream<MaidAgentEventPage> eventsStream(String id, {int since = 0}) async* {
+  Stream<MaidAgentEventPage> eventsStream(
+    String id, {
+    int since = 0,
+    int? serverId,
+    String? hostName,
+  }) async* {
     final query = since > 0
         ? '?${Uri(queryParameters: {'since': '$since'}).query}'
         : '';
@@ -230,6 +261,8 @@ class MaidAgentDaemonClient {
               yield _parseEventPage(
                 Map<String, dynamic>.from(decoded),
                 since: since,
+                serverId: serverId,
+                hostName: hostName,
               );
             }
           } catch (_) {
@@ -259,6 +292,8 @@ class MaidAgentDaemonClient {
   MaidAgentEventPage _parseEventPage(
     Map<String, dynamic> payload, {
     required int since,
+    int? serverId,
+    String? hostName,
   }) {
     final rawEvents = payload['events'];
     final events = <MaidAgentEvent>[];
@@ -280,6 +315,18 @@ class MaidAgentDaemonClient {
       );
       if (parsed.hasAnything) hud = parsed;
     }
+    MaidAgentSession? session;
+    if (serverId != null && hostName != null && rawState is Map) {
+      try {
+        session = MaidAgentSession.fromDaemonJson(
+          Map<String, dynamic>.from(rawState),
+          serverId: serverId,
+          hostName: hostName,
+        );
+      } catch (_) {
+        session = null;
+      }
+    }
     final rawCommands =
         payload['commands'] ?? (rawState is Map ? rawState['commands'] : null);
     final commands = <MaidAgentSlashCommand>[];
@@ -296,6 +343,7 @@ class MaidAgentDaemonClient {
       cursor: cursor is num ? cursor.toInt() : since,
       hud: hud,
       commands: commands,
+      session: session,
     );
   }
 
@@ -499,10 +547,16 @@ class MaidAgentDaemonClient {
     String name,
     Uint8List bytes, {
     String dir = '',
+    bool temp = false,
   }) async {
     final payload = await _post(
       _sessionPath(id, '/files'),
-      body: {'name': name, 'dir': dir, 'content_base64': base64Encode(bytes)},
+      body: {
+        'name': name,
+        'dir': dir,
+        if (temp) 'temp': true,
+        'content_base64': base64Encode(bytes),
+      },
     );
     return payload['path']?.toString() ?? name;
   }

@@ -8,6 +8,7 @@ import 'package:maid_kit/theme.dart';
 
 import 'maidagent/maidagent_files_panel.dart';
 import 'maidagent/maidagent_models.dart';
+import 'token_counter.dart';
 
 /// Paseo-inspired structured timeline for coding-agent turns.
 ///
@@ -20,6 +21,7 @@ class MaidAgentTimeline extends StatefulWidget {
   const MaidAgentTimeline({
     super.key,
     required this.events,
+    this.hud,
     this.isRunning = false,
     this.runningLabel,
     this.controller,
@@ -31,6 +33,9 @@ class MaidAgentTimeline extends StatefulWidget {
   });
 
   final List<MaidAgentEvent> events;
+
+  /// Session HUD snapshot rendered below the latest assistant turn.
+  final MaidAgentHud? hud;
   final bool isRunning;
 
   /// Text shown beside the running spinner; defaults to the coding-agent
@@ -141,6 +146,7 @@ class _MaidAgentTimelineState extends State<MaidAgentTimeline> {
   List<_TimelineBlock> _buildBlocks(BuildContext context) {
     final blocks = <_TimelineBlock>[];
     final activity = <MaidAgentEvent>[];
+    var lastAssistantIndex = -1;
     void flushActivity() {
       if (activity.isEmpty) return;
       blocks.add(_TimelineBlock.activity(List.of(activity)));
@@ -149,11 +155,28 @@ class _MaidAgentTimelineState extends State<MaidAgentTimeline> {
 
     for (final event in widget.events) {
       final override = widget.eventOverrideBuilder?.call(context, event);
+      if (event.kind == MaidAgentEventKind.metrics && override == null) {
+        flushActivity();
+        if (lastAssistantIndex >= 0) {
+          blocks[lastAssistantIndex].metrics.add(event);
+        } else {
+          blocks.add(_TimelineBlock.event(event));
+        }
+        continue;
+      }
       if (_isActivity(event.kind) && override == null) {
         activity.add(event);
       } else {
         flushActivity();
+        if (event.kind == MaidAgentEventKind.message && event.role == 'user') {
+          lastAssistantIndex = -1;
+        }
         blocks.add(_TimelineBlock.event(event, override: override));
+        if (event.kind == MaidAgentEventKind.message &&
+            event.role != 'user' &&
+            override == null) {
+          lastAssistantIndex = blocks.length - 1;
+        }
       }
     }
     flushActivity();
@@ -163,6 +186,16 @@ class _MaidAgentTimelineState extends State<MaidAgentTimeline> {
   @override
   Widget build(BuildContext context) {
     final blocks = _buildBlocks(context);
+    var lastAssistantIndex = -1;
+    for (var i = 0; i < blocks.length; i++) {
+      final event = blocks[i].event;
+      if (event != null &&
+          event.kind == MaidAgentEventKind.message &&
+          event.role != 'user' &&
+          blocks[i].override == null) {
+        lastAssistantIndex = i;
+      }
+    }
     final itemCount =
         blocks.length + widget.trailing.length + (widget.isRunning ? 1 : 0);
     final list = Center(
@@ -181,39 +214,60 @@ class _MaidAgentTimelineState extends State<MaidAgentTimeline> {
               final block = blocks[index];
               final event = block.event;
               if (event != null) {
-                return _Reveal(
-                  key: ValueKey('event:${event.id}'),
-                  child: block.override != null
-                      ? Align(
+                Widget content = block.override != null
+                    ? Align(
+                        alignment: Alignment.centerLeft,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 760),
+                          child: block.override,
+                        ),
+                      )
+                    : switch (event.kind) {
+                        MaidAgentEventKind.metrics => Align(
+                          alignment: Alignment.centerLeft,
+                          child: _TurnMetricsFooter(event: event),
+                        ),
+                        MaidAgentEventKind.error => Align(
                           alignment: Alignment.centerLeft,
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 760),
-                            child: block.override,
+                            child: _NoticeRow(event: event),
                           ),
-                        )
-                      : switch (event.kind) {
-                          MaidAgentEventKind.metrics => Align(
-                            alignment: Alignment.centerLeft,
-                            child: _TurnMetricsFooter(event: event),
+                        ),
+                        MaidAgentEventKind.message ||
+                        MaidAgentEventKind.image ||
+                        MaidAgentEventKind.terminal => _MessageCard(
+                          event: event,
+                          header: widget.messageHeaderBuilder?.call(
+                            context,
+                            event,
                           ),
-                          MaidAgentEventKind.error => Align(
-                            alignment: Alignment.centerLeft,
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 760),
-                              child: _NoticeRow(event: event),
-                            ),
-                          ),
-                          MaidAgentEventKind.message ||
-                          MaidAgentEventKind.image ||
-                          MaidAgentEventKind.terminal => _MessageCard(
-                            event: event,
-                            header: widget.messageHeaderBuilder?.call(
-                              context,
-                              event,
-                            ),
-                          ),
-                          _ => const SizedBox.shrink(),
-                        },
+                        ),
+                        _ => const SizedBox.shrink(),
+                      };
+                final hudHere = index == lastAssistantIndex ? widget.hud : null;
+                final showHud = hudHere != null && hudHere.hasAnything;
+                if (block.metrics.isNotEmpty || showHud) {
+                  content = Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      content,
+                      for (var i = 0; i < block.metrics.length; i++)
+                        _TurnMetricsFooter(
+                          event: block.metrics[i],
+                          hud: showHud && i == block.metrics.length - 1
+                              ? hudHere
+                              : null,
+                        ),
+                      if (showHud && block.metrics.isEmpty)
+                        _TurnMetricsFooter(hud: hudHere),
+                    ],
+                  );
+                }
+                return _Reveal(
+                  key: ValueKey('event:${event.id}'),
+                  child: content,
                 );
               }
               return Align(
@@ -293,12 +347,13 @@ class _MaidAgentTimelineState extends State<MaidAgentTimeline> {
 }
 
 class _TimelineBlock {
-  const _TimelineBlock.event(this.event, {this.override}) : events = const [];
-  const _TimelineBlock.activity(this.events) : event = null, override = null;
+  _TimelineBlock.event(this.event, {this.override}) : events = const [];
+  _TimelineBlock.activity(this.events) : event = null, override = null;
 
   final MaidAgentEvent? event;
   final List<MaidAgentEvent> events;
   final Widget? override;
+  final List<MaidAgentEvent> metrics = [];
 
   String get id => event?.id ?? 'activity:${events.first.id}';
 }
@@ -1231,40 +1286,94 @@ class _MessageCard extends StatelessWidget {
 }
 
 class _TurnMetricsFooter extends StatelessWidget {
-  const _TurnMetricsFooter({required this.event});
+  const _TurnMetricsFooter({this.event, this.hud});
 
-  final MaidAgentEvent event;
+  final MaidAgentEvent? event;
+  final MaidAgentHud? hud;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final parts = <String>[];
-    if (event.model != null && event.model!.isNotEmpty) {
-      parts.add(event.model!);
+    final event = this.event;
+    var hasCachePart = false;
+    if (event != null) {
+      if (event.model != null && event.model!.isNotEmpty) {
+        parts.add(event.model!);
+      }
+      if (event.durationMs != null) {
+        parts.add(_formatDurationMs(event.durationMs!));
+      }
+      if (event.ttftMs != null) {
+        parts.add('TTFT ${_formatDurationMs(event.ttftMs!)}');
+      }
+      final cacheRate = _cacheHitRate(event);
+      if (event.inputTokens != null || event.outputTokens != null) {
+        final inTok = _compactTokens(event.inputTokens ?? 0);
+        final outTok = _compactTokens(event.outputTokens ?? 0);
+        final cached = event.cachedTokens != null && event.cachedTokens! > 0
+            ? ' (${_compactTokens(event.cachedTokens!)} cached'
+                  '${cacheRate != null ? ' ${(cacheRate * 100).round()}%' : ''})'
+            : '';
+        hasCachePart = cached.isNotEmpty;
+        parts.add('$inTok in · $outTok out$cached');
+      } else if (cacheRate != null) {
+        hasCachePart = true;
+        parts.add('${(cacheRate * 100).round()}% cache');
+      }
+      if (event.outputTokens != null &&
+          event.outputTokens! > 0 &&
+          event.durationMs != null &&
+          event.durationMs! > (event.ttftMs ?? 0)) {
+        final genMs = event.durationMs! - (event.ttftMs ?? 0);
+        if (genMs > 0) {
+          parts.add('${(event.outputTokens! / (genMs / 1000)).round()} tok/s');
+        }
+      }
+      if (event.costUsd != null && event.costUsd! > 0) {
+        parts.add('\$${event.costUsd!.toStringAsFixed(4)}');
+      }
     }
-    if (event.durationMs != null) {
-      parts.add('${(event.durationMs! / 1000).toStringAsFixed(1)}s');
-    }
-    if (event.inputTokens != null || event.outputTokens != null) {
-      final inTok = _compactTokens(event.inputTokens ?? 0);
-      final outTok = _compactTokens(event.outputTokens ?? 0);
-      final cache = event.cachedTokens != null && event.cachedTokens! > 0
-          ? ' (${_compactTokens(event.cachedTokens!)} cached)'
-          : '';
-      parts.add('$inTok in · $outTok out$cache');
-    }
-    if (event.costUsd != null && event.costUsd! > 0) {
-      parts.add('\$${event.costUsd!.toStringAsFixed(4)}');
+    final hud = this.hud;
+    if (hud != null) {
+      if (hud.contextUsed != null) {
+        final used = AgentTokenCounter.format(hud.contextUsed!);
+        final window = hud.contextWindow != null
+            ? ' / ${AgentTokenCounter.format(hud.contextWindow!)}'
+            : '';
+        final ratio =
+            hud.contextRatio ??
+            (hud.contextWindow != null && hud.contextWindow! > 0
+                ? hud.contextUsed! / hud.contextWindow!
+                : null);
+        final percent = ratio != null
+            ? ' (${AgentTokenCounter.formatPercent(ratio)})'
+            : '';
+        parts.add('$used$window$percent context');
+      }
+      if (hud.cacheHitRate != null && !hasCachePart) {
+        parts.add('${(hud.cacheHitRate! * 100).round()}% cache');
+      }
+      if (hud.tokensPerSecond != null && hud.tokensPerSecond! > 0) {
+        parts.add('${hud.tokensPerSecond!.toStringAsFixed(0)} tok/s');
+      }
+      if ((hud.queuedMessages ?? 0) > 0) {
+        parts.add('${hud.queuedMessages} queued');
+      }
     }
     if (parts.isEmpty) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: MaidKitSpace.xs,
-        vertical: 2,
+      padding: const EdgeInsets.fromLTRB(
+        MaidKitSpace.xs,
+        3,
+        MaidKitSpace.xs,
+        2,
       ),
       child: Text(
         parts.join(' · '),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
         style: theme.textTheme.labelSmall?.copyWith(
           fontFamily: MaidKitFonts.mono,
           color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
@@ -1272,6 +1381,23 @@ class _TurnMetricsFooter extends StatelessWidget {
       ),
     );
   }
+}
+
+double? _cacheHitRate(MaidAgentEvent event) {
+  final explicit = event.cacheHitRate;
+  if (explicit != null) return explicit.clamp(0.0, 1.0);
+  final cached = event.cachedTokens;
+  final input = event.inputTokens;
+  if (cached == null || cached <= 0) return null;
+  final total = (input ?? 0) + cached;
+  if (total <= 0) return null;
+  return (cached / total).clamp(0.0, 1.0);
+}
+
+String _formatDurationMs(int ms) {
+  if (ms < 1000) return '${ms}ms';
+  if (ms < 10000) return '${(ms / 1000).toStringAsFixed(2)}s';
+  return '${(ms / 1000).toStringAsFixed(1)}s';
 }
 
 class _NoticeRow extends StatelessWidget {

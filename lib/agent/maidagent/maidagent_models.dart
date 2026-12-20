@@ -129,6 +129,7 @@ class MaidAgentHud {
     this.todos = const [],
     this.queuedMessages,
     this.tokensPerSecond,
+    this.cacheHitRate,
   });
 
   final int? contextUsed;
@@ -137,13 +138,15 @@ class MaidAgentHud {
   final List<MaidAgentTodoItem> todos;
   final int? queuedMessages;
   final double? tokensPerSecond;
+  final double? cacheHitRate;
 
   bool get hasAnything =>
       contextUsed != null ||
       contextWindow != null ||
       todos.isNotEmpty ||
       (queuedMessages ?? 0) > 0 ||
-      tokensPerSecond != null;
+      tokensPerSecond != null ||
+      cacheHitRate != null;
 
   double? get share {
     if (contextWindow != null && contextWindow! > 0 && contextUsed != null) {
@@ -171,6 +174,7 @@ class MaidAgentHud {
     List<MaidAgentTodoItem>? todos,
     int? queuedMessages,
     double? tokensPerSecond,
+    double? cacheHitRate,
   }) => MaidAgentHud(
     contextUsed: contextUsed ?? this.contextUsed,
     contextWindow: contextWindow ?? this.contextWindow,
@@ -178,6 +182,7 @@ class MaidAgentHud {
     todos: todos ?? this.todos,
     queuedMessages: queuedMessages ?? this.queuedMessages,
     tokensPerSecond: tokensPerSecond ?? this.tokensPerSecond,
+    cacheHitRate: cacheHitRate ?? this.cacheHitRate,
   );
 
   factory MaidAgentHud.fromJson(Map<String, dynamic> json) {
@@ -210,6 +215,7 @@ class MaidAgentHud {
     final rawWindow = json['context_window'] ?? json['contextWindow'];
     final rawQueued = json['queued_messages'] ?? json['queuedMessages'];
     final rawTps = json['tokens_per_second'] ?? json['tokensPerSecond'];
+    final rawCacheRate = json['cache_hit_rate'] ?? json['cacheHitRate'];
     return MaidAgentHud(
       contextUsed: rawUsed is num ? rawUsed.toInt() : int.tryParse('$rawUsed'),
       contextWindow: rawWindow is num
@@ -225,6 +231,9 @@ class MaidAgentHud {
       tokensPerSecond: rawTps is num
           ? rawTps.toDouble()
           : double.tryParse('$rawTps'),
+      cacheHitRate: rawCacheRate is num
+          ? rawCacheRate.toDouble()
+          : double.tryParse('$rawCacheRate'),
     );
   }
 }
@@ -557,9 +566,11 @@ class MaidAgentEvent {
     this.toolOutput,
     this.toolStatus,
     this.durationMs,
+    this.ttftMs,
     this.inputTokens,
     this.outputTokens,
     this.cachedTokens,
+    this.cacheHitRate,
     this.costUsd,
     this.model,
   });
@@ -578,9 +589,11 @@ class MaidAgentEvent {
   final String? toolOutput;
   final MaidAgentToolStatus? toolStatus;
   final int? durationMs;
+  final int? ttftMs;
   final int? inputTokens;
   final int? outputTokens;
   final int? cachedTokens;
+  final double? cacheHitRate;
   final double? costUsd;
   final String? model;
 
@@ -635,6 +648,9 @@ class MaidAgentEvent {
       durationMs: json['duration_ms'] is num
           ? (json['duration_ms'] as num).toInt()
           : null,
+      ttftMs: (json['ttft_ms'] ?? json['ttftMs']) is num
+          ? ((json['ttft_ms'] ?? json['ttftMs']) as num).toInt()
+          : null,
       inputTokens: json['input_tokens'] is num
           ? (json['input_tokens'] as num).toInt()
           : null,
@@ -643,6 +659,9 @@ class MaidAgentEvent {
           : null,
       cachedTokens: json['cached_tokens'] is num
           ? (json['cached_tokens'] as num).toInt()
+          : null,
+      cacheHitRate: (json['cache_hit_rate'] ?? json['cacheHitRate']) is num
+          ? ((json['cache_hit_rate'] ?? json['cacheHitRate']) as num).toDouble()
           : null,
       costUsd: json['cost_usd'] is num
           ? (json['cost_usd'] as num).toDouble()
@@ -659,12 +678,16 @@ class MaidAgentEventPage {
     required this.cursor,
     this.hud,
     this.commands = const [],
+    this.session,
   });
 
   final List<MaidAgentEvent> events;
   final int cursor;
   final MaidAgentHud? hud;
   final List<MaidAgentSlashCommand> commands;
+
+  /// Live session snapshot carried by daemon event pages.
+  final MaidAgentSession? session;
 }
 
 @immutable

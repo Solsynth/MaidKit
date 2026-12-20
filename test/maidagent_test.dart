@@ -524,10 +524,12 @@ void main() {
           ],
         },
       ],
+      'cache_hit_rate': 0.6,
     });
     expect(hud.contextUsed, 2500);
     expect(hud.contextWindow, 100000);
     expect(hud.share, closeTo(0.025, 0.0001));
+    expect(hud.cacheHitRate, closeTo(0.6, 0.0001));
     expect(hud.completedTodos, 1);
     expect(hud.todos, hasLength(2));
     expect(hud.todos.first.content, 'Read');
@@ -546,6 +548,8 @@ void main() {
       'tool_status': 'completed',
       'input_tokens': 10,
       'output_tokens': 5,
+      'ttft_ms': 420,
+      'cache_hit_rate': 0.6,
       'cost_usd': 0.001,
       'timestamp': '2026-12-18T16:00:00Z',
     });
@@ -554,6 +558,8 @@ void main() {
     expect(event.toolStatus, MaidAgentToolStatus.completed);
     expect(event.toolOutput, 'file.txt');
     expect(event.inputTokens, 10);
+    expect(event.ttftMs, 420);
+    expect(event.cacheHitRate, closeTo(0.6, 0.0001));
     expect(event.costUsd, closeTo(0.001, 0.00001));
 
     final page = MaidAgentEventPage(events: const [], cursor: 3, hud: hud);
