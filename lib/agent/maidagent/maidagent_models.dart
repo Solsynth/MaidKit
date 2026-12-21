@@ -34,6 +34,154 @@ enum MaidAgentEventKind {
   image,
   status,
   error,
+  permission,
+}
+
+/// One selectable option in an interactive agent permission request.
+@immutable
+class MaidAgentPermissionOption {
+  const MaidAgentPermissionOption({
+    required this.id,
+    required this.label,
+    required this.behavior,
+    this.kind,
+  });
+
+  final String id;
+  final String label;
+
+  /// `allow` or `deny`.
+  final String behavior;
+  final String? kind;
+
+  factory MaidAgentPermissionOption.fromJson(Map<String, dynamic> json) =>
+      MaidAgentPermissionOption(
+        id: json['id']?.toString() ?? '',
+        label: json['label']?.toString() ?? json['id']?.toString() ?? '',
+        behavior: json['behavior']?.toString() ?? 'allow',
+        kind: _optionalString(json['kind']),
+      );
+}
+
+/// Interactive permission approval prompt raised by a coding agent (modeled
+/// after Paseo's AgentPermissionRequest).
+@immutable
+class MaidAgentPermissionRequest {
+  const MaidAgentPermissionRequest({
+    required this.id,
+    required this.kind,
+    required this.name,
+    this.sessionId,
+    this.title,
+    this.description,
+    this.input,
+    this.detail,
+    this.options = const [],
+    this.createdAt,
+  });
+
+  final String id;
+  final String? sessionId;
+  final String kind;
+  final String name;
+  final String? title;
+  final String? description;
+  final String? input;
+  final MaidAgentToolDetail? detail;
+  final List<MaidAgentPermissionOption> options;
+  final DateTime? createdAt;
+
+  factory MaidAgentPermissionRequest.fromJson(Map<String, dynamic> json) {
+    final rawOptions = json['options'];
+    final options = <MaidAgentPermissionOption>[
+      if (rawOptions is List)
+        for (final item in rawOptions)
+          if (item is Map)
+            MaidAgentPermissionOption.fromJson(Map<String, dynamic>.from(item)),
+    ];
+    final rawDetail = json['detail'];
+    return MaidAgentPermissionRequest(
+      id: json['id']?.toString() ?? '',
+      sessionId: _optionalString(json['session_id']),
+      kind: json['kind']?.toString() ?? 'tool',
+      name: json['name']?.toString() ?? 'tool',
+      title: _optionalString(json['title']),
+      description: _optionalString(json['description']),
+      input: _optionalString(json['input']),
+      detail: rawDetail is Map
+          ? MaidAgentToolDetail.fromJson(Map<String, dynamic>.from(rawDetail))
+          : null,
+      options: options,
+      createdAt: _parseDate(json['created_at']),
+    );
+  }
+}
+
+/// Normalized, typed tool-call detail modeled after Paseo's ToolCallDetail.
+@immutable
+class MaidAgentToolDetail {
+  const MaidAgentToolDetail({
+    required this.type,
+    this.command,
+    this.cwd,
+    this.output,
+    this.exitCode,
+    this.filePath,
+    this.oldString,
+    this.newString,
+    this.unifiedDiff,
+    this.query,
+    this.toolName,
+    this.url,
+    this.description,
+    this.text,
+  });
+
+  final String type;
+  final String? command;
+  final String? cwd;
+  final String? output;
+  final int? exitCode;
+  final String? filePath;
+  final String? oldString;
+  final String? newString;
+  final String? unifiedDiff;
+  final String? query;
+  final String? toolName;
+  final String? url;
+  final String? description;
+  final String? text;
+
+  /// One-line summary for compact tool cards and permission banners.
+  String? get summary => switch (type) {
+    'shell' => command,
+    'read' || 'edit' || 'write' => filePath,
+    'search' => query,
+    'fetch' => url,
+    'sub_agent' => description,
+    'plan' => text,
+    _ => null,
+  };
+
+  factory MaidAgentToolDetail.fromJson(Map<String, dynamic> json) =>
+      MaidAgentToolDetail(
+        type: json['type']?.toString() ?? 'unknown',
+        command: _optionalString(json['command']),
+        cwd: _optionalString(json['cwd']),
+        output: _optionalString(json['output']),
+        exitCode: json['exit_code'] is num
+            ? (json['exit_code'] as num).toInt()
+            : null,
+        filePath: _optionalString(json['file_path']),
+        oldString: _optionalString(json['old_string']),
+        newString: _optionalString(json['new_string']),
+        unifiedDiff: _optionalString(json['unified_diff']),
+        query: _optionalString(json['query']),
+        toolName: _optionalString(json['tool_name']),
+        url: _optionalString(json['url']),
+        description: _optionalString(json['description']),
+        text: _optionalString(json['text']),
+      );
 }
 
 /// A coding-agent slash command shown in the composer's `/` picker.
@@ -268,6 +416,15 @@ class MaidAgentSession {
     this.model,
     this.reasoningEffort,
     this.permissionMode = MaidAgentPermissionMode.standard,
+    this.systemPrompt,
+    this.archived = false,
+    this.archivedAt,
+    this.attentionReason,
+    this.worktreeBranch,
+    this.mainRepoRoot,
+    this.ownedWorktree = false,
+    this.pendingPermissions = const [],
+    this.queuedPrompts = const [],
     this.hud,
   });
 
@@ -296,6 +453,15 @@ class MaidAgentSession {
   final String? model;
   final String? reasoningEffort;
   final MaidAgentPermissionMode permissionMode;
+  final String? systemPrompt;
+  final bool archived;
+  final DateTime? archivedAt;
+  final String? attentionReason;
+  final String? worktreeBranch;
+  final String? mainRepoRoot;
+  final bool ownedWorktree;
+  final List<MaidAgentPermissionRequest> pendingPermissions;
+  final List<String> queuedPrompts;
   final MaidAgentHud? hud;
 
   /// Structured-backend sessions stream a message/tool timeline; pty and tmux
@@ -336,6 +502,16 @@ class MaidAgentSession {
     String? reasoningEffort,
     bool clearReasoningEffort = false,
     MaidAgentPermissionMode? permissionMode,
+    String? systemPrompt,
+    bool? archived,
+    DateTime? archivedAt,
+    String? attentionReason,
+    bool clearAttentionReason = false,
+    String? worktreeBranch,
+    String? mainRepoRoot,
+    bool? ownedWorktree,
+    List<MaidAgentPermissionRequest>? pendingPermissions,
+    List<String>? queuedPrompts,
     MaidAgentHud? hud,
     bool clearHud = false,
   }) => MaidAgentSession(
@@ -364,6 +540,17 @@ class MaidAgentSession {
         ? null
         : (reasoningEffort ?? this.reasoningEffort),
     permissionMode: permissionMode ?? this.permissionMode,
+    systemPrompt: systemPrompt ?? this.systemPrompt,
+    archived: archived ?? this.archived,
+    archivedAt: archivedAt ?? this.archivedAt,
+    attentionReason: clearAttentionReason
+        ? null
+        : (attentionReason ?? this.attentionReason),
+    worktreeBranch: worktreeBranch ?? this.worktreeBranch,
+    mainRepoRoot: mainRepoRoot ?? this.mainRepoRoot,
+    ownedWorktree: ownedWorktree ?? this.ownedWorktree,
+    pendingPermissions: pendingPermissions ?? this.pendingPermissions,
+    queuedPrompts: queuedPrompts ?? this.queuedPrompts,
     hud: clearHud ? null : (hud ?? this.hud),
   );
 
@@ -408,6 +595,26 @@ class MaidAgentSession {
       permissionMode:
           MaidAgentPermissionMode.values.asNameMap()[json['permission_mode']] ??
           MaidAgentPermissionMode.standard,
+      systemPrompt: _optionalString(json['system_prompt']),
+      archived: json['archived'] == true,
+      archivedAt: _parseDate(json['archived_at']),
+      attentionReason: _optionalString(json['attention_reason']),
+      worktreeBranch: _optionalString(json['worktree_branch']),
+      mainRepoRoot: _optionalString(json['main_repo_root']),
+      ownedWorktree: json['owned_worktree'] == true,
+      pendingPermissions: [
+        if (json['pending_permissions'] is List)
+          for (final item in json['pending_permissions'] as List)
+            if (item is Map)
+              MaidAgentPermissionRequest.fromJson(
+                Map<String, dynamic>.from(item),
+              ),
+      ],
+      queuedPrompts: [
+        if (json['queued_prompts'] is List)
+          for (final item in json['queued_prompts'] as List)
+            if (item.toString().trim().isNotEmpty) item.toString(),
+      ],
       providerSessionId: _optionalString(json['provider_session_id']),
       hud: _optionalHud(json['hud']),
     );
@@ -565,6 +772,8 @@ class MaidAgentEvent {
     this.toolInput,
     this.toolOutput,
     this.toolStatus,
+    this.toolDetail,
+    this.permission,
     this.durationMs,
     this.ttftMs,
     this.inputTokens,
@@ -588,6 +797,8 @@ class MaidAgentEvent {
   final String? toolInput;
   final String? toolOutput;
   final MaidAgentToolStatus? toolStatus;
+  final MaidAgentToolDetail? toolDetail;
+  final MaidAgentPermissionRequest? permission;
   final int? durationMs;
   final int? ttftMs;
   final int? inputTokens;
@@ -609,6 +820,7 @@ class MaidAgentEvent {
       'image' => MaidAgentEventKind.image,
       'status' => MaidAgentEventKind.status,
       'error' => MaidAgentEventKind.error,
+      'permission' => MaidAgentEventKind.permission,
       _ => MaidAgentEventKind.message,
     };
     final images = <MaidAgentImage>[];
@@ -645,6 +857,16 @@ class MaidAgentEvent {
         'failed' => MaidAgentToolStatus.failed,
         _ => null,
       },
+      toolDetail: json['tool_detail'] is Map
+          ? MaidAgentToolDetail.fromJson(
+              Map<String, dynamic>.from(json['tool_detail'] as Map),
+            )
+          : null,
+      permission: json['permission'] is Map
+          ? MaidAgentPermissionRequest.fromJson(
+              Map<String, dynamic>.from(json['permission'] as Map),
+            )
+          : null,
       durationMs: json['duration_ms'] is num
           ? (json['duration_ms'] as num).toInt()
           : null,
@@ -677,6 +899,7 @@ class MaidAgentEventPage {
     required this.events,
     required this.cursor,
     this.hud,
+    this.state,
     this.commands = const [],
     this.session,
   });
@@ -684,6 +907,7 @@ class MaidAgentEventPage {
   final List<MaidAgentEvent> events;
   final int cursor;
   final MaidAgentHud? hud;
+  final MaidAgentSession? state;
   final List<MaidAgentSlashCommand> commands;
 
   /// Live session snapshot carried by daemon event pages.

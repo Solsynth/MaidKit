@@ -506,6 +506,37 @@ class MaidAgentWorkspaceController extends Notifier<MaidAgentWorkspaceState> {
   Future<void> sendKeys(MaidAgentSession session, List<String> keys) =>
       service.sendKeys(session, keys);
 
+  Future<void> abortSession(MaidAgentSession session) => service.abort(session);
+
+  Future<void> archiveSession(MaidAgentSession session) async {
+    await service.archive(session);
+    state = state.copyWith(
+      sessions: state.sessions.where((s) => s.id != session.id).toList(),
+    );
+  }
+
+  Future<void> ackAttention(MaidAgentSession session) async {
+    final updated = await service.ackAttention(session);
+    if (updated != null) refreshSession(updated);
+  }
+
+  Future<void> respondPermission(
+    MaidAgentSession session,
+    String requestId, {
+    required String behavior,
+    String? optionId,
+    String? message,
+  }) async {
+    final updated = await service.respondPermission(
+      session,
+      requestId,
+      behavior: behavior,
+      optionId: optionId,
+      message: message,
+    );
+    if (updated != null) refreshSession(updated);
+  }
+
   Future<void> deleteSession(MaidAgentSession session) async {
     await service.delete(session);
     state = state.copyWith(

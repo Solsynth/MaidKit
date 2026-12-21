@@ -213,6 +213,10 @@ class _MaidAgentConversationPageState
       ),
     );
     unawaited(_streamDaemon(session, generation));
+    if (session.attentionReason == 'finished' ||
+        session.attentionReason == 'error') {
+      unawaited(_workspaceController.ackAttention(session));
+    }
     _syncTabMeta(session);
   }
 
@@ -292,18 +296,25 @@ class _MaidAgentConversationPageState
     if (events.length > 200) {
       events.removeRange(0, events.length - 200);
     }
-    if (page.session != null) {
-      _workspaceController.upsertSession(page.session!);
+    final liveState = page.session ?? page.state;
+    if (liveState != null) {
+      _workspaceController.upsertSession(liveState);
     }
     setState(() {
       _terminalRaw = terminalRaw;
       _terminalParsed = terminalParsed;
       _events = events;
-      _daemonHud = page.hud ?? _daemonHud;
+      _daemonHud = page.hud ?? liveState?.hud ?? _daemonHud;
+      if (liveState != null) {
+        _session = liveState;
+      }
       _cursor = page.cursor;
       _detailLoading = false;
       _detailError = null;
     });
+    if (liveState != null) {
+      _syncTabMeta(liveState);
+    }
     final sessionId = _boundSessionId;
     if (sessionId != null) {
       _workspaceController.setSessionCommands(sessionId, page.commands);
@@ -405,7 +416,29 @@ class _MaidAgentConversationPageState
     final session = _currentSession ?? _session;
     if (session == null) return;
     try {
+      if (session.isStructured && (key == 'C-c' || key == 'Escape')) {
+        await _workspaceController.abortSession(session);
+        return;
+      }
       await _workspaceController.sendKeys(session, [key]);
+    } catch (error) {
+      _showError(error);
+    }
+  }
+
+  Future<void> _respondPermission(
+    MaidAgentSession session,
+    MaidAgentPermissionRequest request, {
+    required String behavior,
+    String? optionId,
+  }) async {
+    try {
+      await _workspaceController.respondPermission(
+        session,
+        request.id,
+        behavior: behavior,
+        optionId: optionId,
+      );
     } catch (error) {
       _showError(error);
     }
@@ -1157,6 +1190,17 @@ class _MaidAgentConversationPageState
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (session.pendingPermissions.isNotEmpty) ...[
+                    for (final perm in session.pendingPermissions)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: MaidKitSpace.sm),
+                        child: _buildPermissionBanner(
+                          context,
+                          session,
+                          perm,
+                        ),
+                      ),
+                  ],
                   if (!interactive)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(
@@ -1269,6 +1313,118 @@ class _MaidAgentConversationPageState
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildPermissionBanner(
+    BuildContext context,
+    MaidAgentSession session,
+    MaidAgentPermissionRequest request,
+  ) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final detailSummary = request.detail?.summary;
+    final subtitle =
+        detailSummary ?? request.description ?? request.input?.trim();
+    return Container(
+      padding: const EdgeInsets.all(MaidKitSpace.md),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(MaidKitRadius.md),
+        border: Border.all(
+          color: scheme.tertiary.withValues(alpha: 0.45),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Symbols.shield_question,
+                size: 18,
+                color: scheme.tertiary,
+              ),
+              const SizedBox(width: MaidKitSpace.sm),
+              Expanded(
+                child: Text(
+                  request.title ?? request.name,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (subtitle != null && subtitle.isNotEmpty) ...[
+            const SizedBox(height: MaidKitSpace.xs),
+            Text(
+              subtitle,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontFamily: MaidKitFonts.mono,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          const SizedBox(height: MaidKitSpace.sm),
+          Wrap(
+            spacing: MaidKitSpace.xs,
+            runSpacing: MaidKitSpace.xs,
+            children: request.options.isNotEmpty
+                ? [
+                    for (final opt in request.options)
+                      opt.behavior == 'deny'
+                          ? OutlinedButton(
+                              onPressed: () => unawaited(
+                                _respondPermission(
+                                  session,
+                                  request,
+                                  behavior: 'deny',
+                                  optionId: opt.id,
+                                ),
+                              ),
+                              child: Text(opt.label),
+                            )
+                          : FilledButton.tonal(
+                              onPressed: () => unawaited(
+                                _respondPermission(
+                                  session,
+                                  request,
+                                  behavior: 'allow',
+                                  optionId: opt.id,
+                                ),
+                              ),
+                              child: Text(opt.label),
+                            ),
+                  ]
+                : [
+                    FilledButton.tonal(
+                      onPressed: () => unawaited(
+                        _respondPermission(
+                          session,
+                          request,
+                          behavior: 'allow',
+                        ),
+                      ),
+                      child: const Text('Allow'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => unawaited(
+                        _respondPermission(
+                          session,
+                          request,
+                          behavior: 'deny',
+                        ),
+                      ),
+                      child: const Text('Deny'),
+                    ),
+                  ],
+          ),
+        ],
       ),
     );
   }

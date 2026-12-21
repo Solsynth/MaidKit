@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:easy_localization/easy_localization.dart';
@@ -11,7 +10,6 @@ import 'package:maid_kit/servers/maidcafe_terminal_connection_manager.dart';
 import 'package:maid_kit/servers/server_models.dart';
 import 'package:maid_kit/servers/server_repository.dart';
 
-import '../agent_host_executor.dart' show runDaemonShellScript;
 import 'maidagent_agents.dart';
 import 'maidagent_daemon.dart';
 import 'maidagent_models.dart';
@@ -48,16 +46,6 @@ const _allowedKeys = {
   'Home',
   'End',
 };
-
-String _shellQuote(String value) => "'${value.replaceAll("'", "'\"'\"'")}'";
-
-String _randomToken() {
-  final random = Random.secure();
-  return List.generate(
-    4,
-    (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-  ).join();
-}
 
 /// Discovers coding-agent sessions and drives them on saved servers through
 /// the server's MaidCafe daemon `maidagent` module.
@@ -441,6 +429,66 @@ class MaidAgentService {
     await client.sendKeys(session.remoteId, keys);
   }
 
+  Future<void> abort(MaidAgentSession session) async {
+    final client = await _requireSessionDaemon(session);
+    await client.abort(session.remoteId);
+  }
+
+  Future<MaidAgentSession?> archive(MaidAgentSession session) async {
+    final client = await _requireSessionDaemon(session);
+    return client.archive(
+      session.remoteId,
+      serverId: session.serverId,
+      hostName: session.hostName,
+    );
+  }
+
+  Future<MaidAgentSession?> unarchive(MaidAgentSession session) async {
+    final client = await _requireSessionDaemon(session);
+    return client.unarchive(
+      session.remoteId,
+      serverId: session.serverId,
+      hostName: session.hostName,
+    );
+  }
+
+  Future<MaidAgentSession?> ackAttention(MaidAgentSession session) async {
+    final client = await _requireSessionDaemon(session);
+    try {
+      return await client.ackAttention(
+        session.remoteId,
+        serverId: session.serverId,
+        hostName: session.hostName,
+      );
+    } on MaidCafeRouteMissingException {
+      return null;
+    }
+  }
+
+  Future<void> clearQueue(MaidAgentSession session) async {
+    final client = await _requireSessionDaemon(session);
+    await client.clearQueue(session.remoteId);
+  }
+
+  Future<MaidAgentSession?> respondPermission(
+    MaidAgentSession session,
+    String requestId, {
+    required String behavior,
+    String? optionId,
+    String? message,
+  }) async {
+    final client = await _requireSessionDaemon(session);
+    return client.respondPermission(
+      session.remoteId,
+      requestId,
+      behavior: behavior,
+      serverId: session.serverId,
+      hostName: session.hostName,
+      optionId: optionId,
+      message: message,
+    );
+  }
+
   Future<MaidAgentSession> start({
     required int serverId,
     required MaidAgentKind kind,
@@ -453,7 +501,7 @@ class MaidAgentService {
     MaidAgentPermissionMode permissionMode = MaidAgentPermissionMode.standard,
     bool createDirectoryIfMissing = false,
   }) async {
-    var effectiveCwd = cwd.trim();
+    final effectiveCwd = cwd.trim();
     final effectiveModel =
         (model == null || model.trim().isEmpty || model.trim() == 'default')
         ? null
@@ -463,13 +511,7 @@ class MaidAgentService {
         ? null
         : reasoningEffort.trim();
     final branch = worktreeBranch?.trim();
-    if (branch != null && branch.isNotEmpty) {
-      effectiveCwd = await _createWorktree(
-        serverId: serverId,
-        repoPath: effectiveCwd,
-        branchName: branch,
-      );
-    }
+    final wantsWorktree = branch != null && branch.isNotEmpty;
     final server = await repository.serverById(serverId);
     if (server == null) {
       throw const MaidAgentUnavailableException('The server no longer exists.');
@@ -486,70 +528,12 @@ class MaidAgentService {
       title: title,
       backend: useTmux ? 'tmux' : null,
       createDirectoryIfMissing: createDirectoryIfMissing,
+      createWorktree: wantsWorktree,
+      worktreeBranch: wantsWorktree ? branch : null,
       model: effectiveModel,
       reasoningEffort: effectiveEffort,
       permissionMode: permissionMode.name,
     );
-  }
-
-  /// Creates an isolated Git worktree for a coding agent (Paseo-style
-  /// parallel-task isolation) and returns its absolute path.
-  ///
-  /// The daemon exposes no exec request, so the script runs in a daemon
-  /// terminal session; [runDaemonShellScript] wraps the output and status.
-  Future<String> _createWorktree({
-    required int serverId,
-    required String repoPath,
-    required String branchName,
-  }) async {
-    final cleanRepo = repoPath.trim();
-    if (!cleanRepo.startsWith('/')) {
-      throw ArgumentError('Repository path must be an absolute path.');
-    }
-    final cleanBranch = branchName.trim();
-    if (cleanBranch.isEmpty ||
-        cleanBranch.contains(RegExp(r'\s')) ||
-        cleanBranch.contains('..')) {
-      throw ArgumentError('Invalid git branch name.');
-    }
-    final slug = cleanBranch
-        .replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '-')
-        .replaceAll(RegExp(r'^-+|-+$'), '');
-    final trimmedRepo = cleanRepo.endsWith('/') && cleanRepo.length > 1
-        ? cleanRepo.substring(0, cleanRepo.length - 1)
-        : cleanRepo;
-    final slash = trimmedRepo.lastIndexOf('/');
-    final parent = slash > 0 ? trimmedRepo.substring(0, slash) : '/';
-    final repoName = slash >= 0
-        ? trimmedRepo.substring(slash + 1)
-        : trimmedRepo;
-    final target =
-        '$parent/$repoName-wt-${slug.isEmpty ? _randomToken() : slug}';
-
-    final server = await repository.serverById(serverId);
-    if (server == null) {
-      throw const MaidAgentUnavailableException('The server no longer exists.');
-    }
-    final route = await repository.maidCafeTerminalTargetFor(server);
-    if (route == null) {
-      throw MaidAgentUnavailableException('agentHostDaemonDisabled'.tr());
-    }
-    final script =
-        'git -C ${_shellQuote(trimmedRepo)} worktree add -b ${_shellQuote(cleanBranch)} ${_shellQuote(target)} '
-        '|| git -C ${_shellQuote(trimmedRepo)} worktree add ${_shellQuote(target)} ${_shellQuote(cleanBranch)}';
-    final result = await runDaemonShellScript(
-      server: server,
-      target: route,
-      terminals: terminals,
-      script: script,
-    );
-    if ((result.exitCode ?? 0) != 0) {
-      final message = result.output.trim();
-      throw StateError(
-        message.isEmpty ? 'Could not create git worktree.' : message,
-      );
-    }
-    return target;
   }
 
   /// Reads the Git repository status (branch, ahead/behind, worktree flag,

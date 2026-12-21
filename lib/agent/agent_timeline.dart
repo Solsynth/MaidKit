@@ -362,7 +362,8 @@ bool _isActivity(MaidAgentEventKind kind) => switch (kind) {
   MaidAgentEventKind.thinking ||
   MaidAgentEventKind.tool ||
   MaidAgentEventKind.todo ||
-  MaidAgentEventKind.status => true,
+  MaidAgentEventKind.status ||
+  MaidAgentEventKind.permission => true,
   MaidAgentEventKind.message ||
   MaidAgentEventKind.metrics ||
   MaidAgentEventKind.terminal ||
@@ -373,6 +374,19 @@ bool _isActivity(MaidAgentEventKind kind) => switch (kind) {
 enum _ToolCategory { read, edit, search, command, tool }
 
 _ToolCategory _toolCategory(MaidAgentEvent event) {
+  final detailType = event.toolDetail?.type;
+  if (detailType != null) {
+    switch (detailType) {
+      case 'shell':
+        return _ToolCategory.command;
+      case 'read':
+        return _ToolCategory.read;
+      case 'edit' || 'write':
+        return _ToolCategory.edit;
+      case 'search' || 'fetch':
+        return _ToolCategory.search;
+    }
+  }
   final name = (event.toolName ?? '').toLowerCase();
   final title = (event.title ?? '').toLowerCase();
   final raw = '$name $title';
@@ -781,6 +795,7 @@ class _ActivityRowState extends State<_ActivityRow> {
       MaidAgentEventKind.thinking => Symbols.psychology,
       MaidAgentEventKind.todo => Symbols.checklist,
       MaidAgentEventKind.status => Symbols.info,
+      MaidAgentEventKind.permission => Symbols.shield_question,
       MaidAgentEventKind.tool => _categoryIcon(
         toolCategory ?? _ToolCategory.tool,
       ),
@@ -937,6 +952,8 @@ String _rowTitle(MaidAgentEvent event) {
       return event.title ?? 'agentHostTimelinePlan'.tr();
     case MaidAgentEventKind.status:
       return event.text;
+    case MaidAgentEventKind.permission:
+      return event.title ?? event.permission?.title ?? event.toolName ?? 'Permission';
     case MaidAgentEventKind.tool:
       return event.title ?? event.toolName ?? 'Tool';
     default:
@@ -958,10 +975,16 @@ String _rowPreview(MaidAgentEvent event) {
       return '$done/${lines.length}';
     case MaidAgentEventKind.status:
       return '';
+    case MaidAgentEventKind.permission:
+      return event.toolDetail?.summary ?? event.text.trim();
     case MaidAgentEventKind.tool:
       final output = event.toolOutput?.trim() ?? '';
       if (failedStatus(event) && output.isNotEmpty) {
         return output.split('\n').first;
+      }
+      final summary = event.toolDetail?.summary?.trim() ?? '';
+      if (summary.isNotEmpty && summary != event.title?.trim()) {
+        return summary;
       }
       return '';
     default:

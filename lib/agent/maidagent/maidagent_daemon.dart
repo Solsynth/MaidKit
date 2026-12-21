@@ -156,8 +156,12 @@ class MaidAgentDaemonClient {
   Future<List<MaidAgentSession>> sessions({
     required int serverId,
     required String hostName,
+    bool includeArchived = false,
   }) async {
-    final payload = await _get('/api/v1/agent/sessions');
+    final path = includeArchived
+        ? '/api/v1/agent/sessions?include_archived=true'
+        : '/api/v1/agent/sessions';
+    final payload = await _get(path);
     return parseMaidAgentDaemonSessions(
       payload,
       serverId: serverId,
@@ -309,11 +313,22 @@ class MaidAgentDaemonClient {
     final cursor = payload['cursor'];
     final rawState = payload['state'];
     MaidAgentHud? hud;
-    if (rawState is Map && rawState['hud'] is Map) {
-      final parsed = MaidAgentHud.fromJson(
-        Map<String, dynamic>.from(rawState['hud'] as Map),
-      );
-      if (parsed.hasAnything) hud = parsed;
+    MaidAgentSession? sessionState;
+    if (rawState is Map) {
+      final stateMap = Map<String, dynamic>.from(rawState);
+      if (stateMap['hud'] is Map) {
+        final parsed = MaidAgentHud.fromJson(
+          Map<String, dynamic>.from(stateMap['hud'] as Map),
+        );
+        if (parsed.hasAnything) hud = parsed;
+      }
+      if (serverId != null && hostName != null && stateMap['id'] != null) {
+        sessionState = MaidAgentSession.fromDaemonJson(
+          stateMap,
+          serverId: serverId,
+          hostName: hostName,
+        );
+      }
     }
     MaidAgentSession? session;
     if (serverId != null && hostName != null && rawState is Map) {
@@ -342,6 +357,7 @@ class MaidAgentDaemonClient {
       events: events,
       cursor: cursor is num ? cursor.toInt() : since,
       hud: hud,
+      state: sessionState,
       commands: commands,
       session: session,
     );
@@ -363,6 +379,101 @@ class MaidAgentDaemonClient {
     await _post(_sessionPath(id, '/keys'), body: {'keys': keys});
   }
 
+  Future<void> abort(String id) async {
+    await _post(_sessionPath(id, '/abort'));
+  }
+
+  Future<MaidAgentSession?> archive(
+    String id, {
+    required int serverId,
+    required String hostName,
+  }) async {
+    final payload = await _post(_sessionPath(id, '/archive'));
+    final raw = payload['session'];
+    if (raw is! Map) return null;
+    return MaidAgentSession.fromDaemonJson(
+      Map<String, dynamic>.from(raw),
+      serverId: serverId,
+      hostName: hostName,
+    );
+  }
+
+  Future<MaidAgentSession?> unarchive(
+    String id, {
+    required int serverId,
+    required String hostName,
+  }) async {
+    final payload = await _post(_sessionPath(id, '/unarchive'));
+    final raw = payload['session'];
+    if (raw is! Map) return null;
+    return MaidAgentSession.fromDaemonJson(
+      Map<String, dynamic>.from(raw),
+      serverId: serverId,
+      hostName: hostName,
+    );
+  }
+
+  Future<MaidAgentSession?> ackAttention(
+    String id, {
+    required int serverId,
+    required String hostName,
+  }) async {
+    final payload = await _post(_sessionPath(id, '/ack'));
+    final raw = payload['session'];
+    if (raw is! Map) return null;
+    return MaidAgentSession.fromDaemonJson(
+      Map<String, dynamic>.from(raw),
+      serverId: serverId,
+      hostName: hostName,
+    );
+  }
+
+  Future<void> clearQueue(String id) async {
+    await _delete(_sessionPath(id, '/queue'));
+  }
+
+  Future<List<MaidAgentPermissionRequest>> pendingPermissions() async {
+    final payload = await _get('/api/v1/agent/permissions');
+    final raw = payload['permissions'];
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (item is Map)
+          MaidAgentPermissionRequest.fromJson(Map<String, dynamic>.from(item)),
+    ];
+  }
+
+  Future<MaidAgentSession?> respondPermission(
+    String sessionId,
+    String requestId, {
+    required String behavior,
+    required int serverId,
+    required String hostName,
+    String? optionId,
+    String? message,
+  }) async {
+    final payload = await _post(
+      _sessionPath(
+        sessionId,
+        '/permissions/${Uri.encodeComponent(requestId)}',
+      ),
+      body: {
+        'behavior': behavior,
+        if (optionId != null && optionId.trim().isNotEmpty)
+          'option_id': optionId.trim(),
+        if (message != null && message.trim().isNotEmpty)
+          'message': message.trim(),
+      },
+    );
+    final raw = payload['session'];
+    if (raw is! Map) return null;
+    return MaidAgentSession.fromDaemonJson(
+      Map<String, dynamic>.from(raw),
+      serverId: serverId,
+      hostName: hostName,
+    );
+  }
+
   Future<MaidAgentSession> start({
     required MaidAgentKind kind,
     required String cwd,
@@ -371,6 +482,10 @@ class MaidAgentDaemonClient {
     String? title,
     String? backend,
     bool createDirectoryIfMissing = false,
+    bool createWorktree = false,
+    String? worktreeBranch,
+    String? worktreeBase,
+    String? systemPrompt,
     String? model,
     String? reasoningEffort,
     String? permissionMode,
@@ -383,6 +498,13 @@ class MaidAgentDaemonClient {
         if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
         if (backend != null && backend.trim().isNotEmpty) 'backend': backend,
         if (createDirectoryIfMissing) 'create_directory_if_missing': true,
+        if (createWorktree) 'create_worktree': true,
+        if (worktreeBranch != null && worktreeBranch.trim().isNotEmpty)
+          'worktree_branch': worktreeBranch.trim(),
+        if (worktreeBase != null && worktreeBase.trim().isNotEmpty)
+          'worktree_base': worktreeBase.trim(),
+        if (systemPrompt != null && systemPrompt.trim().isNotEmpty)
+          'system_prompt': systemPrompt.trim(),
         if (model != null &&
             model.trim().isNotEmpty &&
             model.trim() != 'default')
