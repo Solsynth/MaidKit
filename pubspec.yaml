@@ -117,6 +117,9 @@ dependencies:
   firebase_analytics: ^13.1.0
   xterm3: ^6.6.0
   crypto: ^3.0.8
+  grpc: ^5.2.1
+  protobuf: ^6.1.0
+  fixnum: ^1.1.1
 dev_dependencies:
   auto_route_generator: ^10.6.0
   build_runner: ^2.16.1

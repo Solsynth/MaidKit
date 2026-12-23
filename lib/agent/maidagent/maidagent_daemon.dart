@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
+import 'package:maid_kit/servers/maidcafe_grpc.dart';
 import 'package:maid_kit/servers/maidcafe_stream.dart';
 import 'package:maid_kit/shared/services/user_agent.dart';
 
@@ -26,7 +27,8 @@ bool _isMissingRoute(DioException error) {
 /// are JSON over that route; long-polls stay under the session's timeout.
 class MaidAgentDaemonClient {
   MaidAgentDaemonClient(MaidCafeStreamSession session)
-    : _dio = maidKitDio(
+    : _session = session,
+      _dio = maidKitDio(
         Dio(
           BaseOptions(
             baseUrl: session.baseUrl,
@@ -41,6 +43,7 @@ class MaidAgentDaemonClient {
         ),
       );
 
+  final MaidCafeStreamSession _session;
   final Dio _dio;
 
   void close() => _dio.close(force: true);
@@ -65,6 +68,14 @@ class MaidAgentDaemonClient {
   }
 
   Future<Map<String, dynamic>> _get(String path) async {
+    if (_session.usesGrpc) {
+      return _session.grpcInvokeJson(
+        'GET',
+        path,
+        secret: _session.agentSecret,
+        detectMissingRoute: true,
+      );
+    }
     try {
       final response = await _dio.get<Object?>(path);
       return _responseMap(response);
@@ -78,6 +89,15 @@ class MaidAgentDaemonClient {
   }
 
   Future<Map<String, dynamic>> _post(String path, {Object? body}) async {
+    if (_session.usesGrpc) {
+      return _session.grpcInvokeJson(
+        'POST',
+        path,
+        body: body,
+        secret: _session.agentSecret,
+        detectMissingRoute: true,
+      );
+    }
     try {
       final response = await _dio.post<Object?>(
         path,
@@ -95,6 +115,15 @@ class MaidAgentDaemonClient {
   }
 
   Future<Map<String, dynamic>> _patch(String path, {Object? body}) async {
+    if (_session.usesGrpc) {
+      return _session.grpcInvokeJson(
+        'PATCH',
+        path,
+        body: body,
+        secret: _session.agentSecret,
+        detectMissingRoute: true,
+      );
+    }
     try {
       final response = await _dio.patch<Object?>(
         path,
@@ -112,6 +141,14 @@ class MaidAgentDaemonClient {
   }
 
   Future<Map<String, dynamic>> _delete(String path) async {
+    if (_session.usesGrpc) {
+      return _session.grpcInvokeJson(
+        'DELETE',
+        path,
+        secret: _session.agentSecret,
+        detectMissingRoute: true,
+      );
+    }
     try {
       final response = await _dio.delete<Object?>(path);
       return _responseMap(response);
@@ -225,6 +262,49 @@ class MaidAgentDaemonClient {
     int? serverId,
     String? hostName,
   }) async* {
+    if (_session.usesGrpc) {
+      final streamPath = _sessionPath(
+        id,
+        '/stream${since > 0 ? '?since=$since' : ''}',
+      );
+      try {
+        await for (final frame in _session.grpcAgentEventsStream(
+          id,
+          since: since,
+        )) {
+          if (frame.event == 'hello' || frame.data.isEmpty) continue;
+          Object? decoded;
+          try {
+            decoded = jsonDecode(utf8.decode(frame.data, allowMalformed: true));
+          } catch (_) {
+            continue;
+          }
+          if (decoded is! Map) continue;
+          final payload = Map<String, dynamic>.from(decoded);
+          if (frame.event == 'events') {
+            yield _parseEventPage(
+              payload,
+              since: since,
+              serverId: serverId,
+              hostName: hostName,
+            );
+          } else if (frame.event == 'error') {
+            throw StateError(
+              payload['error']?.toString() ?? 'The agent event stream failed.',
+            );
+          }
+        }
+      } on MaidCafeGrpcException catch (error) {
+        if (error.unauthenticated) {
+          throw const MaidCafeUnauthorizedException();
+        }
+        if (error.unimplemented) {
+          throw MaidCafeRouteMissingException(streamPath);
+        }
+        throw StateError(error.message);
+      }
+      return;
+    }
     final query = since > 0
         ? '?${Uri(queryParameters: {'since': '$since'}).query}'
         : '';
@@ -453,10 +533,7 @@ class MaidAgentDaemonClient {
     String? message,
   }) async {
     final payload = await _post(
-      _sessionPath(
-        sessionId,
-        '/permissions/${Uri.encodeComponent(requestId)}',
-      ),
+      _sessionPath(sessionId, '/permissions/${Uri.encodeComponent(requestId)}'),
       body: {
         'behavior': behavior,
         if (optionId != null && optionId.trim().isNotEmpty)

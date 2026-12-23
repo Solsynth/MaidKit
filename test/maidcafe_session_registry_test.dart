@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:maid_kit/servers/maidcafe_grpc.dart';
 import 'package:maid_kit/servers/maidcafe_session_registry.dart';
 import 'package:maid_kit/servers/maidcafe_stream.dart';
 
@@ -17,6 +18,29 @@ class _FakeSession implements MaidCafeStreamSession {
 
   @override
   String? get apiSecret => null;
+
+  @override
+  String? get agentSecret => null;
+
+  @override
+  String? get filesSecret => null;
+
+  @override
+  bool get usesGrpc => false;
+
+  @override
+  Future<Map<String, dynamic>> grpcInvokeJson(
+    String method,
+    String path, {
+    Object? body,
+    Map<String, String>? headers,
+    String? secret,
+    bool detectMissingRoute = false,
+  }) => throw UnimplementedError();
+
+  @override
+  Stream<MaidCafeGrpcEvent> grpcAgentEventsStream(String id, {int since = 0}) =>
+      throw UnimplementedError();
 
   @override
   bool get isClosed => closed;

@@ -13,6 +13,7 @@ import 'maidcafe_config.dart';
 import 'maidcafe_install.dart';
 import 'maidcafe_priv.dart';
 import 'maidcafe_debug.dart';
+import 'maidcafe_grpc.dart';
 import 'maidcafe_service.dart';
 import 'server_models.dart';
 
@@ -326,9 +327,12 @@ Stream<MaidCafeStreamEvent> parseMaidCafeSseFrames(
   }
 }
 
-MaidCafeStreamEvent? _dispatchSseFrame(String? eventName, String data) {
+MaidCafeStreamEvent? _streamEventFromPayload(
+  String? eventName,
+  Object? decoded,
+) {
   final name = eventName?.trim();
-  if (name == null || name.isEmpty || data.trim().isEmpty) return null;
+  if (name == null || name.isEmpty) return null;
   final type = switch (name) {
     'hello' => MaidCafeStreamEventType.hello,
     'metric' => MaidCafeStreamEventType.metric,
@@ -338,16 +342,20 @@ MaidCafeStreamEvent? _dispatchSseFrame(String? eventName, String data) {
     'systemd' => MaidCafeStreamEventType.systemd,
     'runtimes' => MaidCafeStreamEventType.runtimes,
     'databaseMetrics' => MaidCafeStreamEventType.databaseMetrics,
+    'logs' => MaidCafeStreamEventType.logs,
     _ => null,
   };
-  if (type == null) return null;
+  if (type == null || decoded is! Map) return null;
+  return MaidCafeStreamEvent(
+    type: type,
+    data: decoded.map((key, value) => MapEntry(key.toString(), value)),
+  );
+}
+
+MaidCafeStreamEvent? _dispatchSseFrame(String? eventName, String data) {
+  if (data.trim().isEmpty) return null;
   try {
-    final decoded = jsonDecode(data);
-    if (decoded is! Map) return null;
-    return MaidCafeStreamEvent(
-      type: type,
-      data: decoded.map((key, value) => MapEntry(key.toString(), value)),
-    );
+    return _streamEventFromPayload(eventName, jsonDecode(data));
   } on FormatException {
     return null;
   }
@@ -616,48 +624,67 @@ Map<String, String> parseMaidCafeActionScripts(String blob) =>
 String _elevatedMaidCafeRead(String prefix, String body) =>
     "$prefix sh -c '${body.replaceAll("'", r"'\''")}'";
 
-Future<MaidCafeDaemonAccess> readMaidCafeConfig({
-  required SshConnectionManager manager,
+// The modern read path: the `mcc` CLI prints the daemon's loaded
+// configuration as JSON (effective config plus the raw config file, fragments
+// and deployed scripts), so MaidKit no longer parses `/etc/maidcafe/config.toml`
+// itself. Older hosts without mcc keep the historical shell read as a fallback.
+const _maidCafeMccInfoCommand =
+    'if [ -x /usr/local/bin/mcc ]; then /usr/local/bin/mcc info --json; '
+    'elif command -v mcc >/dev/null 2>&1; then mcc info --json; '
+    'else exit 127; fi';
+
+/// Parses one `mcc info --json` document into the same parts the legacy shell
+/// read produced. Returns null when [output] is not a valid mcc document (for
+/// example the binary is missing on an older host) so the caller can fall
+/// back to the shell read.
+({
+  String config,
+  String fullConfig,
+  Map<String, String> actionConfigs,
+  Map<String, String> alarmConfigs,
+  Map<String, String> scripts,
+})?
+parseMaidCafeMccInfo(String output) {
+  final start = output.indexOf('{');
+  final end = output.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  Object? decoded;
+  try {
+    decoded = jsonDecode(output.substring(start, end + 1));
+  } catch (_) {
+    return null;
+  }
+  if (decoded is! Map) return null;
+  if (decoded['ok'] != true) return null;
+  if (!decoded.containsKey('configText') ||
+      !decoded.containsKey('daemonSection')) {
+    return null;
+  }
+  Map<String, String> stringMap(Object? raw) {
+    if (raw is! Map) return <String, String>{};
+    return {
+      for (final entry in raw.entries)
+        if (entry.value != null) entry.key.toString(): entry.value.toString(),
+    };
+  }
+
+  return (
+    config: decoded['daemonSection']?.toString() ?? '',
+    fullConfig: decoded['configText']?.toString() ?? '',
+    actionConfigs: stringMap(decoded['actionConfigs']),
+    alarmConfigs: stringMap(decoded['alarmConfigs']),
+    scripts: stringMap(decoded['scripts']),
+  );
+}
+
+MaidCafeDaemonAccess _maidCafeAccessFromParts({
   required Server server,
-  String? sudoPassword,
-}) => manager.withClient(server.id, (client) async {
-  Future<String> read(String command, {String? stdin}) async {
-    final session = await client.execute(command);
-    final stdout = utf8.decoder.bind(session.stdout).join();
-    if (stdin != null) {
-      session.stdin.add(utf8.encode('$stdin\n'));
-      await session.stdin.close();
-    }
-    try {
-      await session.done.timeout(const Duration(seconds: 8));
-    } finally {
-      session.close();
-    }
-    return stdout;
-  }
-
-  final plainRead = _maidCafeConfigReadBody;
-  final passwordlessRead = _elevatedMaidCafeRead('sudo -n', plainRead);
-  final passwordRead = _elevatedMaidCafeRead('sudo -S -p ""', plainRead);
-
-  var output = await read(plainRead);
-  if (server.username != 'root') {
-    // The scripts section always prints its marker even when the config is
-    // unreadable, so the elevation gate must test the config section alone,
-    // not the combined payload.
-    var configSection = _splitMaidCafeConfigPayload(output).$1;
-    if (configSection.trim().isEmpty) {
-      output = await read(passwordlessRead);
-      configSection = _splitMaidCafeConfigPayload(output).$1;
-    }
-    final password = sudoPassword?.trim() ?? '';
-    if (configSection.trim().isEmpty && password.isNotEmpty) {
-      output = await read(passwordRead, stdin: password);
-    }
-  }
-  final (config, fullConfig, actionConfigs, alarmConfigs, scriptsBlob) =
-      _splitMaidCafeConfigPayload(output);
-  final scripts = parseMaidCafeActionScripts(scriptsBlob);
+  required String config,
+  required String fullConfig,
+  required Map<String, String> actionConfigs,
+  required Map<String, String> alarmConfigs,
+  required Map<String, String> scripts,
+}) {
   // Fragments are the current source of truth; legacy inline [[daemon.actions]]
   // blocks (pre-fragment installs) are kept for migration and overridden by
   // name when a fragment exists.
@@ -730,6 +757,91 @@ Future<MaidCafeDaemonAccess> readMaidCafeConfig({
     fileRoots: parseMaidCafeFileRoots(fullConfig),
     priv: parseMaidCafePrivConfig(fullConfig),
     daemonConfig: MaidCafeDaemonConfig.parse(fullConfig),
+  );
+}
+
+Future<MaidCafeDaemonAccess> readMaidCafeConfig({
+  required SshConnectionManager manager,
+  required Server server,
+  String? sudoPassword,
+}) => manager.withClient(server.id, (client) async {
+  Future<String> read(String command, {String? stdin}) async {
+    final session = await client.execute(command);
+    final stdout = utf8.decoder.bind(session.stdout).join();
+    if (stdin != null) {
+      session.stdin.add(utf8.encode('$stdin\n'));
+      await session.stdin.close();
+    }
+    try {
+      await session.done.timeout(const Duration(seconds: 8));
+    } finally {
+      session.close();
+    }
+    return stdout;
+  }
+
+  // Prefer the CLI's loaded-config JSON. The daemon serves its live state when
+  // running; mcc falls back to loading the config file when it is stopped.
+  Future<MaidCafeDaemonAccess?> viaMcc() async {
+    var info = parseMaidCafeMccInfo(await read(_maidCafeMccInfoCommand));
+    if (info == null && server.username != 'root') {
+      final passwordless = _elevatedMaidCafeRead(
+        'sudo -n',
+        _maidCafeMccInfoCommand,
+      );
+      info = parseMaidCafeMccInfo(await read(passwordless));
+      final password = sudoPassword?.trim() ?? '';
+      if (info == null && password.isNotEmpty) {
+        final elevated = _elevatedMaidCafeRead(
+          'sudo -S -p ""',
+          _maidCafeMccInfoCommand,
+        );
+        info = parseMaidCafeMccInfo(await read(elevated, stdin: password));
+      }
+    }
+    if (info == null) return null;
+    return _maidCafeAccessFromParts(
+      server: server,
+      config: info.config,
+      fullConfig: info.fullConfig,
+      actionConfigs: info.actionConfigs,
+      alarmConfigs: info.alarmConfigs,
+      scripts: info.scripts,
+    );
+  }
+
+  final fromMcc = await viaMcc();
+  if (fromMcc != null) return fromMcc;
+
+  final plainRead = _maidCafeConfigReadBody;
+  final passwordlessRead = _elevatedMaidCafeRead('sudo -n', plainRead);
+  final passwordRead = _elevatedMaidCafeRead('sudo -S -p ""', plainRead);
+
+  var output = await read(plainRead);
+  if (server.username != 'root') {
+    // The scripts section always prints its marker even when the config is
+    // unreadable, so the elevation gate must test the config section alone,
+    // not the combined payload.
+    var configSection = _splitMaidCafeConfigPayload(output).$1;
+    if (configSection.trim().isEmpty) {
+      output = await read(passwordlessRead);
+      configSection = _splitMaidCafeConfigPayload(output).$1;
+    }
+    final password = sudoPassword?.trim() ?? '';
+    if (configSection.trim().isEmpty && password.isNotEmpty) {
+      output = await read(passwordRead, stdin: password);
+    }
+  }
+  final (config, fullConfig, actionConfigs, alarmConfigs, scriptsBlob) =
+      _splitMaidCafeConfigPayload(output);
+  final scripts = parseMaidCafeActionScripts(scriptsBlob);
+  return _maidCafeAccessFromParts(
+    server: server,
+    config: config,
+    fullConfig: fullConfig,
+    actionConfigs: actionConfigs,
+    alarmConfigs: alarmConfigs,
+    scripts: scripts,
   );
 });
 
@@ -1131,11 +1243,17 @@ class MaidCafeStreamSession {
   final String _baseUrl;
   var _closed = false;
   String? _version;
+  MaidCafeGrpcTransport? _grpc;
+  var _grpcProbed = false;
   http.Client? _streamClient;
   final Set<StreamSubscription<MaidCafeStreamEvent>>
   _activeStreamSubscriptions = {};
 
   String? get apiSecret => _apiSecret;
+
+  /// Whether this session negotiated the daemon's gRPC API and is sending
+  /// HTTP-equivalent calls over it instead of the JSON HTTP path.
+  bool get usesGrpc => _grpc != null;
 
   /// Bearer secret for `/api/v1/agent/*`: matches the daemon's own precedence
   /// (`[daemon.agent] secret`, then `[daemon.terminal] secret`, then
@@ -1413,10 +1531,69 @@ class MaidCafeStreamSession {
   /// version it runs. Distinct from [healthReport], the authenticated overview
   /// of how the host is doing.
   Future<Map<String, dynamic>> health() async {
-    final result = await _get('/health');
+    _throwIfClosed();
+    if (!_grpcProbed) {
+      _grpcProbed = true;
+      final uri = Uri.tryParse(_baseUrl);
+      if (uri != null && uri.host.isNotEmpty) {
+        final port = uri.hasPort
+            ? uri.port
+            : (uri.scheme == 'https' ? 443 : 80);
+        final transport = await connectMaidCafeGrpc(
+          host: uri.host,
+          port: port,
+          useTls: uri.scheme == 'https',
+        );
+        if (transport != null) {
+          try {
+            final result = await transport.health(secret: _apiSecret);
+            _grpc = transport;
+            final value = result['version']?.toString().trim();
+            _version = value == null || value.isEmpty ? null : value;
+            maidCafeLog('daemon at $_baseUrl speaks gRPC; preferring gRPC');
+            return result;
+          } on MaidCafeGrpcException catch (error) {
+            maidCafeLog(
+              'daemon at $_baseUrl has no usable gRPC endpoint '
+              '(${error.message}); using HTTP',
+            );
+            await transport.close();
+          } catch (error) {
+            maidCafeLog(
+              'daemon at $_baseUrl gRPC probe failed; using HTTP',
+              error: error,
+            );
+            await transport.close();
+          }
+        }
+      }
+    }
+    if (_grpc != null) {
+      try {
+        final result = await _grpc!.health(secret: _apiSecret);
+        final value = result['version']?.toString().trim();
+        _version = value == null || value.isEmpty ? null : value;
+        return result;
+      } on MaidCafeGrpcException {
+        // Fall through to HTTP for this probe; later calls keep their path.
+      }
+    }
+    final result = await _healthHttp();
     final value = result['version']?.toString().trim();
     _version = value == null || value.isEmpty ? null : value;
     return result;
+  }
+
+  Future<Map<String, dynamic>> _healthHttp() async {
+    try {
+      final response = await _dio.get<Object?>('/health');
+      return _responseMap(response);
+    } on DioException catch (error) {
+      if (error.response?.statusCode == 401) {
+        throw const MaidCafeUnauthorizedException();
+      }
+      throw StateError(_dioError(error));
+    }
   }
 
   /// The daemon's overview of host health: its weighted score over CPU,
@@ -1655,6 +1832,30 @@ class MaidCafeStreamSession {
     int? limit,
   }) async {
     _throwIfClosed();
+    if (_grpc != null) {
+      final target = _filePath('/api/v1/files/content', {
+        'path': path,
+        'offset': '$offset',
+        if (limit != null && limit > 0) 'limit': '$limit',
+      });
+      final result = await _grpcInvokeResult(
+        'GET',
+        target,
+        headers: _filesAuthHeaders(),
+      );
+      final status = result.status;
+      if (status == 401) {
+        throw const MaidCafeUnauthorizedException();
+      }
+      if (status >= 400) {
+        final decoded = _decodeGrpcJson(result);
+        throw StateError(
+          decoded?['error']?.toString() ??
+              'MaidCafe HTTP request failed ($status).',
+        );
+      }
+      return result.body;
+    }
     try {
       final response = await _dio.get<List<int>>(
         _filePath('/api/v1/files/content', {
@@ -1684,6 +1885,27 @@ class MaidCafeStreamSession {
   /// accepts the Bearer credential alone for it.
   Future<void> fileWriteRaw(String path, List<int> bytes) async {
     _throwIfClosed();
+    if (_grpc != null) {
+      final result = await _grpcInvokeResult(
+        'PUT',
+        _filePath('/api/v1/files/content', {'path': path}),
+        rawBody: bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
+        contentType: 'application/octet-stream',
+        headers: _filesAuthHeaders(),
+      );
+      final status = result.status;
+      if (status == 401) {
+        throw const MaidCafeUnauthorizedException();
+      }
+      if (status >= 400) {
+        final decoded = _decodeGrpcJson(result);
+        throw StateError(
+          decoded?['error']?.toString() ??
+              'MaidCafe HTTP request failed ($status).',
+        );
+      }
+      return;
+    }
     try {
       await _dio.put<void>(
         _filePath('/api/v1/files/content', {'path': path}),
@@ -1761,6 +1983,9 @@ class MaidCafeStreamSession {
     int processesLimit = 0,
   }) {
     _throwIfClosed();
+    if (_grpc != null) {
+      return _openGrpcStream(events, processesLimit);
+    }
     final forward = _forward;
     if (forward == null) {
       throw StateError('MaidCafe session has no active port forward.');
@@ -1845,6 +2070,38 @@ class MaidCafeStreamSession {
 
     unawaited(connect());
     return controller.stream;
+  }
+
+  Stream<MaidCafeStreamEvent> _openGrpcStream(
+    Set<MaidCafeStreamEventType> events,
+    int processesLimit,
+  ) async* {
+    final requested = events
+        .where((event) => event != MaidCafeStreamEventType.hello)
+        .map((event) => event.name)
+        .toList();
+    try {
+      await for (final frame in _grpc!.streamEvents(
+        events: requested,
+        processesLimit: processesLimit,
+        secret: _apiSecret,
+      )) {
+        final name = frame.event.trim();
+        if (name.isEmpty || frame.data.isEmpty) continue;
+        try {
+          final decoded = jsonDecode(utf8.decode(frame.data));
+          final event = _streamEventFromPayload(name, decoded);
+          if (event != null) yield event;
+        } catch (_) {
+          // One malformed frame never kills the stream.
+        }
+      }
+    } on MaidCafeGrpcException catch (error) {
+      if (error.unauthenticated) {
+        throw const MaidCafeUnauthorizedException();
+      }
+      throw StateError(error.message);
+    }
   }
 
   Future<Map<String, dynamic>> invokeAction(
@@ -2123,6 +2380,19 @@ class MaidCafeStreamSession {
   }) async {
     final payload = body == null ? '' : jsonEncode(body);
     final effectiveSecret = secret ?? _apiSecret;
+    if (_grpc != null) {
+      return _grpcInvokeJson(
+        'POST',
+        path,
+        body: payload,
+        headers: {
+          if (effectiveSecret != null && effectiveSecret != _apiSecret)
+            'Authorization': 'Bearer $effectiveSecret',
+          'X-MaidCafe-Invoked-By': ?invokedBy,
+        },
+        detectMissingRoute: true,
+      );
+    }
     final signature = effectiveSecret == null
         ? null
         : await maidCafeHmacSignature(effectiveSecret, utf8.encode(payload));
@@ -2148,6 +2418,19 @@ class MaidCafeStreamSession {
 
   Future<void> _postWithoutResponse(String path) async {
     _throwIfClosed();
+    if (_grpc != null) {
+      final result = await _grpcInvokeResult('POST', path);
+      final decoded = _decodeGrpcJson(result);
+      final status = result.status;
+      if (status == 401) {
+        throw const MaidCafeUnauthorizedException();
+      }
+      if (status < 200 || status >= 400) {
+        final message = decoded?['error']?.toString();
+        throw StateError(message ?? 'MaidCafe HTTP request failed ($status).');
+      }
+      return;
+    }
     try {
       final response = await _dio.post<Object?>(
         path,
@@ -2170,11 +2453,187 @@ class MaidCafeStreamSession {
     }
   }
 
+  /// Sends one HTTP-equivalent call through the daemon's gRPC gateway.
+  ///
+  /// [path] may carry a query string; [body] may be a pre-encoded JSON string
+  /// (the signed helpers build one), another JSON-encodable value, or null.
+  /// [rawBody] is used for byte payloads such as the raw file route.
+  Future<MaidCafeGrpcResult> _grpcInvokeResult(
+    String method,
+    String path, {
+    Object? body,
+    Uint8List? rawBody,
+    String? contentType,
+    Map<String, String>? headers,
+    String? secret,
+  }) async {
+    final grpc = _grpc;
+    if (grpc == null) {
+      throw StateError('gRPC transport is not active for this session.');
+    }
+    var rawPath = path;
+    Map<String, String>? query;
+    final queryIndex = path.indexOf('?');
+    if (queryIndex >= 0) {
+      rawPath = path.substring(0, queryIndex);
+      final rawQuery = path.substring(queryIndex + 1);
+      if (rawQuery.isNotEmpty) {
+        query = Uri.splitQueryString(rawQuery);
+      }
+    }
+    var effectiveSecret = secret ?? _apiSecret;
+    var effectiveContentType = contentType;
+    final cleanHeaders = <String, String>{};
+    headers?.forEach((key, value) {
+      final lower = key.toLowerCase();
+      if (lower == 'authorization') {
+        if (value.length > 7 &&
+            value.substring(0, 7).toLowerCase() == 'bearer ') {
+          final token = value.substring(7).trim();
+          if (token.isNotEmpty) effectiveSecret = token;
+        }
+        return;
+      }
+      if (lower == 'content-type') {
+        effectiveContentType ??= value;
+        return;
+      }
+      // The daemon signs gRPC bodies itself (the bearer authenticates the
+      // frame); a client-side HMAC keyed by a module secret would not match.
+      if (lower == 'x-maidcafe-signature') return;
+      cleanHeaders[key] = value;
+    });
+    Uint8List? bodyBytes;
+    if (rawBody != null) {
+      bodyBytes = rawBody;
+      effectiveContentType ??= 'application/octet-stream';
+    } else if (body != null) {
+      if (body is String) {
+        bodyBytes = Uint8List.fromList(utf8.encode(body));
+      } else if (body is List<int>) {
+        bodyBytes = Uint8List.fromList(body);
+      } else {
+        bodyBytes = Uint8List.fromList(utf8.encode(jsonEncode(body)));
+      }
+      effectiveContentType ??= 'application/json';
+    }
+    MaidCafeGrpcResult result;
+    try {
+      result = await grpc.invoke(
+        method: method,
+        path: rawPath,
+        query: query == null || query.isEmpty ? null : query,
+        body: bodyBytes,
+        contentType: effectiveContentType,
+        headers: cleanHeaders.isEmpty ? null : cleanHeaders,
+        secret: effectiveSecret,
+      );
+    } on MaidCafeGrpcException catch (error) {
+      if (error.unauthenticated) {
+        throw const MaidCafeUnauthorizedException();
+      }
+      throw StateError(error.message);
+    }
+    return result;
+  }
+
+  Map<String, dynamic>? _decodeGrpcJson(MaidCafeGrpcResult result) {
+    if (result.body.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(utf8.decode(result.body));
+      if (decoded is Map) {
+        return decoded.map((key, value) => MapEntry(key.toString(), value));
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<Map<String, dynamic>> _grpcInvokeJson(
+    String method,
+    String path, {
+    Object? body,
+    Uint8List? rawBody,
+    String? contentType,
+    Map<String, String>? headers,
+    String? secret,
+    bool detectMissingRoute = false,
+  }) async {
+    final result = await _grpcInvokeResult(
+      method,
+      path,
+      body: body,
+      rawBody: rawBody,
+      contentType: contentType,
+      headers: headers,
+      secret: secret,
+    );
+    final decoded = _decodeGrpcJson(result);
+    final status = result.status;
+    if (status == 401) {
+      throw const MaidCafeUnauthorizedException();
+    }
+    if (status == 404 &&
+        detectMissingRoute &&
+        (decoded == null || decoded['error'] == null)) {
+      throw MaidCafeRouteMissingException(path);
+    }
+    if (status >= 400) {
+      final message = decoded?['error']?.toString();
+      throw StateError(message ?? 'MaidCafe HTTP request failed ($status).');
+    }
+    if (decoded == null) {
+      throw StateError('MaidCafe returned an invalid response.');
+    }
+    return decoded;
+  }
+
+  /// Invokes one HTTP-equivalent route over gRPC. Used by other daemon clients
+  /// (the agent client) that ride this session's negotiated transport.
+  Future<Map<String, dynamic>> grpcInvokeJson(
+    String method,
+    String path, {
+    Object? body,
+    Map<String, String>? headers,
+    String? secret,
+    bool detectMissingRoute = false,
+  }) {
+    _throwIfClosed();
+    if (_grpc == null) {
+      throw StateError('gRPC transport is not active for this session.');
+    }
+    return _grpcInvokeJson(
+      method,
+      path,
+      body: body,
+      headers: headers,
+      secret: secret,
+      detectMissingRoute: detectMissingRoute,
+    );
+  }
+
+  /// Streams agent session events over the daemon's gRPC stream when active.
+  Stream<MaidCafeGrpcEvent> grpcAgentEventsStream(String id, {int since = 0}) {
+    _throwIfClosed();
+    final grpc = _grpc;
+    if (grpc == null) {
+      throw StateError('gRPC transport is not active for this session.');
+    }
+    return grpc.agentEventsStream(id: id, since: since, secret: agentSecret);
+  }
+
   Future<Map<String, dynamic>> _get(
     String path, {
     Map<String, String>? headers,
   }) async {
     _throwIfClosed();
+    if (_grpc != null) {
+      return _grpcInvokeJson(
+        'GET',
+        path,
+        headers: headers,
+        detectMissingRoute: true,
+      );
+    }
     try {
       final response = await _dio.get<Object?>(
         path,
@@ -2198,6 +2657,15 @@ class MaidCafeStreamSession {
     Map<String, String>? headers,
   }) async {
     _throwIfClosed();
+    if (_grpc != null) {
+      return _grpcInvokeJson(
+        'POST',
+        path,
+        body: body,
+        headers: headers,
+        detectMissingRoute: true,
+      );
+    }
     try {
       final response = await _dio.post<Object?>(
         path,
@@ -2227,6 +2695,9 @@ class MaidCafeStreamSession {
     Map<String, String>? headers,
   }) async {
     _throwIfClosed();
+    if (_grpc != null) {
+      return _grpcInvokeJson('PATCH', path, body: body, headers: headers);
+    }
     try {
       final response = await _dio.patch<Object?>(
         path,
@@ -2248,6 +2719,9 @@ class MaidCafeStreamSession {
   /// Signed PATCH — same HMAC-over-body scheme as [_postSigned].
   Future<Map<String, dynamic>> _patchSigned(String path, {Object? body}) async {
     final payload = body == null ? '' : jsonEncode(body);
+    if (_grpc != null) {
+      return _grpcInvokeJson('PATCH', path, body: payload);
+    }
     final secret = _apiSecret;
     final signature = secret == null
         ? null
@@ -2261,6 +2735,9 @@ class MaidCafeStreamSession {
 
   Future<Map<String, dynamic>> _delete(String path) async {
     _throwIfClosed();
+    if (_grpc != null) {
+      return _grpcInvokeJson('DELETE', path);
+    }
     try {
       final response = await _dio.delete<Object?>(path);
       return _responseMap(response);
@@ -2315,6 +2792,11 @@ class MaidCafeStreamSession {
       streamClient.close();
     }
     _dio.close(force: true);
+    final grpc = _grpc;
+    _grpc = null;
+    if (grpc != null) {
+      await grpc.close();
+    }
     final forward = _forward;
     if (forward != null) {
       await _manager.stopManagedPortForward(forward.id);

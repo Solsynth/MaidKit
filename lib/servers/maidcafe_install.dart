@@ -671,6 +671,8 @@ Group=maidcafe
 ExecStart=/usr/local/bin/maidcafe-daemon --config /etc/maidcafe/config.toml
 ExecReload=/bin/kill -HUP \$MAINPID
 Restart=on-failure
+RuntimeDirectory=maidcafe
+RuntimeDirectoryMode=0750
 ${needsSudo ? '# NoNewPrivileges: disabled because the daemon delegates to sudo' : 'NoNewPrivileges=true'}
 ReadWritePaths=/etc/maidcafe
 PrivateTmp=true
@@ -815,6 +817,13 @@ daemon_binary="\$(find "\$work_dir/extracted" -type f -name maidcafe-daemon -pri
 test -n "\$daemon_binary"
 
 install -o root -g root -m 0755 "\$daemon_binary" /usr/local/bin/maidcafe-daemon
+
+# The mcc CLI ships in current bundles and reads the daemon's loaded config
+# over its gRPC socket instead of MaidKit parsing /etc/maidcafe/config.toml.
+mcc_binary="\$(find "\$work_dir/extracted" -type f -name mcc -print -quit)"
+if [ -n "\$mcc_binary" ]; then
+  install -o root -g root -m 0755 "\$mcc_binary" /usr/local/bin/mcc
+fi
 
 # The bundle may also carry the privileged file helper. It is installed here,
 # before the configuration that names it, because the daemon refuses to start
