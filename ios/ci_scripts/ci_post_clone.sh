@@ -58,5 +58,13 @@ if [ ! -f "$PLUGIN_PACKAGE" ]; then
   exit 1
 fi
 
+echo "=== Syncing Xcode project versions from pubspec.yaml ==="
+# App extensions take their version from the Xcode project, while the main app
+# uses FLUTTER_BUILD_NAME/FLUTTER_BUILD_NUMBER from Generated.xcconfig. Sync
+# every target with pubspec.yaml to avoid App Store Connect bundle version
+# mismatches (ITMS-90473).
+cd "$CI_PRIMARY_REPOSITORY_PATH"
+"$CI_PRIMARY_REPOSITORY_PATH/ios/ci_scripts/update_versions.sh"
+
 echo "=== Script finished successfully ==="
 exit 0
