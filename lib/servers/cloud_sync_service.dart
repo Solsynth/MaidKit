@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 
 import '../shared/presentation/maidkit_alert.dart';
 import '../shared/services/user_agent.dart';
+import '../shared/services/widget_sync_service.dart';
 
 /// Configuration is deliberately opt-in and scoped to one local vault.
 class CloudSyncConfiguration {
@@ -55,9 +56,8 @@ class CloudSyncConfiguration {
         blobId: json['blobId'] as String? ?? const Uuid().v4(),
         revision: (json['revision'] as num?)?.toInt() ?? 0,
         pendingDownload: json['pendingDownload'] == true,
-        lastSyncedAt: DateTime.tryParse(
-          json['lastSyncedAt'] as String? ?? '',
-        )?.toLocal(),
+        lastSyncedAt: DateTime.tryParse(json['lastSyncedAt'] as String? ?? '')
+            ?.toLocal(),
         lastContentFingerprint: json['lastContentFingerprint'] as String?,
       );
 }
@@ -165,8 +165,9 @@ class SolarpassDeviceAuthorization {
 /// Tells the caller what a device-flow sign-in is waiting on. The web build
 /// has no callback to bounce through, so it puts the code on screen; every
 /// other platform opens a browser window and never calls it.
-typedef CloudDeviceCodeCallback =
-    void Function(SolarpassDeviceAuthorization authorization);
+typedef CloudDeviceCodeCallback = void Function(
+  SolarpassDeviceAuthorization authorization,
+);
 
 class CloudSyncException implements Exception {
   const CloudSyncException(this.message);
@@ -397,6 +398,7 @@ class CloudSyncService {
 
   Future<void> signOut() async {
     await _storage.delete(key: _sessionKey);
+    await WidgetSyncService.instance.clearCredentials();
   }
 
   Future<List<CloudWorkspace>> listWorkspaces() async {
@@ -1227,8 +1229,10 @@ class CloudSyncService {
     }
   }
 
-  Future<void> _saveSession(_Session session) =>
-      _storage.write(key: _sessionKey, value: jsonEncode(session.toJson()));
+  Future<void> _saveSession(_Session session) async {
+    await _storage.write(key: _sessionKey, value: jsonEncode(session.toJson()));
+    await WidgetSyncService.instance.updateAccessToken(session.accessToken);
+  }
 
   String _randomUrlSafe(int length) => base64UrlEncode(
     List<int>.generate(length, (_) => Random.secure().nextInt(256)),
@@ -1279,8 +1283,7 @@ class _Session {
   factory _Session.fromJson(Map<String, dynamic> json) => _Session(
     accessToken: json['access_token'] as String,
     refreshToken: json['refresh_token'] as String?,
-    expiresAt: DateTime.tryParse(
-      json['expires_at'] as String? ?? '',
-    )?.toLocal(),
+    expiresAt: DateTime.tryParse(json['expires_at'] as String? ?? '')
+        ?.toLocal(),
   );
 }

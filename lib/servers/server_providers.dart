@@ -27,6 +27,7 @@ import 'package:maid_kit/agent/agent_selection.dart';
 import 'package:maid_kit/agent/billing_service.dart';
 import 'package:maid_kit/agent/personality_service.dart';
 import 'package:maid_kit/shared/presentation/app_scaffold.dart';
+import 'package:maid_kit/shared/services/widget_sync_service.dart';
 
 import 'app_theme_preferences.dart';
 import 'terminal_renderer_backend.dart';
@@ -135,6 +136,10 @@ class MaidCafeCloudUrlNotifier extends Notifier<String> {
   Future<void> save(String value) async {
     await ref.read(maidCafeSettingsProvider).saveCloudUrl(value);
     state = ref.read(maidCafeSettingsProvider).cloudUrl;
+    await WidgetSyncService.instance.syncFromServices(
+      cloudSync: ref.read(cloudSyncServiceProvider),
+      maidCafeSettings: ref.read(maidCafeSettingsProvider),
+    );
   }
 }
 
@@ -150,6 +155,10 @@ class MaidCafeWorkspaceIdNotifier extends Notifier<String?> {
   Future<void> save(String? value) async {
     await ref.read(maidCafeSettingsProvider).saveWorkspaceId(value);
     state = ref.read(maidCafeSettingsProvider).workspaceId;
+    await WidgetSyncService.instance.syncFromServices(
+      cloudSync: ref.read(cloudSyncServiceProvider),
+      maidCafeSettings: ref.read(maidCafeSettingsProvider),
+    );
   }
 }
 

@@ -36,7 +36,7 @@ dependencies:
   async: ^2.13.1
   cryptography: ^2.9.0
   dart_ping: ^10.0.2
-  dartssh2: ^4.5.0
+  dartssh2: ^4.5.1
   dio: ^5.11.1
   desktop_drop: ^0.8.4
   device_info_plus: ^13.3.0
@@ -52,7 +52,7 @@ dependencies:
     git:
       url: https://src.solsynth.dev/SoSYS/Socommon.git
       path: packages/solsynth_express
-      ref: 3ab66db2df57151a75c790f7d39f16b291565584
+      ref: 60b5c8b7fb1c8112015f0a0e176e1f6ea41ecbf4
   flutter_secure_storage: ^11.2.0
   flutter_web_auth_2: ^6.1.0
   hooks_riverpod: ^3.5.0
@@ -62,7 +62,7 @@ dependencies:
     git:
       url: https://src.solsynth.dev/SoSYS/Socommon.git
       path: packages/island_ui_foundation
-      ref: 3ab66db2df57151a75c790f7d39f16b291565584
+      ref: 60b5c8b7fb1c8112015f0a0e176e1f6ea41ecbf4
   window_manager:
     git:
       url: https://github.com/boyan01/window_manager.git

@@ -245,10 +245,10 @@ packages:
     dependency: transitive
     description:
       name: cnativeapi
-      sha256: "7b613385dc74dac10025854848317b8eff61b933e407d2f2dd9cad9e0a43e879"
+      sha256: "90bacc85253ff161313648910bb3f5ee06176fc60fe9809fe5eb0b43d7106bbe"
       url: "https://pub.dev"
     source: hosted
-    version: "0.6.3"
+    version: "0.6.4"
   code_assets:
     dependency: "direct overridden"
     description:
@@ -373,10 +373,10 @@ packages:
     dependency: "direct main"
     description:
       name: dartssh2
-      sha256: a38dc02ab063ebfb07332a59b9be89f0c2611b8559b4d64d2b51ac944f775407
+      sha256: c9adc044f62646bda97e288d0f8f28d12284615aa7f0aa33788e8e9f00302a50
       url: "https://pub.dev"
     source: hosted
-    version: "4.5.0"
+    version: "4.5.1"
   dbus:
     dependency: transitive
     description:
@@ -1145,8 +1145,8 @@ packages:
     dependency: transitive
     description:
       path: "packages/island_editor"
-      ref: "3ab66db2df57151a75c790f7d39f16b291565584"
-      resolved-ref: "3ab66db2df57151a75c790f7d39f16b291565584"
+      ref: "60b5c8b7fb1c8112015f0a0e176e1f6ea41ecbf4"
+      resolved-ref: "60b5c8b7fb1c8112015f0a0e176e1f6ea41ecbf4"
       url: "https://src.solsynth.dev/SoSYS/Socommon.git"
     source: git
     version: "6.2.0"
@@ -1154,8 +1154,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/island_ui_foundation"
-      ref: "3ab66db2df57151a75c790f7d39f16b291565584"
-      resolved-ref: "3ab66db2df57151a75c790f7d39f16b291565584"
+      ref: "60b5c8b7fb1c8112015f0a0e176e1f6ea41ecbf4"
+      resolved-ref: "60b5c8b7fb1c8112015f0a0e176e1f6ea41ecbf4"
       url: "https://src.solsynth.dev/SoSYS/Socommon.git"
     source: git
     version: "1.0.0"
@@ -1445,18 +1445,18 @@ packages:
     dependency: transitive
     description:
       name: nativeapi
-      sha256: "0b27c3f31b3e41ba4e2d5484df5e7c5fc53f5e4836698d2643a3e41edd851b04"
+      sha256: "8703d6038e2195dfe32c68a0479f68572c8dc387c8a3890ca7b569c0770ec2ed"
       url: "https://pub.dev"
     source: hosted
-    version: "0.6.3"
+    version: "0.6.4"
   nativeapi_flutter:
     dependency: transitive
     description:
       name: nativeapi_flutter
-      sha256: "6d2ffc61d0ccd02dd8f569954e1558ecd3287296baa39eb599fdb287e898fa34"
+      sha256: "7144f7e50ca3f887d90a0a7645e83cbe6581af7b5ab40b0e3e79663063f14ea8"
       url: "https://pub.dev"
     source: hosted
-    version: "0.6.3"
+    version: "0.6.4"
   nested:
     dependency: transitive
     description:
@@ -1613,18 +1613,18 @@ packages:
     dependency: transitive
     description:
       name: pdfrx
-      sha256: add56301b0520348c0327c8c5dc7670b4a45d75bcce079c7dfaf79947113ad23
+      sha256: "490368b7b798902b0c977561d6cbf7c1a9a407dfa71b644f4566e9ebb94ada34"
       url: "https://pub.dev"
     source: hosted
-    version: "3.9.0"
+    version: "3.9.1"
   pdfrx_engine:
     dependency: transitive
     description:
       name: pdfrx_engine
-      sha256: "1be419d9c68df03fc085314fb8d88fa7567f8eadb3cc3bad78b442a8bbe3efda"
+      sha256: "090fa03f1cc0c20c55e3026c587c92662d1587b85cd8da2e73dffa21dd1c6dfb"
       url: "https://pub.dev"
     source: hosted
-    version: "0.11.0"
+    version: "0.11.1"
   petitparser:
     dependency: transitive
     description:
@@ -1637,10 +1637,10 @@ packages:
     dependency: transitive
     description:
       name: pinenacl
-      sha256: "57e907beaacbc3c024a098910b6240758e899674de07d6949a67b52fd984cbdf"
+      sha256: "75c313c8887b91e993e055740c865a25486db38e701aef9887a752a1ea2a19af"
       url: "https://pub.dev"
     source: hosted
-    version: "0.6.0"
+    version: "0.7.0"
   pinput:
     dependency: transitive
     description:
@@ -1962,8 +1962,8 @@ packages:
     dependency: transitive
     description:
       path: "packages/solar_network_foundation"
-      ref: "3ab66db2df57151a75c790f7d39f16b291565584"
-      resolved-ref: "3ab66db2df57151a75c790f7d39f16b291565584"
+      ref: "60b5c8b7fb1c8112015f0a0e176e1f6ea41ecbf4"
+      resolved-ref: "60b5c8b7fb1c8112015f0a0e176e1f6ea41ecbf4"
       url: "https://src.solsynth.dev/SoSYS/Socommon.git"
     source: git
     version: "0.1.0"
@@ -1971,8 +1971,8 @@ packages:
     dependency: transitive
     description:
       path: "packages/solar_network_sdk"
-      ref: "3ab66db2df57151a75c790f7d39f16b291565584"
-      resolved-ref: "3ab66db2df57151a75c790f7d39f16b291565584"
+      ref: "60b5c8b7fb1c8112015f0a0e176e1f6ea41ecbf4"
+      resolved-ref: "60b5c8b7fb1c8112015f0a0e176e1f6ea41ecbf4"
       url: "https://src.solsynth.dev/SoSYS/Socommon.git"
     source: git
     version: "1.0.0"
@@ -1980,8 +1980,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/solsynth_express"
-      ref: "3ab66db2df57151a75c790f7d39f16b291565584"
-      resolved-ref: "3ab66db2df57151a75c790f7d39f16b291565584"
+      ref: "60b5c8b7fb1c8112015f0a0e176e1f6ea41ecbf4"
+      resolved-ref: "60b5c8b7fb1c8112015f0a0e176e1f6ea41ecbf4"
       url: "https://src.solsynth.dev/SoSYS/Socommon.git"
     source: git
     version: "0.1.0"

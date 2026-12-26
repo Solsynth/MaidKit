@@ -14,10 +14,13 @@ import 'agent/local_mcp_server.dart';
 import 'routing/app_router.dart';
 import 'shared/presentation/maidkit_window_scaffold.dart';
 import 'shared/presentation/window_chrome.dart';
+
 import 'package:solsynth_express/solsynth_express.dart';
+
 import 'servers/server_providers.dart';
 import 'shared/services/analytics_service.dart';
 import 'shared/services/update_preferences.dart';
+import 'shared/services/widget_sync_service.dart';
 import 'servers/startup_connection_bootstrap.dart';
 import 'servers/tailscale_auto_connect.dart';
 import 'servers/vault_gate.dart';
@@ -44,6 +47,7 @@ class _MaidKitAppState extends ConsumerState<MaidKitApp> {
     // otherwise npx/uvx children outlive MaidKit.
     _lifecycleListener = AppLifecycleListener(
       onDetach: () => ref.read(mcpClientManagerProvider).disposeAll(),
+      onResume: _syncWidgetConfig,
     );
     // The router navigator only builds once the vault gate is unlocked, so
     // retry until a context is available (up to ~60s).
@@ -52,7 +56,17 @@ class _MaidKitAppState extends ConsumerState<MaidKitApp> {
       // always served by the host, so only native builds check for updates.
       if (!kIsWeb) unawaited(checkForUpdatesWhenReady());
       MaidKitAnalytics.instance.logAppOpen();
+      _syncWidgetConfig();
     });
+  }
+
+  void _syncWidgetConfig() {
+    unawaited(
+      WidgetSyncService.instance.syncFromServices(
+        cloudSync: ref.read(cloudSyncServiceProvider),
+        maidCafeSettings: ref.read(maidCafeSettingsProvider),
+      ),
+    );
   }
 
   /// Runs the update check once the app navigator is ready to host the
