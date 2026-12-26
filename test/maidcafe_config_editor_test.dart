@@ -60,6 +60,9 @@ void main() {
 
       expect(find.text('maidCafeModulesTitle'.tr()), findsNothing);
       expect(find.text('maidCafeEditRawConfig'.tr()), findsWidgets);
+      expect(find.text('maidCafeCloudSecretHint'.tr()), findsOneWidget);
+      expect(find.text('maidCafeGroupStorage'.tr()), findsOneWidget);
+      expect(find.text('maidCafeGroupCloudGrpc'.tr()), findsOneWidget);
       await tester.tap(find.byType(ActionChip));
       expect(rawTapped, isTrue);
 
@@ -90,6 +93,45 @@ void main() {
       expect(saved?.metricsSecret, equals(metricsField.controller?.text));
     },
   );
+
+  testWidgets('wide layout balances sections into two columns', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      shell(
+        MaidCafeConfigEditor(
+          config: MaidCafeDaemonConfig()..id = 'host-1',
+          busy: false,
+          onSave: (_) async {},
+          onEditRaw: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final identity = tester.getTopLeft(find.text('maidCafeGroupIdentity'.tr()));
+    final secrets = tester.getTopLeft(find.text('maidCafeGroupSecrets'.tr()));
+    expect(secrets.dy, closeTo(identity.dy, 1));
+    expect(secrets.dx, greaterThan(identity.dx));
+
+    // Expanding a collapsed section must mount its text fields without
+    // tripping PageStorage state reads inside EditableText.
+    await tester.scrollUntilVisible(
+      find.text('maidCafeGroupUploads'.tr()),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('maidCafeGroupUploads'.tr()));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byKey(const ValueKey('field-logsUploadInterval')),
+      findsOneWidget,
+    );
+  });
 
   testWidgets(
     'raw editor validates TOML before writing and applies a valid edit',
