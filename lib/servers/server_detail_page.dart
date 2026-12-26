@@ -854,8 +854,7 @@ class _ServerSpecifications extends StatelessWidget {
                   ),
                 ).tr(),
                 if (sourceLabel != null) ...[
-                  const Spacer(),
-                  Flexible(
+                  Expanded(
                     child: Text(
                       sourceLabel!,
                       maxLines: 1,
