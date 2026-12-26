@@ -124,8 +124,8 @@ const maidCafeModuleCatalog = <MaidCafeModuleInfo>[
   ),
   MaidCafeModuleInfo(
     'agent',
-    'Coding agents',
-    'Coding-agent sessions, tmux discovery and file helpers.',
+    'PaseoMaid bridge',
+    'Local bridge for the PaseoMaid plugin and Persona coding subagents.',
   ),
   MaidCafeModuleInfo(
     'selfUpdate',
@@ -292,36 +292,13 @@ class MaidCafeFilesSettings {
 }
 
 class MaidCafeAgentSettings {
-  MaidCafeAgentSettings({
-    this.enabled = false,
-    this.secret = '',
-    this.user = '',
-    this.cwd = '',
-    List<String>? allowedAgents,
-    this.maxSessions = 8,
-    this.captureInterval = '300ms',
-    this.historyDir = '/var/lib/maidcafe/agent',
-  }) : allowedAgents = [...?allowedAgents];
+  MaidCafeAgentSettings({this.enabled = false, this.secret = ''});
 
   bool enabled;
   String secret;
-  String user;
-  String cwd;
-  List<String> allowedAgents;
-  int maxSessions;
-  String captureInterval;
-  String historyDir;
 
-  MaidCafeAgentSettings clone() => MaidCafeAgentSettings(
-    enabled: enabled,
-    secret: secret,
-    user: user,
-    cwd: cwd,
-    allowedAgents: allowedAgents,
-    maxSessions: maxSessions,
-    captureInterval: captureInterval,
-    historyDir: historyDir,
-  );
+  MaidCafeAgentSettings clone() =>
+      MaidCafeAgentSettings(enabled: enabled, secret: secret);
 }
 
 class MaidCafeComposeSettings {
@@ -671,12 +648,6 @@ class MaidCafeDaemonConfig {
       agent: MaidCafeAgentSettings(
         enabled: _bool(agent, 'enabled', false),
         secret: _str(agent, 'secret'),
-        user: _str(agent, 'user'),
-        cwd: _str(agent, 'cwd'),
-        allowedAgents: _stringList(agent['allowedAgents']),
-        maxSessions: _int(agent, 'maxSessions', 8),
-        captureInterval: _str(agent, 'captureInterval', '300ms'),
-        historyDir: _str(agent, 'historyDir', '/var/lib/maidcafe/agent'),
       ),
       compose: MaidCafeComposeSettings(
         stacksPath: _str(

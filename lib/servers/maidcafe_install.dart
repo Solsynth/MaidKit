@@ -658,8 +658,8 @@ Future<void> _installMaidCafeDaemon({
 /// in lockstep with the sudoers rule. `ExecReload` lets `systemctl reload`
 /// hot-reload the daemon (SIGHUP) instead of restarting it; the config API
 /// needs the daemon user to be able to write /etc/maidcafe.
-String _maidCafeSystemdUnit(List<String> runAsUsers, {bool allowSudo = false}) {
-  final needsSudo = runAsUsers.isNotEmpty || allowSudo;
+String _maidCafeSystemdUnit(List<String> runAsUsers) {
+  final needsSudo = runAsUsers.isNotEmpty;
   return '''
 [Unit]
 Description=MaidCafe daemon
@@ -680,41 +680,6 @@ PrivateTmp=true
 [Install]
 WantedBy=multi-user.target
 ''';
-}
-
-/// Builds the sudoers drop-in for `[daemon.agent] user`: allows the `maidcafe`
-/// service account to run coding-agent commands (with `SETENV:` for `PATH=...`)
-/// as [agentUser] without a password, or removes the rule when disabled.
-String buildMaidCafeAgentSudoersScript(
-  String agentUser, {
-  required bool enabled,
-  required bool stdio,
-}) {
-  final user = agentUser.trim();
-  if (!enabled || user.isEmpty || stdio) {
-    return 'rm -f /etc/sudoers.d/maidcafe-agent';
-  }
-  if (!_maidCafeActionUserPattern.hasMatch(user)) {
-    throw ArgumentError.value(
-      user,
-      'agent.user',
-      'must be a valid POSIX username',
-    );
-  }
-  return '''
-command -v visudo >/dev/null 2>&1 || {
-  echo "Running daemon.agent as another user requires visudo (sudo) on the host." >&2
-  exit 1
-}
-agent_sudoers_tmp="\$(mktemp "\${TMPDIR:-/tmp}/maidcafe-agent.XXXXXX")"
-printf '%s\\n' "maidcafe ALL=($user) NOPASSWD: SETENV: ALL" > "\$agent_sudoers_tmp"
-visudo -cf "\$agent_sudoers_tmp" >/dev/null 2>&1 || {
-  echo "MaidCafe rejected its agent sudoers rule; no changes were made." >&2
-  rm -f "\$agent_sudoers_tmp"
-  exit 1
-}
-install -o root -g root -m 0440 "\$agent_sudoers_tmp" /etc/sudoers.d/maidcafe-agent
-rm -f "\$agent_sudoers_tmp"''';
 }
 
 String buildMaidCafeDaemonInstallScript({
@@ -1525,12 +1490,6 @@ String patchMaidCafeConfigFromModel({
   patched = patchMaidCafeTomlTable(patched, 'daemon.agent', {
     'enabled': '${config.agent.enabled}',
     'secret': _tomlString(config.agent.secret.trim()),
-    'user': _tomlString(config.agent.user.trim()),
-    'cwd': _tomlString(config.agent.cwd.trim()),
-    'allowedAgents': _listToml(config.agent.allowedAgents),
-    'maxSessions': '${config.agent.maxSessions}',
-    'captureInterval': _tomlString(config.agent.captureInterval.trim()),
-    'historyDir': _tomlString(config.agent.historyDir.trim()),
   });
 
   patched = patchMaidCafeTomlTable(patched, 'daemon.compose', {
@@ -1598,8 +1557,6 @@ String buildMaidCafeConfigFromModelScript({
     }
   }
   final runAsUsers = maidCafeActionRunAsUsers(actions);
-  final agentUser = config.agent.enabled ? config.agent.user.trim() : '';
-  final hasAgentSudo = agentUser.isNotEmpty && transport != 'stdio';
   final configPath = transport == 'stdio'
       ? '/etc/maidcafe/config.stdio.toml'
       : '/etc/maidcafe/config.toml';
@@ -1610,7 +1567,7 @@ String buildMaidCafeConfigFromModelScript({
       : '''
 unit_tmp="\$(mktemp "\${TMPDIR:-/tmp}/maidcafe-daemon.service.XXXXXX")"
 cat > "\$unit_tmp" <<'EOF'
-${_maidCafeSystemdUnit(runAsUsers, allowSudo: hasAgentSudo)}
+${_maidCafeSystemdUnit(runAsUsers)}
 EOF
 install -o root -g root -m 0644 "\$unit_tmp" /etc/systemd/system/maidcafe-daemon.service
 rm -f "\$unit_tmp"
@@ -1629,16 +1586,13 @@ systemctl restart maidcafe-daemon
     packages: packages,
     firewall: firewall,
   );
-  final agentSudoersScript = buildMaidCafeAgentSudoersScript(
-    agentUser,
-    enabled: config.agent.enabled,
-    stdio: transport == 'stdio',
-  );
   final encodedConfig = base64Encode(utf8.encode(patched));
   return '''set -eu
 install -d -o root -g root -m 0755 /etc/maidcafe
+# The built-in coding-agent harness was removed; drop any sudoers rule a
+# previous version installed for daemon.agent.user.
+rm -f /etc/sudoers.d/maidcafe-agent
 $privScript
-$agentSudoersScript
 ${maidCafeInstallBase64Snippet(encoded: encodedConfig, destination: configPath, group: installGroup, mode: installMode)}
 ${buildMaidCafeActionScriptsScript(actions, stdio: transport == 'stdio', runAsUsers: runAsUsers)}
 ${buildMaidCafeAlarmFragmentsScript(alarms, stdio: transport == 'stdio')}

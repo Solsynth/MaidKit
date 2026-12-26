@@ -96,7 +96,6 @@ class _MaidCafeConfigEditorState extends State<MaidCafeConfigEditor> {
       ('filesMaxReadBytes', (v) => draft.files.maxReadBytes = v),
       ('filesMaxWriteBytes', (v) => draft.files.maxWriteBytes = v),
       ('filesMaxListEntries', (v) => draft.files.maxListEntries = v),
-      ('agentMaxSessions', (v) => draft.agent.maxSessions = v),
       ('composeScanDepth', (v) => draft.compose.scanDepth = v),
     ]) {
       final parsed = int.tryParse(_controllers[key]?.text.trim() ?? '');
@@ -854,6 +853,7 @@ class _MaidCafeConfigEditorState extends State<MaidCafeConfigEditor> {
                   _switchField(
                     'agentEnabled',
                     title: 'maidCafeAgentEnabled'.tr(),
+                    subtitle: 'maidCafeAgentEnabledHint'.tr(),
                     value: _draft.agent.enabled,
                     onChanged: (v) {
                       _draft.agent.enabled = v;
@@ -864,60 +864,10 @@ class _MaidCafeConfigEditorState extends State<MaidCafeConfigEditor> {
                     keyName: 'agentSecret',
                     controller: _controller('agentSecret', _draft.agent.secret),
                     label: 'maidCafeAgentSecret'.tr(),
+                    helper: 'maidCafeAgentSecretHint'.tr(),
                     obscureText: true,
                     canGenerate: true,
                     onChanged: (v) => _draft.agent.secret = v.trim(),
-                  ),
-                  _textField(
-                    keyName: 'agentUser',
-                    controller: _controller('agentUser', _draft.agent.user),
-                    label: 'maidCafeAgentUser'.tr(),
-                    onChanged: (v) => _draft.agent.user = v.trim(),
-                  ),
-                  _textField(
-                    keyName: 'agentCwd',
-                    controller: _controller('agentCwd', _draft.agent.cwd),
-                    label: 'maidCafeAgentCwd'.tr(),
-                    onChanged: (v) => _draft.agent.cwd = v.trim(),
-                  ),
-                  _listField(
-                    key: 'agentAllowedAgents',
-                    title: 'maidCafeAgentAllowedAgents'.tr(),
-                    hint: 'maidCafeListAddHint'.tr(),
-                    values: _draft.agent.allowedAgents,
-                    onChanged: (values) {
-                      _draft.agent.allowedAgents = values;
-                      _refresh();
-                    },
-                  ),
-                  _textField(
-                    keyName: 'agentMaxSessions',
-                    controller: _controller(
-                      'agentMaxSessions',
-                      '${_draft.agent.maxSessions}',
-                    ),
-                    label: 'maidCafeAgentMaxSessions'.tr(),
-                    keyboardType: TextInputType.number,
-                    onChanged: (v) => _draft.agent.maxSessions =
-                        int.tryParse(v) ?? _draft.agent.maxSessions,
-                  ),
-                  _textField(
-                    keyName: 'agentCaptureInterval',
-                    controller: _controller(
-                      'agentCaptureInterval',
-                      _draft.agent.captureInterval,
-                    ),
-                    label: 'maidCafeAgentCaptureInterval'.tr(),
-                    onChanged: (v) => _draft.agent.captureInterval = v.trim(),
-                  ),
-                  _textField(
-                    keyName: 'agentHistoryDir',
-                    controller: _controller(
-                      'agentHistoryDir',
-                      _draft.agent.historyDir,
-                    ),
-                    label: 'maidCafeAgentHistoryDir'.tr(),
-                    onChanged: (v) => _draft.agent.historyDir = v.trim(),
                   ),
                 ],
               ),

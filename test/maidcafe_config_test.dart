@@ -133,8 +133,7 @@ firewall = true
       expect(config.files.maxReadBytes, 4096);
       expect(config.files.roots.single.path, '/srv/app');
       expect(config.agent.enabled, isTrue);
-      expect(config.agent.allowedAgents, ['codex', 'omp']);
-      expect(config.agent.captureInterval, '500ms');
+      expect(config.agent.secret, 'agent');
       expect(config.compose.scanRoots, ['/srv']);
       expect(config.compose.scanDepth, 2);
       expect(config.autoUpdate.enabled, isTrue);
@@ -209,6 +208,7 @@ path = "/srv/old"
 
 [daemon.agent]
 enabled = false
+user = "deploy"
 futureAgentKey = "keep-agent"
 
 [daemon.futureSection]
@@ -227,8 +227,9 @@ value = "keep-section"
       model.files.allowWrite = false;
       model.files.maxReadBytes = 4096;
       model.files.maxListEntries = 123;
-      model.agent.enabled = true;
-      model.agent.maxSessions = 4;
+      model.agent
+        ..enabled = true
+        ..secret = 'bridge-secret';
       model.autoUpdate.enabled = true;
       model.compose.scanRoots = ['/srv'];
       model.priv = const MaidCafePrivSection(systemd: true);
@@ -254,7 +255,11 @@ value = "keep-section"
       expect(patched, contains('allowWrite = false'));
       expect(patched, contains('path = "/srv/app"'));
       expect(patched, isNot(contains('/srv/old')));
-      expect(patched, contains('maxSessions = 4'));
+      expect(patched, contains('enabled = true'));
+      expect(patched, contains('secret = "bridge-secret"'));
+      // Removed built-in harness keys survive untouched as unmodeled lines.
+      expect(patched, contains('user = "deploy"'));
+      expect(patched, isNot(contains('maxSessions = 4')));
       expect(patched, contains('[daemon.autoUpdate]'));
       expect(patched, contains('scanRoots = ["/srv"]'));
       expect(patched, contains('systemd = true'));
@@ -263,7 +268,8 @@ value = "keep-section"
       expect(reparsed.id, 'host-updated');
       expect(reparsed.modules.enabled, ['metrics', 'agent']);
       expect(reparsed.files.maxReadBytes, 4096);
-      expect(reparsed.agent.maxSessions, 4);
+      expect(reparsed.agent.enabled, isTrue);
+      expect(reparsed.agent.secret, 'bridge-secret');
     });
 
     test('files section preserves unknown keys when roots are cleared', () {
