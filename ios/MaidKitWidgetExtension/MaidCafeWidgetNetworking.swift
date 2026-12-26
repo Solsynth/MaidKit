@@ -85,8 +85,8 @@ struct MaidCafeDaemonDTO: Codable, Identifiable, Hashable {
     }
 
     var statusColor: Color {
-        if !enabled { return .secondary }
-        return isDisconnected ? .red : .green
+        guard enabled, !isDisconnected else { return .secondary }
+        return .maidCafeAccent
     }
 
     var parsedLastSeen: Date? {
@@ -168,25 +168,6 @@ struct MaidCafeHealthDTO: Codable {
     var isLiveScore: Bool {
         score != nil && stale != true
     }
-
-    var badgeColor: Color {
-        if stale == true { return .secondary }
-        switch status?.lowercased() {
-        case "healthy", "good", "ok":
-            return .green
-        case "degraded", "warning", "warn":
-            return .orange
-        case "critical", "unhealthy", "error":
-            return .red
-        default:
-            if let score {
-                if score >= 80 { return .green }
-                if score >= 50 { return .orange }
-                return .red
-            }
-            return .secondary
-        }
-    }
 }
 
 // MARK: - View Models
@@ -199,9 +180,14 @@ struct MaidCafeDaemonSnapshot: Identifiable {
 
     var id: String { daemon.id }
 
-    /// Oldest -> newest CPU values for sparkline rendering.
+    /// Oldest -> newest CPU values for history charts.
     var cpuHistory: [Double] {
         recentMetrics.reversed().map { max(0, min(100, $0.cpuPercent)) }
+    }
+
+    /// Oldest -> newest memory values for history charts.
+    var memoryHistory: [Double] {
+        recentMetrics.reversed().map { max(0, min(100, $0.memoryUsedPercent)) }
     }
 }
 
@@ -281,7 +267,7 @@ struct MaidCafeFleetSnapshot {
                             load1: 0.62,
                             load5: 0.58,
                             load15: 0.51,
-                            memoryUsedPercent: 54.0,
+                            memoryUsedPercent: [54.0, 56.5, 53.2, 55.8, 58.0, 57.1, 54.9, 52.6, 53.8, 55.2, 54.4, 54.0][idx],
                             memoryUsedBytes: 4_320_000_000,
                             memoryTotalBytes: 8_000_000_000,
                             swapTotalKb: nil,
@@ -339,7 +325,34 @@ struct MaidCafeFleetSnapshot {
                     webhookExecutions: 0,
                     webhookFailures: 0
                 ),
-                recentMetrics: [],
+                recentMetrics: [41.2, 44.0, 38.5, 46.2, 49.1, 43.7, 40.0, 37.8, 41.5, 45.0, 42.3, 41.2]
+                    .enumerated()
+                    .map { idx, cpu in
+                        MaidCafeMetricDTO(
+                            id: "m2-\(idx)",
+                            daemonId: "sample-2",
+                            sentAt: "",
+                            receivedAt: "",
+                            uptimeSeconds: 3_456_000 - (idx * 60),
+                            processMemoryBytes: 48_000_000,
+                            cpuPercent: cpu,
+                            cpuCount: 8,
+                            load1: 1.45,
+                            load5: 1.32,
+                            load15: 1.20,
+                            memoryUsedPercent: [72.5, 74.0, 70.8, 76.1, 78.4, 75.0, 73.2, 71.6, 72.8, 74.6, 73.1, 72.5][idx],
+                            memoryUsedBytes: 11_600_000_000,
+                            memoryTotalBytes: 16_000_000_000,
+                            swapTotalKb: nil,
+                            swapFreeKb: nil,
+                            diskTotalKb: 500_000_000,
+                            diskAvailableKb: 210_000_000,
+                            netRxBytes: nil,
+                            netTxBytes: nil,
+                            webhookExecutions: 0,
+                            webhookFailures: 0
+                        )
+                    },
                 health: MaidCafeHealthDTO(
                     daemonId: "sample-2",
                     score: 88,
@@ -412,12 +425,6 @@ enum MaidCafeFormatters {
             return String(format: "%.0f GB", gb)
         }
         return String(format: "%.1f GB", gb)
-    }
-
-    static func metricColor(percent: Double) -> Color {
-        if percent >= 85 { return .red }
-        if percent >= 65 { return .orange }
-        return .accentColor
     }
 }
 
@@ -560,7 +567,7 @@ final class MaidCafeWidgetService: Sendable {
             for (index, daemon) in targets.enumerated() {
                 group.addTask {
                     async let metricsTask: [MaidCafeMetricDTO]? = daemon.enabled
-                        ? (try? await self.fetchMetrics(daemonId: daemon.id, limit: 1))
+                        ? (try? await self.fetchMetrics(daemonId: daemon.id, limit: 12))
                         : nil
                     async let healthTask: MaidCafeHealthDTO? = daemon.enabled
                         ? (try? await self.fetchHealth(daemonId: daemon.id))

@@ -86,10 +86,8 @@ struct MaidCafeFleetWidgetView: View {
 
     private func smallView(_ fleet: MaidCafeFleetSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 5) {
-                Image(systemName: "server.rack")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tint)
+            HStack(spacing: 6) {
+                BrandIcon(size: 18)
                 Text("MaidCafe")
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
@@ -108,7 +106,7 @@ struct MaidCafeFleetWidgetView: View {
                 }
                 HStack(spacing: 4) {
                     Circle()
-                        .fill(fleet.offlineCount > 0 ? Color.orange : Color.green)
+                        .fill(fleet.offlineCount > 0 ? Color.secondary : Color.maidCafeAccent)
                         .frame(width: 6, height: 6)
                     Text(fleet.offlineCount > 0 ? "\(fleet.offlineCount) offline" : "All online")
                         .font(.caption2)
@@ -119,16 +117,26 @@ struct MaidCafeFleetWidgetView: View {
             Spacer(minLength: 0)
 
             VStack(spacing: 5) {
-                MetricBarRow(
-                    label: "CPU",
-                    value: fleet.averageCpuPercent,
-                    compact: true
-                )
-                MetricBarRow(
-                    label: "RAM",
-                    value: fleet.averageMemoryPercent,
-                    compact: true
-                )
+                MetricBarRow(label: "CPU", value: fleet.averageCpuPercent)
+                MetricBarRow(label: "RAM", value: fleet.averageMemoryPercent)
+            }
+        }
+    }
+
+    private func header(_ fleet: MaidCafeFleetSnapshot) -> some View {
+        HStack(spacing: 6) {
+            BrandIcon(size: 18)
+            Text("MaidCafe Fleet")
+                .font(.subheadline.weight(.semibold))
+            Spacer()
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(fleet.offlineCount > 0 ? Color.secondary : Color.maidCafeAccent)
+                    .frame(width: 6, height: 6)
+                Text("\(fleet.onlineCount)/\(fleet.totalCount) online")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
             }
         }
     }
@@ -139,23 +147,7 @@ struct MaidCafeFleetWidgetView: View {
         showBars: Bool
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Image(systemName: "server.rack")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.tint)
-                Text("MaidCafe Fleet")
-                    .font(.subheadline.weight(.semibold))
-                Spacer()
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(fleet.offlineCount > 0 ? Color.orange : Color.green)
-                        .frame(width: 6, height: 6)
-                    Text("\(fleet.onlineCount)/\(fleet.totalCount) online")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-            }
+            header(fleet)
 
             VStack(spacing: showBars ? 10 : 7) {
                 ForEach(fleet.servers.prefix(maxRows)) { server in
@@ -174,45 +166,57 @@ struct MaidCafeFleetWidgetView: View {
     }
 
     private func serverRow(_ snapshot: MaidCafeDaemonSnapshot, showBars: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(snapshot.daemon.statusColor)
-                    .frame(width: 7, height: 7)
-                Text(snapshot.daemon.name)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(snapshot.daemon.statusColor)
+                        .frame(width: 7, height: 7)
+                    Text(snapshot.daemon.name)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
 
-                if let metric = snapshot.latestMetric, snapshot.daemon.isOnline {
-                    HStack(spacing: 8) {
-                        Text("CPU \(MaidCafeFormatters.percent(metric.cpuPercent))")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        Text("RAM \(MaidCafeFormatters.percent(metric.memoryUsedPercent))")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                    if let metric = snapshot.latestMetric, snapshot.daemon.isOnline {
+                        HStack(spacing: 8) {
+                            Text("CPU \(MaidCafeFormatters.percent(metric.cpuPercent))")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Text("RAM \(MaidCafeFormatters.percent(metric.memoryUsedPercent))")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text(snapshot.daemon.statusLabel)
+                            .font(.caption2)
+                            .foregroundStyle(snapshot.daemon.statusColor)
                     }
-                } else {
-                    Text(snapshot.daemon.statusLabel)
-                        .font(.caption2)
-                        .foregroundStyle(snapshot.daemon.statusColor)
+
+                    if let health = snapshot.health, health.isLiveScore, let score = health.score {
+                        Text("\(score)")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(Color.maidCafeAccent)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.maidCafeAccent.opacity(0.14), in: Capsule())
+                    }
                 }
 
-                if let health = snapshot.health, health.isLiveScore, let score = health.score {
-                    Text("\(score)")
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(health.badgeColor)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(health.badgeColor.opacity(0.14), in: Capsule())
+                if showBars, let metric = snapshot.latestMetric, snapshot.daemon.isOnline {
+                    HStack(spacing: 8) {
+                        CompactProgressBar(percent: metric.cpuPercent)
+                        CompactProgressBar(percent: metric.memoryUsedPercent)
+                    }
                 }
             }
 
-            if showBars, let metric = snapshot.latestMetric, snapshot.daemon.isOnline {
-                HStack(spacing: 8) {
-                    CompactProgressBar(percent: metric.cpuPercent)
-                    CompactProgressBar(percent: metric.memoryUsedPercent)
+            if showBars, snapshot.daemon.isOnline, snapshot.cpuHistory.count >= 2 {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("CPU history")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    MetricHistoryChart(values: snapshot.cpuHistory, showsEndDot: false)
+                        .frame(width: 64, height: 22)
                 }
             }
         }
@@ -221,8 +225,7 @@ struct MaidCafeFleetWidgetView: View {
     private var emptyView: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
-                Image(systemName: "server.rack")
-                    .foregroundStyle(.tint)
+                BrandIcon(size: 18)
                 Text("MaidCafe")
                     .font(.subheadline.weight(.semibold))
             }
@@ -238,8 +241,7 @@ struct MaidCafeFleetWidgetView: View {
     private func errorView(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
-                Image(systemName: "server.rack")
-                    .foregroundStyle(.tint)
+                BrandIcon(size: 18)
                 Text("MaidCafe")
                     .font(.subheadline.weight(.semibold))
             }
@@ -257,7 +259,6 @@ struct MaidCafeFleetWidgetView: View {
 struct MetricBarRow: View {
     let label: String
     let value: Double?
-    let compact: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -284,7 +285,7 @@ struct CompactProgressBar: View {
                 Capsule()
                     .fill(.quaternary)
                 Capsule()
-                    .fill(MaidCafeFormatters.metricColor(percent: percent))
+                    .fill(Color.maidCafeAccent)
                     .frame(width: max(2, geo.size.width * clamped))
             }
         }

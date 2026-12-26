@@ -135,8 +135,9 @@ struct MaidCafeServerStatsWidgetView: View {
         if let error = entry.error {
             errorState(error)
         } else if let snapshot = entry.snapshot {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 5) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    BrandIcon(size: 18)
                     Circle()
                         .fill(snapshot.daemon.statusColor)
                         .frame(width: 7, height: 7)
@@ -146,12 +147,21 @@ struct MaidCafeServerStatsWidgetView: View {
                     Spacer(minLength: 0)
                 }
 
+                if snapshot.daemon.isOnline, snapshot.cpuHistory.count >= 2 {
+                    MetricHistoryChart(
+                        values: snapshot.cpuHistory,
+                        secondaryValues: snapshot.memoryHistory,
+                        showsEndDot: false
+                    )
+                    .frame(height: 16)
+                }
+
                 if let metric = snapshot.latestMetric, snapshot.daemon.isOnline {
-                    VStack(spacing: 6) {
-                        MetricBarRow(label: "CPU", value: metric.cpuPercent, compact: true)
-                        MetricBarRow(label: "RAM", value: metric.memoryUsedPercent, compact: true)
+                    VStack(spacing: 4) {
+                        MetricBarRow(label: "CPU", value: metric.cpuPercent)
+                        MetricBarRow(label: "RAM", value: metric.memoryUsedPercent)
                         if let disk = metric.diskUsedPercent {
-                            MetricBarRow(label: "Disk", value: disk, compact: true)
+                            MetricBarRow(label: "Disk", value: disk)
                         }
                     }
 
@@ -165,7 +175,7 @@ struct MaidCafeServerStatsWidgetView: View {
                         if let health = snapshot.health, health.isLiveScore, let score = health.score {
                             Text("\(score)")
                                 .font(.caption2.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(health.badgeColor)
+                                .foregroundStyle(Color.maidCafeAccent)
                         }
                     }
                 } else {
@@ -192,80 +202,89 @@ struct MaidCafeServerStatsWidgetView: View {
         if let error = entry.error {
             errorState(error)
         } else if let snapshot = entry.snapshot {
-            HStack(spacing: 14) {
-                // Left column: identity, status, uptime, sparkline
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(snapshot.daemon.statusColor)
-                            .frame(width: 7, height: 7)
-                        Text(snapshot.daemon.name)
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                    }
-
-                    HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    BrandIcon(size: 18)
+                    Circle()
+                        .fill(snapshot.daemon.statusColor)
+                        .frame(width: 7, height: 7)
+                    Text(snapshot.daemon.name)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if let health = snapshot.health, health.isLiveScore, let score = health.score {
+                        Text("Health \(score)")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(Color.maidCafeAccent)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.maidCafeAccent.opacity(0.14), in: Capsule())
+                    } else {
                         Text(snapshot.daemon.statusLabel)
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(snapshot.daemon.statusColor)
-                        if let health = snapshot.health, health.isLiveScore, let score = health.score {
-                            Text("Health \(score)")
-                                .font(.caption2.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(health.badgeColor)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(health.badgeColor.opacity(0.14), in: Capsule())
-                        }
                     }
+                }
 
-                    if !snapshot.cpuHistory.isEmpty {
-                        CpuSparklineView(values: snapshot.cpuHistory)
-                            .frame(height: 30)
-                    } else {
-                        Spacer(minLength: 0)
-                    }
-
-                    Spacer(minLength: 0)
-
-                    if let metric = snapshot.latestMetric {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Up \(MaidCafeFormatters.uptime(metric.uptimeSeconds))")
-                                .font(.caption2.monospacedDigit())
+                HStack(alignment: .top, spacing: 14) {
+                    // Left column: history, legend, uptime/load
+                    VStack(alignment: .leading, spacing: 4) {
+                        if snapshot.cpuHistory.count >= 2 {
+                            MetricHistoryChart(
+                                values: snapshot.cpuHistory,
+                                secondaryValues: snapshot.memoryHistory,
+                                showsGrid: true
+                            )
+                            .frame(height: 40)
+                            MetricHistoryLegend()
+                        } else {
+                            Text("No history yet")
+                                .font(.caption2)
                                 .foregroundStyle(.secondary)
-                            if let l1 = metric.load1, let l5 = metric.load5 {
-                                Text(String(format: "Load %.2f / %.2f", l1, l5))
+                        }
+
+                        Spacer(minLength: 0)
+
+                        if let metric = snapshot.latestMetric {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Up \(MaidCafeFormatters.uptime(metric.uptimeSeconds))")
                                     .font(.caption2.monospacedDigit())
                                     .foregroundStyle(.secondary)
+                                if let l1 = metric.load1, let l5 = metric.load5 {
+                                    Text(String(format: "Load %.2f / %.2f", l1, l5))
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
                     }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                // Right column: CPU, RAM, Disk readouts
-                VStack(alignment: .leading, spacing: 8) {
-                    if let metric = snapshot.latestMetric, snapshot.daemon.isOnline {
-                        MetricBarRow(label: "CPU", value: metric.cpuPercent, compact: false)
-                        VStack(alignment: .leading, spacing: 2) {
-                            MetricBarRow(label: "RAM", value: metric.memoryUsedPercent, compact: false)
-                            if metric.memoryTotalBytes > 0 {
-                                Text("\(MaidCafeFormatters.gigabytes(metric.memoryUsedBytes)) / \(MaidCafeFormatters.gigabytes(metric.memoryTotalBytes))")
-                                    .font(.system(size: 10).monospacedDigit())
-                                    .foregroundStyle(.secondary)
+                    // Right column: CPU, RAM, Disk readouts
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let metric = snapshot.latestMetric, snapshot.daemon.isOnline {
+                            MetricBarRow(label: "CPU", value: metric.cpuPercent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                MetricBarRow(label: "RAM", value: metric.memoryUsedPercent)
+                                if metric.memoryTotalBytes > 0 {
+                                    Text("\(MaidCafeFormatters.gigabytes(metric.memoryUsedBytes)) / \(MaidCafeFormatters.gigabytes(metric.memoryTotalBytes))")
+                                        .font(.system(size: 10).monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
                             }
+                            if let disk = metric.diskUsedPercent {
+                                MetricBarRow(label: "Disk", value: disk)
+                            }
+                        } else {
+                            Spacer()
+                            Text("No live metrics")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
                         }
-                        if let disk = metric.diskUsedPercent {
-                            MetricBarRow(label: "Disk", value: disk, compact: false)
-                        }
-                    } else {
-                        Spacer()
-                        Text("No live metrics")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
         } else {
             emptyState
@@ -342,8 +361,7 @@ struct MaidCafeServerStatsWidgetView: View {
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
-                Image(systemName: "cpu")
-                    .foregroundStyle(.tint)
+                BrandIcon(size: 18)
                 Text("Server Stats")
                     .font(.subheadline.weight(.semibold))
             }
@@ -359,8 +377,7 @@ struct MaidCafeServerStatsWidgetView: View {
     private func errorState(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
-                Image(systemName: "cpu")
-                    .foregroundStyle(.tint)
+                BrandIcon(size: 18)
                 Text("Server Stats")
                     .font(.subheadline.weight(.semibold))
             }
@@ -372,51 +389,6 @@ struct MaidCafeServerStatsWidgetView: View {
             Spacer()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct CpuSparklineView: View {
-    let values: [Double]
-
-    var body: some View {
-        GeometryReader { geo in
-            let count = values.count
-            if count >= 2 {
-                let maxVal = max(values.max() ?? 100, 10)
-                let stepX = geo.size.width / CGFloat(count - 1)
-
-                let points: [CGPoint] = values.enumerated().map { idx, val in
-                    let x = CGFloat(idx) * stepX
-                    let normalized = max(0, min(1, val / maxVal))
-                    let y = geo.size.height * (1 - CGFloat(normalized))
-                    return CGPoint(x: x, y: y)
-                }
-
-                ZStack {
-                    Path { path in
-                        guard let first = points.first else { return }
-                        path.move(to: CGPoint(x: first.x, y: geo.size.height))
-                        for point in points {
-                            path.addLine(to: point)
-                        }
-                        if let last = points.last {
-                            path.addLine(to: CGPoint(x: last.x, y: geo.size.height))
-                        }
-                        path.closeSubpath()
-                    }
-                    .fill(Color.accentColor.opacity(0.15))
-
-                    Path { path in
-                        guard let first = points.first else { return }
-                        path.move(to: first)
-                        for point in points.dropFirst() {
-                            path.addLine(to: point)
-                        }
-                    }
-                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                }
-            }
-        }
     }
 }
 

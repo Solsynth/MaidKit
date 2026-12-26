@@ -26,6 +26,8 @@
 		AA2600020000000000000003 /* MaidCafeWidgetNetworking.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2600030000000000000003 /* MaidCafeWidgetNetworking.swift */; };
 		AA2600020000000000000004 /* MaidCafeFleetWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2600030000000000000004 /* MaidCafeFleetWidget.swift */; };
 		AA2600020000000000000005 /* MaidCafeServerStatsWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2600030000000000000005 /* MaidCafeServerStatsWidget.swift */; };
+		AA2600020000000000000007 /* MaidCafeWidgetBrand.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2600030000000000000009 /* MaidCafeWidgetBrand.swift */; };
+		AA2600020000000000000008 /* MaidCafeWidgetCharts.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA260003000000000000000A /* MaidCafeWidgetCharts.swift */; };
 		AA2600020000000000000006 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA2600030000000000000006 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -108,6 +110,8 @@
 		AA2600030000000000000006 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		AA2600030000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA2600030000000000000008 /* MaidKitWidgetExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MaidKitWidgetExtension.entitlements; sourceTree = "<group>"; };
+		AA2600030000000000000009 /* MaidCafeWidgetBrand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaidCafeWidgetBrand.swift; sourceTree = "<group>"; };
+		AA260003000000000000000A /* MaidCafeWidgetCharts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaidCafeWidgetCharts.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -228,6 +232,8 @@
 			children = (
 				AA2600030000000000000002 /* MaidKitWidgetExtensionBundle.swift */,
 				AA2600030000000000000003 /* MaidCafeWidgetNetworking.swift */,
+				AA2600030000000000000009 /* MaidCafeWidgetBrand.swift */,
+				AA260003000000000000000A /* MaidCafeWidgetCharts.swift */,
 				AA2600030000000000000004 /* MaidCafeFleetWidget.swift */,
 				AA2600030000000000000005 /* MaidCafeServerStatsWidget.swift */,
 				AA2600030000000000000006 /* Assets.xcassets */,
@@ -519,6 +525,8 @@
 			files = (
 				AA2600020000000000000002 /* MaidKitWidgetExtensionBundle.swift in Sources */,
 				AA2600020000000000000003 /* MaidCafeWidgetNetworking.swift in Sources */,
+				AA2600020000000000000007 /* MaidCafeWidgetBrand.swift in Sources */,
+				AA2600020000000000000008 /* MaidCafeWidgetCharts.swift in Sources */,
 				AA2600020000000000000004 /* MaidCafeFleetWidget.swift in Sources */,
 				AA2600020000000000000005 /* MaidCafeServerStatsWidget.swift in Sources */,
 			);
