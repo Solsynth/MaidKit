@@ -19,14 +19,12 @@ pluginManagement {
 
 plugins {
     id("dev.flutter.flutter-plugin-loader") version "1.0.0"
-    // CargoKit (used transitively by super_context_menu) still calls
-    // Project.exec(), which Gradle 9 removed. Stay on the latest AGP 8 release
-    // compatible with our plugins until CargoKit publishes a Gradle 9 update.
-    id("com.android.application") version "8.12.1" apply false
+    // Flutter 3.50 requires AGP >= 9.1.1, Gradle >= 9.3.1 and KGP >= 2.4.
+    id("com.android.application") version "9.1.1" apply false
     // START: FlutterFire Configuration
-    id("com.google.gms.google-services") version("4.4.4") apply false
+    id("com.google.gms.google-services") version("4.6.0") apply false
     // END: FlutterFire Configuration
-    id("org.jetbrains.kotlin.android") version "2.3.20" apply false
+    id("org.jetbrains.kotlin.android") version "2.4.0" apply false
 }
 
 include(":app")

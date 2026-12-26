@@ -18,7 +18,9 @@ if (keystorePropertiesFile.exists()) {
 
 android {
     namespace = "dev.solsynth.maid"
-    compileSdk = flutter.compileSdkVersion
+    // flutter_local_notifications 23.x pulls androidx.core 1.19+, which needs
+    // compileSdk 37 and AGP 9.1+.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

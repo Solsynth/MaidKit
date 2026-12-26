@@ -49,7 +49,7 @@ jobs:
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: 3.47.9
+          flutter-version: 3.50.4
           cache: true
       # Retry + HTTP/1.1: git deps clone from src.solsynth.dev behind
       # Cloudflare, which intermittently resets large pack transfers (curl 56).
@@ -219,7 +219,7 @@ jobs:
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: 3.47.9
+          flutter-version: 3.50.4
           cache: true
       # libghostty's native-assets hook compiles the pinned Ghostty source with
       # Zig (needs >= 0.16.0 per Ghostty 1.3.x build.zig.zon). v1 requested the
@@ -288,11 +288,11 @@ jobs:
       - name: Install Android build dependencies
         run: |
           yes | sdkmanager --licenses
-          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.13113456"
+          sdkmanager "platforms;android-36" "platforms;android-37.0" "build-tools;36.0.0" "ndk;29.0.13113456"
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: 3.47.9
+          flutter-version: 3.50.4
           cache: true
       # libghostty's native-assets hook compiles the pinned Ghostty source with
       # Zig (needs >= 0.16.0 per Ghostty 1.3.x build.zig.zon). v1 requested the
