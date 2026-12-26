@@ -464,14 +464,19 @@ void main() {
   test('tracks the shell directory reported through OSC 7', () async {
     final adapter = MaidTermSessionAdapter();
     addTearDown(adapter.dispose);
+    final directories = <String?>[];
+    final subscription = adapter.directoryChanges.listen(directories.add);
+    addTearDown(subscription.cancel);
 
     adapter.write(
       Uint8List.fromList(
         utf8.encode('\x1b]7;file:///tmp/project%20folder\x07'),
       ),
     );
+    await pumpEventQueue();
 
     expect(adapter.currentDirectory, '/tmp/project folder');
+    expect(directories, ['/tmp/project folder']);
   });
 
   test('terminal context menu includes open file management when provided', () {

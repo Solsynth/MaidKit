@@ -134,6 +134,7 @@ class FileManagementTabView extends ConsumerStatefulWidget {
     required this.tab,
     this.requestedPath,
     this.requestedPathVersion,
+    this.onUserRemoteNavigation,
     @visibleForTesting this.fileClientFactory,
     super.key,
   });
@@ -147,6 +148,13 @@ class FileManagementTabView extends ConsumerStatefulWidget {
   /// Monotonically increasing version paired with [requestedPath] so repeating
   /// a request for the same directory still navigates back to it.
   final int? requestedPathVersion;
+
+  /// Called when the user navigates the primary remote pane themselves
+  /// (opening a folder, path bar, history, favorites or keyboard open), so a
+  /// host such as the workspace sidebar can stop auto-following a terminal's
+  /// working directory. Programmatic [requestedPath] navigation does not call
+  /// it.
+  final VoidCallback? onUserRemoteNavigation;
 
   /// Optional test hook to supply a fake [RemoteFileClient] without an SSH
   /// socket.
@@ -735,6 +743,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
 
   Future<void> _openRemote(SftpName entry) async {
     if (!entry.attr.isDirectory) return;
+    widget.onUserRemoteNavigation?.call();
     _pushRemoteHistory();
     setState(() {
       _remotePath = _joinRemotePath(_remotePath, entry.filename);
@@ -743,6 +752,11 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       _focusedSide = _FileSide.remote;
     });
     await _refreshRemote();
+  }
+
+  Future<void> _userNavigateRemote(String path) {
+    widget.onUserRemoteNavigation?.call();
+    return _navigateRemote(path);
   }
 
   Future<void> _navigateRemote(String path) async {
@@ -777,6 +791,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
 
   Future<void> _goUpRemote() async {
     if (_remotePath == '/') return;
+    widget.onUserRemoteNavigation?.call();
     final parent = _parentRemotePath(_remotePath);
     setState(() {
       _remotePath = parent;
@@ -819,6 +834,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
   }
 
   void _navigateRemoteHistory(String path) {
+    widget.onUserRemoteNavigation?.call();
     setState(() {
       _focusedSide = _FileSide.remote;
       _remotePath = path;
@@ -3186,7 +3202,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       if (side == _FileSide.left) {
         _openLeftRemotePath(entry.path);
       } else {
-        unawaited(_navigateRemote(entry.path));
+        unawaited(_userNavigateRemote(entry.path));
       }
       return;
     }
@@ -3404,7 +3420,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
           _endPathEdit(_FileSide.remote);
           _requestShortcutFocus();
         },
-        onNavigate: _navigateRemote,
+        onNavigate: _userNavigateRemote,
       ),
       onCopyPath: _copyRemotePath,
       onOpenTerminal: _openTerminalHere,
@@ -3813,7 +3829,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
   }
 
   Future<void> _navigateFavorite(String path) async {
-    await _navigateRemote(path);
+    await _userNavigateRemote(path);
   }
 
   Widget _favoritePathsPanel() {

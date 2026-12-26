@@ -98,6 +98,14 @@ class TerminalWorkingDirectoryTracker {
   }
 }
 
+/// Capability for renderers that report OSC 7 working-directory changes as
+/// they happen, so UI can follow the shell's directory without polling.
+abstract interface class TerminalDirectoryChanges {
+  /// Emits the decoded working directory (or null when unreported) whenever
+  /// the renderer sees a new OSC 7 sequence.
+  Stream<String?> get directoryChanges;
+}
+
 /// Visibility of a workspace tab, shared by all the panes in that tab.
 class TerminalViewportVisibility extends InheritedWidget {
   const TerminalViewportVisibility({

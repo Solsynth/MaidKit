@@ -66,7 +66,8 @@ class TerminalRendererFactory implements TerminalSessionAdapterFactory {
   );
 }
 
-class MaidTermSessionAdapter implements TerminalSessionAdapter {
+class MaidTermSessionAdapter
+    implements TerminalSessionAdapter, TerminalDirectoryChanges {
   MaidTermSessionAdapter({
     this.cursorAnimationEnabled = true,
     this.colorScheme = TerminalColorSchemes.defaultScheme,
@@ -93,6 +94,7 @@ class MaidTermSessionAdapter implements TerminalSessionAdapter {
     };
     _controller.onResize = _onResize;
     _controller.onNotification = _handleNotification;
+    _controller.onPwdChanged = _onPwdChanged;
     if (selectToCopyEnabled) {
       _controller.addListener(_onSelectionMaybeChanged);
     }
@@ -143,6 +145,8 @@ class MaidTermSessionAdapter implements TerminalSessionAdapter {
   final _outgoingBytes = StreamController<Uint8List>.broadcast();
   final _screenTitles = TerminalScreenTitleRewriter();
   final _resizeEvents = StreamController<TerminalResize>.broadcast();
+  final _directoryChanges = StreamController<String?>.broadcast();
+  String? _directory;
   final _matches = <_MaidTermMatch>[];
   final _activity = TerminalActivityTracker();
   StreamSubscription<SudoPromptReason?>? _sudoSub;
@@ -184,6 +188,9 @@ class MaidTermSessionAdapter implements TerminalSessionAdapter {
   @override
   String? get currentDirectory =>
       TerminalWorkingDirectoryTracker.decode(_controller.pwd);
+
+  @override
+  Stream<String?> get directoryChanges => _directoryChanges.stream;
 
   @override
   int get bufferRows => _disposed ? 0 : _controller.totalRows;
@@ -309,6 +316,14 @@ class MaidTermSessionAdapter implements TerminalSessionAdapter {
   /// callers that need to send a non-text terminal key programmatically.
   void sendKey(maidterm.Key key) {
     if (!_disposed) _controller.sendKey(key);
+  }
+
+  void _onPwdChanged() {
+    if (_disposed) return;
+    final directory = TerminalWorkingDirectoryTracker.decode(_controller.pwd);
+    if (_directory == directory) return;
+    _directory = directory;
+    if (!_directoryChanges.isClosed) _directoryChanges.add(directory);
   }
 
   void _onResize(int columns, int rows, int pixelWidth, int pixelHeight) {
@@ -769,6 +784,7 @@ class MaidTermSessionAdapter implements TerminalSessionAdapter {
     _scrollController.dispose();
     await _outgoingBytes.close();
     await _resizeEvents.close();
+    await _directoryChanges.close();
     await _activity.dispose();
   }
 }

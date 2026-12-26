@@ -72,7 +72,8 @@ class TerminalRendererFactory implements TerminalSessionAdapterFactory {
   );
 }
 
-class Xterm3SessionAdapter implements TerminalSessionAdapter {
+class Xterm3SessionAdapter
+    implements TerminalSessionAdapter, TerminalDirectoryChanges {
   Xterm3SessionAdapter({
     bool cursorAnimationEnabled = true,
     this.colorScheme = TerminalColorSchemes.defaultScheme,
@@ -133,6 +134,7 @@ class Xterm3SessionAdapter implements TerminalSessionAdapter {
 
   final _outgoingBytes = StreamController<Uint8List>.broadcast();
   final _resizeEvents = StreamController<TerminalResize>.broadcast();
+  final _directoryChanges = StreamController<String?>.broadcast();
   final _activity = TerminalActivityTracker();
   final _screenTitles = TerminalScreenTitleRewriter();
   final _decoder = _Utf8ByteDecoder();
@@ -176,6 +178,9 @@ class Xterm3SessionAdapter implements TerminalSessionAdapter {
 
   @override
   String? get currentDirectory => _directory;
+
+  @override
+  Stream<String?> get directoryChanges => _directoryChanges.stream;
 
   @override
   int get bufferRows => _disposed ? 0 : _terminal.buffer.lines.length;
@@ -367,6 +372,7 @@ class Xterm3SessionAdapter implements TerminalSessionAdapter {
     _terminal.dispose();
     await _outgoingBytes.close();
     await _resizeEvents.close();
+    await _directoryChanges.close();
     await _activity.dispose();
   }
 
@@ -470,7 +476,10 @@ class Xterm3SessionAdapter implements TerminalSessionAdapter {
   }
 
   void _onCurrentDirectory(String uri) {
-    _directory = TerminalWorkingDirectoryTracker.decode(uri);
+    final directory = TerminalWorkingDirectoryTracker.decode(uri);
+    if (_directory == directory) return;
+    _directory = directory;
+    if (!_directoryChanges.isClosed) _directoryChanges.add(directory);
   }
 
   void _onTerminalChanged() {

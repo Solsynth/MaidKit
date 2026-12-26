@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -13,6 +15,7 @@ import 'file_management_tab.dart';
 import 'server_connection_actions.dart';
 import 'server_models.dart';
 import 'server_providers.dart';
+import 'terminal_session_adapter.dart';
 import 'terminal_tabs_provider.dart';
 
 /// Width below which the workspace hides the sidebar instead of squeezing the
@@ -94,8 +97,6 @@ final workspaceSidebarProvider =
 
 class WorkspaceSidebarNotifier extends Notifier<WorkspaceSidebarState> {
   int? _lastFollowServerId;
-  bool _autoOpened = false;
-  bool _dismissedByUser = false;
   int _navigationSeq = 0;
 
   /// The most recent terminal server the follow mode saw, kept while the
@@ -113,30 +114,16 @@ class WorkspaceSidebarNotifier extends Notifier<WorkspaceSidebarState> {
             .whereType<int>()
             .firstOrNull;
     if (initial != null) _lastFollowServerId = initial;
-    _autoOpened = activeTerminalServerId != null;
-    _dismissedByUser = false;
 
+    // The sidebar opens only when the user asks for it; following a terminal
+    // only remembers its host for the next manual open.
     ref.listen<int?>(followedTerminalServerIdProvider, (_, next) {
-      if (next != null) {
-        _lastFollowServerId = next;
-        if (!state.visible && !_dismissedByUser) {
-          _autoOpened = true;
-          state = state.copyWith(visible: true);
-        }
-      } else if (state.visible &&
-          _autoOpened &&
-          state.section == WorkspaceSidebarSection.files &&
-          state.transferMode == FileTransferServerMode.follow) {
-        _autoOpened = false;
-        state = state.copyWith(visible: false);
-      }
+      if (next != null) _lastFollowServerId = next;
     });
-    return WorkspaceSidebarState(visible: activeTerminalServerId != null);
+    return const WorkspaceSidebarState();
   }
 
   void setVisible(bool value) {
-    _autoOpened = false;
-    _dismissedByUser = !value;
     if (state.visible == value) return;
     state = state.copyWith(visible: value);
   }
@@ -144,17 +131,11 @@ class WorkspaceSidebarNotifier extends Notifier<WorkspaceSidebarState> {
   void toggleVisible() => setVisible(!state.visible);
 
   void setSection(WorkspaceSidebarSection section) {
-    if (section == WorkspaceSidebarSection.agent) {
-      _autoOpened = false;
-    }
     if (state.section == section) return;
     state = state.copyWith(section: section);
   }
 
   void setTransferMode(FileTransferServerMode mode) {
-    if (mode == FileTransferServerMode.fixed) {
-      _autoOpened = false;
-    }
     if (state.transferMode == mode) return;
     state = state.copyWith(transferMode: mode);
   }
@@ -184,8 +165,6 @@ class WorkspaceSidebarNotifier extends Notifier<WorkspaceSidebarState> {
   /// navigating its file browser to [path] (such as a terminal's current
   /// working directory).
   void openFilesForServer(int serverId, {String? path}) {
-    _dismissedByUser = false;
-    _autoOpened = false;
     _lastFollowServerId = serverId;
     final trimmedPath = path?.trim();
     final request = (trimmedPath != null && trimmedPath.isNotEmpty)
@@ -206,16 +185,21 @@ class WorkspaceSidebarNotifier extends Notifier<WorkspaceSidebarState> {
   }
 }
 
-/// The server a terminal tab is showing, or null for a non-terminal tab.
-int? terminalServerIdForWorkspaceTab(WorkspaceTab? tab) {
+/// The terminal tab a workspace tab is showing, or null for a non-terminal
+/// tab. The focused pane wins; otherwise the tab's first terminal answers.
+TerminalTab? terminalForWorkspaceTab(WorkspaceTab? tab) {
   if (tab == null) return null;
   final focused = tab.focusedPane?.tab;
-  if (focused is TerminalTab) return focused.serverId;
+  if (focused is TerminalTab) return focused;
   for (final content in tab.tabs) {
-    if (content is TerminalTab) return content.serverId;
+    if (content is TerminalTab) return content;
   }
   return null;
 }
+
+/// The server a terminal tab is showing, or null for a non-terminal tab.
+int? terminalServerIdForWorkspaceTab(WorkspaceTab? tab) =>
+    terminalForWorkspaceTab(tab)?.serverId;
 
 /// The terminal server the sidebar follows in auto-follow mode.
 ///
@@ -225,6 +209,43 @@ final followedTerminalServerIdProvider = Provider<int?>((ref) {
   final state = ref.watch(terminalTabsProvider);
   return terminalServerIdForWorkspaceTab(state.selectedTab);
 });
+
+/// The terminal whose working directory the sidebar follows.
+final _activeWorkspaceTerminalProvider = Provider<TerminalTab?>((ref) {
+  final state = ref.watch(terminalTabsProvider);
+  return terminalForWorkspaceTab(state.selectedTab);
+});
+
+/// The working directory of the selected tab's active terminal, updated as
+/// the shell reports new OSC 7 directories.
+final followedTerminalDirectoryProvider =
+    NotifierProvider<FollowedTerminalDirectoryNotifier, String?>(
+      FollowedTerminalDirectoryNotifier.new,
+    );
+
+class FollowedTerminalDirectoryNotifier extends Notifier<String?> {
+  StreamSubscription<String?>? _subscription;
+
+  @override
+  String? build() {
+    _subscription?.cancel();
+    _subscription = null;
+    final terminal = ref.watch(_activeWorkspaceTerminalProvider)?.terminal;
+    if (terminal case final TerminalDirectoryChanges source) {
+      final subscription = source.directoryChanges.listen((directory) {
+        state = _normalize(directory);
+      });
+      _subscription = subscription;
+      ref.onDispose(subscription.cancel);
+    }
+    return _normalize(terminal?.currentDirectory);
+  }
+
+  static String? _normalize(String? path) {
+    final trimmed = path?.trim();
+    return trimmed == null || trimmed.isEmpty ? null : trimmed;
+  }
+}
 
 /// The workspace's persistent sidebar, shared by every tab.
 ///
@@ -256,9 +277,9 @@ class _WorkspaceSidebarState extends ConsumerState<WorkspaceSidebar> {
     final notifier = ref.read(workspaceSidebarProvider.notifier);
     final servers =
         ref.watch(serversProvider).asData?.value ?? const <Server>[];
-    final followedId =
-        ref.watch(followedTerminalServerIdProvider) ??
-        notifier.lastFollowServerId;
+    final activeTerminalServerId = ref.watch(followedTerminalServerIdProvider);
+    final followedId = activeTerminalServerId ?? notifier.lastFollowServerId;
+    final followedDirectory = ref.watch(followedTerminalDirectoryProvider);
     _visited.add(state.section);
 
     final transferServerId = switch (state.transferMode) {
@@ -271,6 +292,17 @@ class _WorkspaceSidebarState extends ConsumerState<WorkspaceSidebar> {
     final followedServer = servers
         .where((server) => server.id == followedId)
         .firstOrNull;
+    // Only drive the browser while the sidebar is actually on screen in
+    // follow mode for an active terminal; opening the sidebar later catches
+    // up to the latest directory.
+    final followedPath =
+        state.visible &&
+            state.section == WorkspaceSidebarSection.files &&
+            state.transferMode == FileTransferServerMode.follow &&
+            activeTerminalServerId != null &&
+            activeTerminalServerId == transferServer?.id
+        ? followedDirectory
+        : null;
 
     final sheetColor = scheme.surfaceContainerLow;
     return SizedBox(
@@ -357,6 +389,7 @@ class _WorkspaceSidebarState extends ConsumerState<WorkspaceSidebar> {
                                     followedId: followedId,
                                     followedServer: followedServer,
                                     transferServer: transferServer,
+                                    followedPath: followedPath,
                                   ),
                                 WorkspaceSidebarSection.agent =>
                                   const _SidebarAgentSection(),
@@ -447,6 +480,7 @@ class _SidebarFilesSection extends StatelessWidget {
     required this.followedId,
     required this.followedServer,
     required this.transferServer,
+    required this.followedPath,
   });
 
   final WorkspaceSidebarState state;
@@ -455,6 +489,7 @@ class _SidebarFilesSection extends StatelessWidget {
   final int? followedId;
   final Server? followedServer;
   final Server? transferServer;
+  final String? followedPath;
 
   @override
   Widget build(BuildContext context) {
@@ -505,6 +540,7 @@ class _SidebarFilesSection extends StatelessWidget {
                   server: server,
                   requestedPath: navRequest?.path,
                   requestedPathVersion: navRequest?.id,
+                  followedPath: followedPath,
                 ),
         ),
       ],
@@ -729,11 +765,16 @@ class _SidebarFileBrowser extends ConsumerStatefulWidget {
     required this.server,
     this.requestedPath,
     this.requestedPathVersion,
+    this.followedPath,
   });
 
   final Server server;
   final String? requestedPath;
   final int? requestedPathVersion;
+
+  /// Working directory of the active terminal when this browser should follow
+  /// it, or null when not following.
+  final String? followedPath;
 
   @override
   ConsumerState<_SidebarFileBrowser> createState() =>
@@ -742,6 +783,57 @@ class _SidebarFileBrowser extends ConsumerStatefulWidget {
 
 class _SidebarFileBrowserState extends ConsumerState<_SidebarFileBrowser> {
   var _connecting = false;
+  var _followOverridden = false;
+  String? _activePath;
+  String? _lastFollowedPath;
+  var _pathVersion = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _activePath =
+        _nonEmpty(widget.requestedPath) ?? _nonEmpty(widget.followedPath);
+    _lastFollowedPath = _nonEmpty(widget.followedPath);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SidebarFileBrowser oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final requestedPath = _nonEmpty(widget.requestedPath);
+    final explicitRequest =
+        requestedPath != null &&
+        (widget.requestedPathVersion != oldWidget.requestedPathVersion ||
+            requestedPath != _nonEmpty(oldWidget.requestedPath));
+    if (explicitRequest) {
+      // An explicit request (such as the terminal context menu) is a fresh
+      // user action, so following the terminal directory resumes from there.
+      _followOverridden = false;
+      _acceptPath(requestedPath);
+    }
+    final followedPath = _nonEmpty(widget.followedPath);
+    if (followedPath != null) {
+      if (!_followOverridden &&
+          followedPath != _lastFollowedPath &&
+          followedPath != _activePath) {
+        _acceptPath(followedPath);
+      }
+      _lastFollowedPath = followedPath;
+    }
+  }
+
+  void _acceptPath(String path) {
+    _activePath = path;
+    _pathVersion++;
+  }
+
+  void _handleUserRemoteNavigation() {
+    _followOverridden = true;
+  }
+
+  static String? _nonEmpty(String? path) {
+    final trimmed = path?.trim();
+    return trimmed == null || trimmed.isEmpty ? null : trimmed;
+  }
 
   Future<void> _connect() async {
     if (_connecting) return;
@@ -791,14 +883,15 @@ class _SidebarFileBrowserState extends ConsumerState<_SidebarFileBrowser> {
       id: 'sidebar-files-${server.id}',
       serverId: server.id,
       serverName: server.name,
-      initialPath: widget.requestedPath,
+      initialPath: _activePath,
     );
     return ClipRect(
       child: FileManagementTabView(
         key: ValueKey('sidebar-files-view-${server.id}'),
         tab: tab,
-        requestedPath: widget.requestedPath,
-        requestedPathVersion: widget.requestedPathVersion,
+        requestedPath: _activePath,
+        requestedPathVersion: _pathVersion,
+        onUserRemoteNavigation: _handleUserRemoteNavigation,
       ),
     );
   }

@@ -31,11 +31,21 @@ class _StubConnectionManager extends SshConnectionManager {
   _StubConnectionManager() : super(() => throw UnimplementedError());
 }
 
-class _FakeTerminalAdapter implements TerminalSessionAdapter {
+class _FakeTerminalAdapter
+    implements TerminalSessionAdapter, TerminalDirectoryChanges {
   _FakeTerminalAdapter({this.cwd});
 
   String? cwd;
   VoidCallback? lastOpenFileManagement;
+  final _directoryChanges = StreamController<String?>.broadcast();
+
+  @override
+  Stream<String?> get directoryChanges => _directoryChanges.stream;
+
+  void setCwd(String? directory) {
+    cwd = directory;
+    _directoryChanges.add(directory);
+  }
 
   @override
   Stream<Uint8List> get outgoingBytes => const Stream.empty();
@@ -237,7 +247,7 @@ void main() {
   }
 
   testWidgets(
-    'starts collapsed on dashboard, auto-opens for terminals, and auto-collapses back',
+    'starts collapsed, stays collapsed for terminals, and follows the active host when opened',
     (tester) async {
       final first = _server(1, 'Alpha');
       final second = _server(2, 'Beta');
@@ -257,7 +267,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Auto-opens when a terminal tab becomes active and follows its host.
+      // A terminal becoming active does not expand the sidebar on its own.
+      expect(container.read(workspaceSidebarProvider).visible, isFalse);
+      expect(
+        find.text('sidebarFileFollowing'.tr(args: ['Alpha'])),
+        findsNothing,
+      );
+
+      // Requesting it opens on the active terminal's host.
+      await tester.tap(find.byTooltip('sidebarShow'.tr()));
+      await tester.pumpAndSettle();
       expect(container.read(workspaceSidebarProvider).visible, isTrue);
       expect(
         find.text('sidebarFileFollowing'.tr(args: ['Alpha'])),
@@ -281,21 +300,44 @@ void main() {
         findsOneWidget,
       );
 
-      // Switching back to dashboard auto-collapses an auto-opened sidebar,
-      // while remembering the last followed host when reopened manually.
+      // A manually opened sidebar stays open on non-terminal tabs and keeps
+      // remembering the last followed host.
       notifier.selectTab(dashboard.id);
       await tester.pumpAndSettle();
-      expect(container.read(workspaceSidebarProvider).visible, isFalse);
-      expect(find.text('sidebarFiles'.tr()), findsNothing);
-
-      await tester.tap(find.byTooltip('sidebarShow'.tr()));
-      await tester.pumpAndSettle();
+      expect(container.read(workspaceSidebarProvider).visible, isTrue);
       expect(
         find.text('sidebarFileFollowing'.tr(args: ['Beta'])),
         findsOneWidget,
       );
+
+      await tester.tap(find.byTooltip('sidebarHide'.tr()));
+      await tester.pumpAndSettle();
+      expect(container.read(workspaceSidebarProvider).visible, isFalse);
     },
   );
+
+  testWidgets('follows the active terminal working directory', (tester) async {
+    final server = _server(1, 'Alpha');
+    final adapter = _FakeTerminalAdapter(cwd: '/srv/app');
+    final container = await pumpWorkspace(tester, servers: [server]);
+    final notifier = container.read(terminalTabsProvider.notifier);
+    final dashboard = _tab('dashboard', const DashboardTab());
+    final alpha = _tab('alpha-tab', _terminalTab(1, 'Alpha', adapter: adapter));
+    notifier.state = TerminalTabsState(
+      tabs: [dashboard, alpha],
+      selectedTabId: alpha.id,
+    );
+    await tester.pump();
+    expect(container.read(followedTerminalDirectoryProvider), '/srv/app');
+
+    adapter.setCwd('/srv/app/lib');
+    await tester.pump();
+    expect(container.read(followedTerminalDirectoryProvider), '/srv/app/lib');
+
+    notifier.selectTab(dashboard.id);
+    await tester.pump();
+    expect(container.read(followedTerminalDirectoryProvider), isNull);
+  });
 
   testWidgets('fixed mode pins a server independent of the terminal', (
     tester,
@@ -310,6 +352,9 @@ void main() {
       tabs: [dashboard, alpha],
       selectedTabId: alpha.id,
     );
+    await tester.pumpAndSettle();
+    expect(container.read(workspaceSidebarProvider).visible, isFalse);
+    await tester.tap(find.byTooltip('sidebarShow'.tr()));
     await tester.pumpAndSettle();
 
     // Pin the currently followed server via the compact pin toggle.
@@ -422,9 +467,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Dismiss the sidebar manually first.
-      await tester.tap(find.byTooltip('sidebarHide'.tr()));
-      await tester.pumpAndSettle();
+      // The sidebar stays closed for terminals until it is requested.
       expect(container.read(workspaceSidebarProvider).visible, isFalse);
 
       // Invoke the terminal context menu action.

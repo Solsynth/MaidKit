@@ -174,15 +174,23 @@ void main() {
     expect(lines.last, 'line 39');
   });
 
-  test('OSC 7 reports the shell working directory', () {
-    final adapter = createAdapter();
+  test(
+    'OSC 7 reports the shell working directory and notifies changes',
+    () async {
+      final adapter = createAdapter();
+      final directories = <String?>[];
+      final subscription = adapter.directoryChanges.listen(directories.add);
+      addTearDown(subscription.cancel);
 
-    adapter.write(
-      Uint8List.fromList(utf8.encode('\x1b]7;file:///srv/app\x07')),
-    );
+      adapter.write(
+        Uint8List.fromList(utf8.encode('\x1b]7;file:///srv/app\x07')),
+      );
+      await pumpEventQueue();
 
-    expect(adapter.currentDirectory, '/srv/app');
-  });
+      expect(adapter.currentDirectory, '/srv/app');
+      expect(directories, ['/srv/app']);
+    },
+  );
 
   test('a bound autofill stream drives the sudo hint reason', () async {
     final adapter = createAdapter();

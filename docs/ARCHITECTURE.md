@@ -149,18 +149,20 @@ The workspace sidebar (`servers/workspace_sidebar.dart`) stays mounted across
 every tab and hosts the tools that do not belong inside a terminal split. Its
 File transfer section reuses `FileManagementTabView` from
 `file_management_tab.dart`; it has two server modes — auto follow, which tracks
-the server of the selected tab's terminal (remembering the last host across
-non-terminal tabs), and fixed, which pins one server from a dropdown. The
-Agent section reuses `AgentPage`/`AgentChatView` with conversation history
-presented as a bottom sheet rather than a nested sidebar. The sidebar starts
-collapsed when no terminal is active, opens automatically when a terminal tab
-becomes active (unless dismissed by the user), animates smoothly as a
-dividerless Island card separated from the main pane by workspace canvas space,
-toggles from the universal tab bar button, stays mounted offstage so a chat or
-file browser keeps its state, and hides below 1024 logical pixels. A terminal's
-context menu retains *Open File Management*, which opens the sidebar to the
-terminal's server and navigates the file browser to the shell's current working
-directory.
+the server and working directory of the selected tab's active terminal
+(remembering the last host across non-terminal tabs), and fixed, which pins one
+server from a dropdown. Manual navigation in the sidebar browser (opening a
+folder, the path bar, history or favorites) stops the directory from following
+the terminal for that browser, while the server follow continues. The Agent
+section reuses `AgentPage`/`AgentChatView` with conversation history presented
+as a bottom sheet rather than a nested sidebar. The sidebar starts collapsed and
+opens only when the user asks for it (the universal tab bar toggle or a
+terminal's *Open File Management*), animates smoothly as a dividerless Island
+card separated from the main pane by workspace canvas space, stays mounted
+offstage so a chat or file browser keeps its state, and hides below 1024
+logical pixels. A terminal's context menu retains *Open File Management*, which
+opens the sidebar to the terminal's server and navigates the file browser to the
+shell's current working directory.
 
 The home dashboard (`canSplitTab`) never splits: it is the workspace's floor
 and fills the pane area it occupies. It is also the only tab that cannot be

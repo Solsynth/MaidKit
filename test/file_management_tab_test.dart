@@ -92,6 +92,7 @@ Future<void> _pumpFileManager(
   required _FakeRemoteFileClient client,
   String initialPath = '/home/dev',
   Size surfaceSize = const Size(1200, 720),
+  VoidCallback? onUserRemoteNavigation,
 }) async {
   tester.view.physicalSize = surfaceSize;
   tester.view.devicePixelRatio = 1.0;
@@ -111,6 +112,7 @@ Future<void> _pumpFileManager(
               serverName: 'prod-01',
               initialPath: initialPath,
             ),
+            onUserRemoteNavigation: onUserRemoteNavigation,
             fileClientFactory: (_) async => client,
           ),
         ),
@@ -205,6 +207,30 @@ void main() {
 
     expect(client.listedPaths.last, '/home');
     expect(find.text('dev'), findsOneWidget);
+  });
+
+  testWidgets('reports user navigation and not the initial listing', (
+    tester,
+  ) async {
+    final client = _FakeRemoteFileClient({
+      '/home/dev/projects': [_file('main.dart', size: 512)],
+      '/home': [_dir('dev')],
+    });
+    var userNavigations = 0;
+    await _pumpFileManager(
+      tester,
+      client: client,
+      initialPath: '/home/dev/projects',
+      onUserRemoteNavigation: () => userNavigations++,
+    );
+
+    expect(userNavigations, 0);
+
+    await tester.tap(find.text('home'));
+    await tester.pumpAndSettle();
+
+    expect(client.listedPaths.last, '/home');
+    expect(userNavigations, 1);
   });
 
   testWidgets('hidden files toggle shows and hides dotfiles', (tester) async {
