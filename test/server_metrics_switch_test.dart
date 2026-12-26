@@ -65,6 +65,7 @@ final _daemonSnapshot = MaidCafeServerStats(
   ),
   endpoint: 'http://build.example:8747',
   fetchedAt: DateTime(2026, 10, 7, 12),
+  transport: MaidCafeTransport.https,
 );
 
 void main() {

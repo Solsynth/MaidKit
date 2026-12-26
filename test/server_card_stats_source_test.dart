@@ -70,6 +70,7 @@ final _daemonSnapshot = MaidCafeServerStats(
   stats: _stats(load: 4.5),
   endpoint: 'http://build.example:8747',
   fetchedAt: DateTime(2026, 10, 7, 12),
+  transport: MaidCafeTransport.https,
 );
 
 SshSessionInfo _session(SessionStatus status, {Duration? latency}) =>
@@ -227,8 +228,35 @@ void main() {
     await tester.tap(find.text('Build host').first);
     await tester.pumpAndSettle();
 
-    expect(find.text('serversStatsSourceDaemon'.tr()), findsOneWidget);
+    expect(find.text('HTTPS'), findsOneWidget);
   });
+
+  for (final entry in const {
+    MaidCafeTransport.https: 'HTTPS',
+    MaidCafeTransport.httpsOverSsh: 'HTTPS over SSH',
+    MaidCafeTransport.grpc: 'gRPC',
+    MaidCafeTransport.grpcOverSsh: 'gRPC over SSH',
+  }.entries) {
+    testWidgets('the detail page labels "${entry.value}" as the transport', (
+      tester,
+    ) async {
+      await pumpDashboard(
+        tester,
+        daemonStats: {
+          1: MaidCafeServerStats(
+            stats: _daemonSnapshot.stats,
+            endpoint: _daemonSnapshot.endpoint,
+            fetchedAt: _daemonSnapshot.fetchedAt,
+            transport: entry.key,
+          ),
+        },
+      );
+      await tester.tap(find.text('Build host').first);
+      await tester.pumpAndSettle();
+
+      expect(find.text(entry.value), findsOneWidget);
+    });
+  }
 
   testWidgets('the detail page names the daemon even while a session is live', (
     tester,
@@ -252,6 +280,6 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
-    expect(find.text('serversStatsSourceDaemon'.tr()), findsOneWidget);
+    expect(find.text('HTTPS'), findsOneWidget);
   });
 }

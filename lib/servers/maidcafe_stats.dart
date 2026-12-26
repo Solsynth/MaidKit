@@ -6,6 +6,7 @@ import 'maidcafe_stream.dart';
 import 'server_models.dart';
 import 'server_repository.dart';
 import 'ssh_connection_manager.dart';
+export 'maidcafe_stream.dart' show MaidCafeTransport;
 export 'server_models.dart' show ServerMaidCafeRoute;
 
 /// One statistics snapshot read from a MaidCafe daemon.
@@ -14,6 +15,7 @@ class MaidCafeServerStats {
     required this.stats,
     required this.endpoint,
     required this.fetchedAt,
+    required this.transport,
   });
 
   /// The host figures, in the same shape the SSH collectors produce so every
@@ -26,6 +28,10 @@ class MaidCafeServerStats {
   final String endpoint;
 
   final DateTime fetchedAt;
+
+  /// The transport the numbers arrived over: which API the session settled
+  /// on and whether an SSH forward carried it.
+  final MaidCafeTransport transport;
 }
 
 /// Largest integer JavaScript represents exactly (2^53 - 1); keeps an absurd
@@ -521,6 +527,12 @@ class MaidCafeStatsCollector {
         stats: stats,
         endpoint: baseUrl,
         fetchedAt: DateTime.now(),
+        transport: switch ((route.session.usesGrpc, forward)) {
+          (true, true) => MaidCafeTransport.grpcOverSsh,
+          (true, false) => MaidCafeTransport.grpc,
+          (false, true) => MaidCafeTransport.httpsOverSsh,
+          (false, false) => MaidCafeTransport.https,
+        },
       );
     } catch (error) {
       maidCafeLog(

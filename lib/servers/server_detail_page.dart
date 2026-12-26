@@ -550,7 +550,14 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage>
           : null,
       systemInfo: metricsEnabled ? session?.systemInfo : null,
       statsSourceLabel: daemonStats != null
-          ? 'serversStatsSourceDaemon'.tr()
+          ? switch (daemonStats.transport) {
+              MaidCafeTransport.https => 'maidCafeTransportHttps'.tr(),
+              MaidCafeTransport.httpsOverSsh =>
+                'maidCafeTransportHttpsOverSsh'.tr(),
+              MaidCafeTransport.grpc => 'maidCafeTransportGrpc'.tr(),
+              MaidCafeTransport.grpcOverSsh =>
+                'maidCafeTransportGrpcOverSsh'.tr(),
+            }
           : null,
       processes: _processes,
       runtimes: _runtimeSnapshot,

@@ -1212,6 +1212,11 @@ Map<String, dynamic> maidCafeFirewallActionBody(
   };
 }
 
+/// How a daemon session talked to the daemon: the API it settled on (gRPC
+/// when the probe succeeded, the HTTP API otherwise) and whether an SSH port
+/// forward carried it.
+enum MaidCafeTransport { https, httpsOverSsh, grpc, grpcOverSsh }
+
 class MaidCafeStreamSession {
   MaidCafeStreamSession._(
     this._manager,

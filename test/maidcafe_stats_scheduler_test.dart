@@ -26,6 +26,7 @@ MaidCafeServerStats _snapshot() => MaidCafeServerStats(
   stats: parseMaidCafeServerStats(const {'uptime_seconds': 60})!,
   endpoint: 'https://c01.example',
   fetchedAt: DateTime.now(),
+  transport: MaidCafeTransport.https,
 );
 
 void main() {
