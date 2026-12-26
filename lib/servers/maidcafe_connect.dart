@@ -276,6 +276,7 @@ class MaidCafeServerConnectorImpl implements MaidCafeServerConnector {
           logsInterval: access.logsInterval ?? '30s',
           requestTimeout: access.requestTimeout ?? '10s',
           scriptTimeout: access.scriptTimeout ?? '30s',
+          slowOpTimeout: access.slowOpTimeout ?? '30m',
           maxBodyBytes: access.maxBodyBytes ?? 65536,
           maxConcurrentRuns: access.maxConcurrentRuns ?? 4,
           actions: access.actions,

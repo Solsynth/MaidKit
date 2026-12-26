@@ -435,6 +435,7 @@ class MaidCafeDaemonAccess {
     this.logsInterval,
     this.requestTimeout,
     this.scriptTimeout,
+    this.slowOpTimeout,
     this.maxBodyBytes,
     this.maxConcurrentRuns,
     this.actions = const [],
@@ -477,6 +478,7 @@ class MaidCafeDaemonAccess {
   final String? logsInterval;
   final String? requestTimeout;
   final String? scriptTimeout;
+  final String? slowOpTimeout;
   final int? maxBodyBytes;
   final int? maxConcurrentRuns;
   final List<MaidCafeActionDefinition> actions;
@@ -739,6 +741,7 @@ MaidCafeDaemonAccess _maidCafeAccessFromParts({
     logsInterval: _configValue(config, 'logsInterval'),
     requestTimeout: _configValue(config, 'requestTimeout'),
     scriptTimeout: _configValue(config, 'scriptTimeout'),
+    slowOpTimeout: _configValue(config, 'slowOpTimeout'),
     maxBodyBytes: int.tryParse(_configValue(config, 'maxBodyBytes') ?? ''),
     maxConcurrentRuns: int.tryParse(
       _configValue(config, 'maxConcurrentRuns') ?? '',

@@ -358,6 +358,16 @@ class _MaidCafeConfigEditorState extends State<MaidCafeConfigEditor> {
                       onChanged: (v) => _draft.scriptTimeout = v.trim(),
                     ),
                     _textField(
+                      keyName: 'slowOpTimeout',
+                      controller: _controller(
+                        'slowOpTimeout',
+                        _draft.slowOpTimeout,
+                      ),
+                      label: 'maidCafeSlowOpTimeout'.tr(),
+                      helper: 'maidCafeSlowOpTimeoutHint'.tr(),
+                      onChanged: (v) => _draft.slowOpTimeout = v.trim(),
+                    ),
+                    _textField(
                       keyName: 'maxBodyBytes',
                       controller: _controller(
                         'maxBodyBytes',

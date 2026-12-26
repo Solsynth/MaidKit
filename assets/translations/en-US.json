@@ -1253,6 +1253,8 @@
   "maidCafeSaveConfiguration": "Saving MaidCafe configuration",
   "maidCafeSaveConfigurationSuccess": "MaidCafe configuration saved and the SSH stream restarted.",
   "maidCafeScriptTimeout": "Script timeout",
+  "maidCafeSlowOpTimeout": "Slow operation timeout",
+  "maidCafeSlowOpTimeoutHint": "Minimum time bound for image pulls and stack updates; a larger script timeout wins, and 0 uses the default (30m).",
   "maidCafeSelectChannel": "Select download channel",
   "maidCafeSelectChannelHint": "Choose the MaidCafe channel to download and install.",
   "maidCafeSelfHostedPushHint": "Self-hosted MaidCafe clouds cannot deliver push notifications. And some features are unavailable. Subscriptions are only available when you use Solsynth hosted MaidCafe Cloud.",

@@ -31,6 +31,7 @@ managedComposes = ["app"]
 runtimes = ["go", "node"]
 watchedProcesses = ["nginx"]
 processesLimit = 80
+slowOpTimeout = "45m"
 maxBodyBytes = 131072
 maxConcurrentRuns = 8
 
@@ -108,6 +109,7 @@ firewall = true
       expect(config.managedContainers, ['web']);
       expect(config.runtimes, ['go', 'node']);
       expect(config.processesLimit, 80);
+      expect(config.slowOpTimeout, '45m');
       expect(config.maxConcurrentRuns, 8);
       expect(config.modules.enabled, ['metrics', 'agent']);
       expect(config.modules.disabled, ['stream']);
@@ -149,6 +151,7 @@ firewall = true
       expect(config.transport, 'http');
       expect(config.listenHost, '127.0.0.1');
       expect(config.port, 8747);
+      expect(config.slowOpTimeout, '30m');
       expect(config.runtimes, contains('java'));
       expect(config.terminal.enabled, isFalse);
       expect(config.files.roots, isEmpty);
@@ -266,6 +269,7 @@ value = "keep-section"
       // And the result parses back as a valid full config.
       final reparsed = MaidCafeDaemonConfig.parse(patched);
       expect(reparsed.id, 'host-updated');
+      expect(reparsed.slowOpTimeout, '30m');
       expect(reparsed.modules.enabled, ['metrics', 'agent']);
       expect(reparsed.files.maxReadBytes, 4096);
       expect(reparsed.agent.enabled, isTrue);

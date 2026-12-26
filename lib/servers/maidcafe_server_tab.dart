@@ -167,6 +167,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
   late final TextEditingController _logsIntervalController;
   late final TextEditingController _requestTimeoutController;
   late final TextEditingController _scriptTimeoutController;
+  late final TextEditingController _slowOpTimeoutController;
   late final TextEditingController _maxBodyBytesController;
   late final TextEditingController _maxConcurrentRunsController;
   late final MaidCafeSessionRegistry _sessionRegistry;
@@ -259,6 +260,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
     _logsIntervalController = TextEditingController(text: '30s');
     _requestTimeoutController = TextEditingController(text: '10s');
     _scriptTimeoutController = TextEditingController(text: '30s');
+    _slowOpTimeoutController = TextEditingController(text: '30m');
     _maxBodyBytesController = TextEditingController(text: '65536');
     _maxConcurrentRunsController = TextEditingController(text: '4');
     if (widget.connected) {
@@ -302,6 +304,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
     _logsIntervalController.dispose();
     _requestTimeoutController.dispose();
     _scriptTimeoutController.dispose();
+    _slowOpTimeoutController.dispose();
     _maxBodyBytesController.dispose();
     _maxConcurrentRunsController.dispose();
     _autoRetry?.cancel();
@@ -406,6 +409,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
     setText(_logsIntervalController, config.logsInterval);
     setText(_requestTimeoutController, config.requestTimeout);
     setText(_scriptTimeoutController, config.scriptTimeout);
+    setText(_slowOpTimeoutController, config.slowOpTimeout);
     setText(_terminalSecretController, config.terminalSecret);
     if (config.terminalAllowedOrigins.isNotEmpty) {
       _terminalOriginsController.text = config.terminalAllowedOrigins.join(
@@ -457,6 +461,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
           logsInterval: config.logsInterval,
           requestTimeout: config.requestTimeout,
           scriptTimeout: config.scriptTimeout,
+          slowOpTimeout: config.slowOpTimeout,
           maxBodyBytes: config.maxBodyBytes,
           maxConcurrentRuns: config.maxConcurrentRuns,
           terminalSecret: config.terminalSecret,
@@ -889,6 +894,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
       logsInterval: _configText(_logsIntervalController, '30s'),
       requestTimeout: _configText(_requestTimeoutController, '10s'),
       scriptTimeout: _configText(_scriptTimeoutController, '30s'),
+      slowOpTimeout: _configText(_slowOpTimeoutController, '30m'),
       maxBodyBytes: _configInt(_maxBodyBytesController, 65536),
       maxConcurrentRuns: _configInt(_maxConcurrentRunsController, 4),
       actions: List.unmodifiable(_actions),
@@ -969,6 +975,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
         logsInterval: _configText(_logsIntervalController, '30s'),
         requestTimeout: _configText(_requestTimeoutController, '10s'),
         scriptTimeout: _configText(_scriptTimeoutController, '30s'),
+        slowOpTimeout: _configText(_slowOpTimeoutController, '30m'),
         maxBodyBytes: _configInt(_maxBodyBytesController, 65536),
         maxConcurrentRuns: _configInt(_maxConcurrentRunsController, 4),
         actions: List.unmodifiable(_actions),
@@ -1112,6 +1119,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
             logsInterval: _configText(_logsIntervalController, '30s'),
             requestTimeout: _configText(_requestTimeoutController, '10s'),
             scriptTimeout: _configText(_scriptTimeoutController, '30s'),
+            slowOpTimeout: _configText(_slowOpTimeoutController, '30m'),
             maxBodyBytes: _configInt(_maxBodyBytesController, 65536),
             maxConcurrentRuns: _configInt(_maxConcurrentRunsController, 4),
             terminalEnabled: _terminalEnabledKnown ? _terminalEnabled : null,
@@ -1227,6 +1235,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
             logsInterval: _configText(_logsIntervalController, '30s'),
             requestTimeout: _configText(_requestTimeoutController, '10s'),
             scriptTimeout: _configText(_scriptTimeoutController, '30s'),
+            slowOpTimeout: _configText(_slowOpTimeoutController, '30m'),
             maxBodyBytes: _configInt(_maxBodyBytesController, 65536),
             maxConcurrentRuns: _configInt(_maxConcurrentRunsController, 4),
             terminalEnabled: _terminalEnabledKnown ? _terminalEnabled : null,
@@ -2869,6 +2878,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
       _logsIntervalController.text = draft.logsInterval;
       _requestTimeoutController.text = draft.requestTimeout;
       _scriptTimeoutController.text = draft.scriptTimeout;
+      _slowOpTimeoutController.text = draft.slowOpTimeout;
       _maxBodyBytesController.text = '${draft.maxBodyBytes}';
       _maxConcurrentRunsController.text = '${draft.maxConcurrentRuns}';
       _terminalSecretController.text = draft.terminal.secret;

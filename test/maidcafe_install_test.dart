@@ -501,6 +501,7 @@ void main() {
     expect(patched, contains('secret = "webhook-secret"'));
     expect(patched, contains('# MaidKit-managed daemon'));
     expect(patched, contains('maxBodyBytes = 65536'));
+    expect(patched, contains('slowOpTimeout = "30m"'));
     expect(patched, contains('logsInterval = "0"'));
     // Legacy inline actions are migrated out; the fragment is deployed.
     expect(patched, isNot(contains('[[daemon.actions]]')));

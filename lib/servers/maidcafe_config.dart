@@ -395,6 +395,7 @@ class MaidCafeDaemonConfig {
     this.watchedProcessesFile = '/var/lib/maidcafe/watched-processes.json',
     this.requestTimeout = '10s',
     this.scriptTimeout = '30s',
+    this.slowOpTimeout = '30m',
     this.maxBodyBytes = 65536,
     this.maxConcurrentRuns = 4,
     this.logsUploadEnabled = false,
@@ -464,6 +465,7 @@ class MaidCafeDaemonConfig {
   String watchedProcessesFile;
   String requestTimeout;
   String scriptTimeout;
+  String slowOpTimeout;
   int maxBodyBytes;
   int maxConcurrentRuns;
   bool logsUploadEnabled;
@@ -519,6 +521,7 @@ class MaidCafeDaemonConfig {
     watchedProcessesFile: watchedProcessesFile,
     requestTimeout: requestTimeout,
     scriptTimeout: scriptTimeout,
+    slowOpTimeout: slowOpTimeout,
     maxBodyBytes: maxBodyBytes,
     maxConcurrentRuns: maxConcurrentRuns,
     logsUploadEnabled: logsUploadEnabled,
@@ -607,6 +610,7 @@ class MaidCafeDaemonConfig {
       ),
       requestTimeout: _str(daemon, 'requestTimeout', '10s'),
       scriptTimeout: _str(daemon, 'scriptTimeout', '30s'),
+      slowOpTimeout: _str(daemon, 'slowOpTimeout', '30m'),
       maxBodyBytes: _int(daemon, 'maxBodyBytes', 65536),
       maxConcurrentRuns: _int(daemon, 'maxConcurrentRuns', 4),
       logsUploadEnabled: _bool(daemon, 'logsUploadEnabled', false),
@@ -698,6 +702,7 @@ class MaidCafeDaemonConfig {
     String? logsInterval,
     String? requestTimeout,
     String? scriptTimeout,
+    String? slowOpTimeout,
     int? maxBodyBytes,
     int? maxConcurrentRuns,
     String? terminalSecret,
@@ -736,6 +741,9 @@ class MaidCafeDaemonConfig {
     }
     if (scriptTimeout != null && scriptTimeout.isNotEmpty) {
       config.scriptTimeout = scriptTimeout;
+    }
+    if (slowOpTimeout != null && slowOpTimeout.isNotEmpty) {
+      config.slowOpTimeout = slowOpTimeout;
     }
     if (maxBodyBytes != null) config.maxBodyBytes = maxBodyBytes;
     if (maxConcurrentRuns != null) {
@@ -783,6 +791,7 @@ class MaidCafeDaemonConfig {
       logsInterval: value('logsInterval') ?? '30s',
       requestTimeout: value('requestTimeout') ?? '10s',
       scriptTimeout: value('scriptTimeout') ?? '30s',
+      slowOpTimeout: value('slowOpTimeout') ?? '30m',
       maxBodyBytes: int.tryParse(value('maxBodyBytes') ?? '') ?? 65536,
       maxConcurrentRuns: int.tryParse(value('maxConcurrentRuns') ?? '') ?? 4,
       terminal: terminal,

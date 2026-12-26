@@ -1252,6 +1252,8 @@
   "maidCafeSaveConfiguration": "正在保存 MaidCafe 配置",
   "maidCafeSaveConfigurationSuccess": "MaidCafe 配置已保存，SSH 流已重启。",
   "maidCafeScriptTimeout": "脚本超时",
+  "maidCafeSlowOpTimeout": "长时操作超时",
+  "maidCafeSlowOpTimeoutHint": "镜像拉取和堆栈更新的最短时限；更大的脚本超时优先，0 使用默认值（30m）。",
   "maidCafeSelectChannel": "选择下载频道",
   "maidCafeSelectChannelHint": "选择要下载并安装的 MaidCafe 频道。",
   "maidCafeSelfHostedPushHint": "自建 MaidCafe 云无法推送通知。并且部分功能不可用。订阅权益只在 Solsynth 提供的 MaidCafe Cloud 提供。",

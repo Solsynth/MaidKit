@@ -471,6 +471,7 @@ Future<void> installMaidCafeApplication({
   String logsInterval = '30s',
   String requestTimeout = '10s',
   String scriptTimeout = '30s',
+  String slowOpTimeout = '30m',
   int maxBodyBytes = 65536,
   int maxConcurrentRuns = 4,
   bool updateOnly = false,
@@ -488,6 +489,7 @@ Future<void> installMaidCafeApplication({
   logsInterval: logsInterval,
   requestTimeout: requestTimeout,
   scriptTimeout: scriptTimeout,
+  slowOpTimeout: slowOpTimeout,
   maxBodyBytes: maxBodyBytes,
   maxConcurrentRuns: maxConcurrentRuns,
   actions: actions,
@@ -518,6 +520,7 @@ Future<void> _installMaidCafeDaemon({
   String logsInterval = '30s',
   String requestTimeout = '10s',
   String scriptTimeout = '30s',
+  String slowOpTimeout = '30m',
   int maxBodyBytes = 65536,
   int maxConcurrentRuns = 4,
   required String title,
@@ -614,6 +617,7 @@ Future<void> _installMaidCafeDaemon({
           logsInterval: logsInterval,
           requestTimeout: requestTimeout,
           scriptTimeout: scriptTimeout,
+          slowOpTimeout: slowOpTimeout,
           maxBodyBytes: maxBodyBytes,
           maxConcurrentRuns: maxConcurrentRuns,
           actions: actions,
@@ -696,6 +700,7 @@ String buildMaidCafeDaemonInstallScript({
   String logsInterval = '30s',
   String requestTimeout = '10s',
   String scriptTimeout = '30s',
+  String slowOpTimeout = '30m',
   int maxBodyBytes = 65536,
   int maxConcurrentRuns = 4,
   List<MaidCafeActionDefinition> actions = const [],
@@ -880,6 +885,7 @@ $restartHealth''';
         logsInterval: logsInterval,
         requestTimeout: requestTimeout,
         scriptTimeout: scriptTimeout,
+        slowOpTimeout: slowOpTimeout,
         maxBodyBytes: maxBodyBytes,
         maxConcurrentRuns: maxConcurrentRuns,
         fileRoots: fileRoots,
@@ -1177,6 +1183,7 @@ String buildMaidCafeDaemonConfigScript({
   String logsInterval = '30s',
   String requestTimeout = '10s',
   String scriptTimeout = '30s',
+  String slowOpTimeout = '30m',
   int maxBodyBytes = 65536,
   int maxConcurrentRuns = 4,
   List<MaidCafeActionDefinition> actions = const [],
@@ -1275,6 +1282,7 @@ systemctl reload maidcafe-daemon 2>/dev/null || systemctl restart maidcafe-daemo
       'logsInterval': _tomlString(logsInterval.trim()),
       'requestTimeout': _tomlString(requestTimeout.trim()),
       'scriptTimeout': _tomlString(scriptTimeout.trim()),
+      'slowOpTimeout': _tomlString(slowOpTimeout.trim()),
       'maxBodyBytes': '$maxBodyBytes',
       'maxConcurrentRuns': '$maxConcurrentRuns',
     },
@@ -1419,6 +1427,7 @@ String patchMaidCafeConfigFromModel({
       'watchedProcessesFile': _tomlString(config.watchedProcessesFile.trim()),
       'requestTimeout': _tomlString(config.requestTimeout.trim()),
       'scriptTimeout': _tomlString(config.scriptTimeout.trim()),
+      'slowOpTimeout': _tomlString(config.slowOpTimeout.trim()),
       'maxBodyBytes': '${config.maxBodyBytes}',
       'maxConcurrentRuns': '${config.maxConcurrentRuns}',
       'logsUploadEnabled': '${config.logsUploadEnabled}',
@@ -1753,6 +1762,7 @@ String _maidCafeConfig({
   String logsInterval = '30s',
   String requestTimeout = '10s',
   String scriptTimeout = '30s',
+  String slowOpTimeout = '30m',
   int maxBodyBytes = 65536,
   int maxConcurrentRuns = 4,
   String actionsDir = '/etc/maidcafe/actions',
@@ -1782,6 +1792,7 @@ $listenLine$metricsSecretLine cloudUrl = ${_tomlString(cloudUrl)}
  logsInterval = ${_tomlString(logsInterval)}
  requestTimeout = ${_tomlString(requestTimeout)}
  scriptTimeout = ${_tomlString(scriptTimeout)}
+ slowOpTimeout = ${_tomlString(slowOpTimeout)}
  maxBodyBytes = $maxBodyBytes
  maxConcurrentRuns = $maxConcurrentRuns
  actionsDir = ${_tomlString(actionsDir)}

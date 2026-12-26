@@ -1217,6 +1217,8 @@
   "maidCafeSaveConfiguration": "正在儲存 MaidCafe 設定",
   "maidCafeSaveConfigurationSuccess": "MaidCafe 設定已儲存，SSH 串流已重新連線。",
   "maidCafeScriptTimeout": "腳本逾時",
+  "maidCafeSlowOpTimeout": "長時操作逾時",
+  "maidCafeSlowOpTimeoutHint": "映像拉取與堆疊更新的最短時限；更大的腳本逾時優先，0 使用預設值（30m）。",
   "maidCafeSelectChannel": "選擇下載頻道",
   "maidCafeSelectChannelHint": "選擇要下載並安裝的 MaidCafe 頻道。",
   "maidCafeSelfHostedPushHint": "自建 MaidCafe 雲無法推送通知。並且部分功能不可用。訂閱權益只在 Solsynth 提供的 MaidCafe Cloud 提供。",

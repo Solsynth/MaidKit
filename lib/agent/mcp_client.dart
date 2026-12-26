@@ -145,7 +145,9 @@ class McpClient {
 
   static const Duration initializeTimeout = Duration(seconds: 15);
   static const Duration listToolsTimeout = Duration(seconds: 30);
-  static const Duration callToolTimeout = Duration(minutes: 3);
+  // Long tools (image pulls, stack updates) can outlast a few minutes; the
+  // timeout still bounds a server that never answers.
+  static const Duration callToolTimeout = Duration(minutes: 30);
 
   final McpTransport _transport;
   final String _serverName;
