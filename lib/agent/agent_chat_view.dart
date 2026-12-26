@@ -40,7 +40,6 @@ import 'agent_run_policy.dart';
 import 'agent_secret_middleware.dart';
 import 'agent_timeline.dart';
 import 'conversation_store.dart';
-import 'maidagent/maidagent_models.dart';
 import 'personality_service.dart';
 import 'token_counter.dart';
 import 'ssh_agent_service.dart';
@@ -2342,7 +2341,7 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
       );
     }
 
-    final events = <MaidAgentEvent>[];
+    final events = <AgentTimelineEvent>[];
     final messagesById = <String, _AgentMessage>{};
     for (var index = 0; index < _messages.length; index++) {
       final message = _messages[index];
@@ -2356,7 +2355,7 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
         _setScrollToBottomVisibility(notification.metrics);
         return false;
       },
-      child: MaidAgentTimeline(
+      child: AgentTimeline(
         key: ValueKey('agent-chat-timeline-$_conversationEpoch'),
         events: events,
         isRunning: showThinking,
@@ -2378,7 +2377,7 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
             ),
         ],
         eventOverrideBuilder: (context, event) {
-          if (!event.streaming || event.kind != MaidAgentEventKind.tool) {
+          if (!event.streaming || event.kind != AgentTimelineEventKind.tool) {
             return null;
           }
           final message = messagesById[event.id];
@@ -2416,20 +2415,20 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
 
   /// Projects one built-in assistant message onto the shared timeline event
   /// model, so both agent surfaces render the same animated activity stream.
-  MaidAgentEvent _timelineEvent(int index, _AgentMessage message) {
+  AgentTimelineEvent _timelineEvent(int index, _AgentMessage message) {
     final id = 'msg-$index';
     switch (message.kind) {
       case _MessageKind.user:
-        return MaidAgentEvent(
+        return AgentTimelineEvent(
           id: id,
-          kind: MaidAgentEventKind.message,
+          kind: AgentTimelineEventKind.message,
           role: 'user',
           text: message.text,
         );
       case _MessageKind.assistant:
-        return MaidAgentEvent(
+        return AgentTimelineEvent(
           id: id,
-          kind: MaidAgentEventKind.message,
+          kind: AgentTimelineEventKind.message,
           role: 'assistant',
           text: message.text,
         );
@@ -2444,17 +2443,17 @@ class _AgentChatViewState extends ConsumerState<AgentChatView> {
             ? ''
             : message.text.substring(separator + 1);
         final preview = message.preview.trim();
-        return MaidAgentEvent(
+        return AgentTimelineEvent(
           id: id,
-          kind: MaidAgentEventKind.tool,
+          kind: AgentTimelineEventKind.tool,
           role: 'tool',
           title: title,
           toolName: title,
           toolInput: preview.isEmpty ? null : preview,
           toolOutput: content,
           toolStatus: message.live
-              ? MaidAgentToolStatus.running
-              : MaidAgentToolStatus.completed,
+              ? AgentTimelineToolStatus.running
+              : AgentTimelineToolStatus.completed,
           streaming: message.live,
         );
     }

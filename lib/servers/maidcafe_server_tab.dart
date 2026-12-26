@@ -5,7 +5,6 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter_code_editor/flutter_code_editor.dart';
 import 'package:highlight/languages/bash.dart' as bash;
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:maid_kit/agent/maidagent/maidagent_controller.dart';
 import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/shared/presentation/deploy_terminal.dart';
 import 'package:maid_kit/shared/presentation/ansi_log_view.dart';
@@ -2859,11 +2858,6 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
       _savedFileRoots = _fileRoots;
       final opened = await _openStream(port: draft.port, force: true);
       if (!opened) return;
-      unawaited(
-        ref
-            .read(maidAgentWorkspaceProvider.notifier)
-            .scan(silent: true, force: true),
-      );
       if (mounted) {
         setState(() {
           _configGeneration++;
@@ -2930,11 +2924,6 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
     if (changed && mounted) {
       _sessionRegistry.invalidate(widget.server);
       await _probeInstallation();
-      unawaited(
-        ref
-            .read(maidAgentWorkspaceProvider.notifier)
-            .scan(silent: true, force: true),
-      );
     }
   }
 

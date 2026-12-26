@@ -164,20 +164,7 @@ directory.
 
 The home dashboard (`canSplitTab`) never splits: it is the workspace's floor
 and fills the pane area it occupies. It is also the only tab that cannot be
-closed; a dashboard mounted in a split pane closes with its pane. The home tab
-has two modes — the servers dashboard and MaidAgent (`lib/servers/home_tab.dart`)
-— with no second in-page switcher: tapping the already-selected home tab opens
-a sheet (`lib/servers/home_mode_sheet.dart`) that introduces the other mode and
-confirms before switching; the chip's icon and label follow the mode, and the
-inactive mode pauses its polling while both stay mounted once visited.
-
-The Agents home canvas is a quick-start launcher — machine cards ordered by
-frequently used, then the searchable/filterable conversation list grouped by
-host and tracked workspace — with no page header. Every conversation it opens
-lives as its own workspace tab (`MaidAgentConversationTab`,
-`MaidAgentConversationPage`), alongside terminals and other documents; its
-body has only a compact conversation toolbar, tabs for session/changes/files,
-the timeline and the composer.
+closed; a dashboard mounted in a split pane closes with its pane.
 
 The window shell
 (`shared/presentation/maidkit_window_scaffold.dart`) owns the app-level

@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:maid_kit/agent/maidagent/maidagent_daemon.dart';
 import 'package:maid_kit/containers/container_models.dart';
 import 'package:maid_kit/servers/maidcafe_service.dart';
 import 'package:maid_kit/servers/maidcafe_stream.dart';
@@ -1005,11 +1004,6 @@ cooldownSeconds = 60
       expect(session.apiSecret, 'metrics-secret');
       expect(session.agentSecret, 'agent-secret');
       expect(session.filesSecret, 'files-secret');
-
-      final agent = MaidAgentDaemonClient(session);
-      addTearDown(agent.close);
-      await agent.healthDetails();
-      expect(daemon.headers['authorization'], 'Bearer agent-secret');
 
       await session.fileRoots();
       expect(daemon.headers['authorization'], 'Bearer files-secret');

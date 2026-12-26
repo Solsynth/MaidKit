@@ -6,22 +6,79 @@ import 'package:material_ui/material_ui.dart';
 import 'package:maid_kit/shared/presentation/markdown_content.dart';
 import 'package:maid_kit/theme.dart';
 
-import 'maidagent/maidagent_files_panel.dart';
-import 'maidagent/maidagent_models.dart';
-import 'token_counter.dart';
+enum AgentTimelineToolStatus { running, completed, failed }
 
-/// Paseo-inspired structured timeline for coding-agent turns.
+enum AgentTimelineEventKind {
+  message,
+  thinking,
+  tool,
+  todo,
+  metrics,
+  terminal,
+  image,
+  status,
+  error,
+  permission,
+}
+
+@immutable
+class AgentTimelineEvent {
+  const AgentTimelineEvent({
+    required this.id,
+    required this.kind,
+    this.role,
+    this.text = '',
+    this.title,
+    this.timestamp,
+    this.streaming = false,
+    this.toolCallId,
+    this.toolName,
+    this.toolInput,
+    this.toolOutput,
+    this.toolStatus,
+    this.durationMs,
+    this.ttftMs,
+    this.inputTokens,
+    this.outputTokens,
+    this.cachedTokens,
+    this.cacheHitRate,
+    this.costUsd,
+    this.model,
+  });
+
+  final String id;
+  final AgentTimelineEventKind kind;
+  final String? role;
+  final String text;
+  final String? title;
+  final DateTime? timestamp;
+  final bool streaming;
+  final String? toolCallId;
+  final String? toolName;
+  final String? toolInput;
+  final String? toolOutput;
+  final AgentTimelineToolStatus? toolStatus;
+  final int? durationMs;
+  final int? ttftMs;
+  final int? inputTokens;
+  final int? outputTokens;
+  final int? cachedTokens;
+  final double? cacheHitRate;
+  final double? costUsd;
+  final String? model;
+}
+
+/// Structured timeline for assistant turns.
 ///
 /// Messages keep their full bubble, while the work between them — thinking,
 /// tool calls, edits, reads, searches, commands and plans — folds into one
 /// quiet, animated activity row. Every group and every step starts collapsed;
 /// its summary names what ran and its spinner or status icon shows where it
 /// is now.
-class MaidAgentTimeline extends StatefulWidget {
-  const MaidAgentTimeline({
+class AgentTimeline extends StatefulWidget {
+  const AgentTimeline({
     super.key,
     required this.events,
-    this.hud,
     this.isRunning = false,
     this.runningLabel,
     this.controller,
@@ -32,14 +89,10 @@ class MaidAgentTimeline extends StatefulWidget {
     this.toolAccessoryBuilder,
   });
 
-  final List<MaidAgentEvent> events;
-
-  /// Session HUD snapshot rendered below the latest assistant turn.
-  final MaidAgentHud? hud;
+  final List<AgentTimelineEvent> events;
   final bool isRunning;
 
-  /// Text shown beside the running spinner; defaults to the coding-agent
-  /// working label. The built-in assistant passes its own wording.
+  /// Text shown beside the running spinner.
   final String? runningLabel;
 
   /// Optional external scroll controller. When supplied the timeline does not
@@ -57,24 +110,24 @@ class MaidAgentTimeline extends StatefulWidget {
   /// Replaces one event's block with a custom widget, e.g. an interactive live
   /// tool card. An overridden event also breaks an activity group so it stays
   /// visible where it sits in the stream.
-  final Widget? Function(BuildContext context, MaidAgentEvent event)?
+  final Widget? Function(BuildContext context, AgentTimelineEvent event)?
   eventOverrideBuilder;
 
   /// Header widget shown above a message's text inside its bubble, e.g. the
   /// attachment chips carried by a sent user turn.
-  final Widget? Function(BuildContext context, MaidAgentEvent event)?
+  final Widget? Function(BuildContext context, AgentTimelineEvent event)?
   messageHeaderBuilder;
 
   /// Optional accessory shown beside a tool row's title, e.g. an auto-approved
   /// badge.
-  final Widget? Function(BuildContext context, MaidAgentEvent event)?
+  final Widget? Function(BuildContext context, AgentTimelineEvent event)?
   toolAccessoryBuilder;
 
   @override
-  State<MaidAgentTimeline> createState() => _MaidAgentTimelineState();
+  State<AgentTimeline> createState() => _AgentTimelineState();
 }
 
-class _MaidAgentTimelineState extends State<MaidAgentTimeline> {
+class _AgentTimelineState extends State<AgentTimeline> {
   static const _edgeFadeExtent = 28.0;
 
   final _internalScroll = ScrollController();
@@ -91,7 +144,7 @@ class _MaidAgentTimelineState extends State<MaidAgentTimeline> {
   }
 
   @override
-  void didUpdateWidget(covariant MaidAgentTimeline oldWidget) {
+  void didUpdateWidget(covariant AgentTimeline oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       (oldWidget.controller ?? _internalScroll).removeListener(
@@ -145,7 +198,7 @@ class _MaidAgentTimelineState extends State<MaidAgentTimeline> {
 
   List<_TimelineBlock> _buildBlocks(BuildContext context) {
     final blocks = <_TimelineBlock>[];
-    final activity = <MaidAgentEvent>[];
+    final activity = <AgentTimelineEvent>[];
     var lastAssistantIndex = -1;
     void flushActivity() {
       if (activity.isEmpty) return;
@@ -155,7 +208,7 @@ class _MaidAgentTimelineState extends State<MaidAgentTimeline> {
 
     for (final event in widget.events) {
       final override = widget.eventOverrideBuilder?.call(context, event);
-      if (event.kind == MaidAgentEventKind.metrics && override == null) {
+      if (event.kind == AgentTimelineEventKind.metrics && override == null) {
         flushActivity();
         if (lastAssistantIndex >= 0) {
           blocks[lastAssistantIndex].metrics.add(event);
@@ -168,11 +221,12 @@ class _MaidAgentTimelineState extends State<MaidAgentTimeline> {
         activity.add(event);
       } else {
         flushActivity();
-        if (event.kind == MaidAgentEventKind.message && event.role == 'user') {
+        if (event.kind == AgentTimelineEventKind.message &&
+            event.role == 'user') {
           lastAssistantIndex = -1;
         }
         blocks.add(_TimelineBlock.event(event, override: override));
-        if (event.kind == MaidAgentEventKind.message &&
+        if (event.kind == AgentTimelineEventKind.message &&
             event.role != 'user' &&
             override == null) {
           lastAssistantIndex = blocks.length - 1;
@@ -186,16 +240,6 @@ class _MaidAgentTimelineState extends State<MaidAgentTimeline> {
   @override
   Widget build(BuildContext context) {
     final blocks = _buildBlocks(context);
-    var lastAssistantIndex = -1;
-    for (var i = 0; i < blocks.length; i++) {
-      final event = blocks[i].event;
-      if (event != null &&
-          event.kind == MaidAgentEventKind.message &&
-          event.role != 'user' &&
-          blocks[i].override == null) {
-        lastAssistantIndex = i;
-      }
-    }
     final itemCount =
         blocks.length + widget.trailing.length + (widget.isRunning ? 1 : 0);
     final list = Center(
@@ -223,20 +267,20 @@ class _MaidAgentTimelineState extends State<MaidAgentTimeline> {
                         ),
                       )
                     : switch (event.kind) {
-                        MaidAgentEventKind.metrics => Align(
+                        AgentTimelineEventKind.metrics => Align(
                           alignment: Alignment.centerLeft,
                           child: _TurnMetricsFooter(event: event),
                         ),
-                        MaidAgentEventKind.error => Align(
+                        AgentTimelineEventKind.error => Align(
                           alignment: Alignment.centerLeft,
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 760),
                             child: _NoticeRow(event: event),
                           ),
                         ),
-                        MaidAgentEventKind.message ||
-                        MaidAgentEventKind.image ||
-                        MaidAgentEventKind.terminal => _MessageCard(
+                        AgentTimelineEventKind.message ||
+                        AgentTimelineEventKind.image ||
+                        AgentTimelineEventKind.terminal => _MessageCard(
                           event: event,
                           header: widget.messageHeaderBuilder?.call(
                             context,
@@ -245,23 +289,14 @@ class _MaidAgentTimelineState extends State<MaidAgentTimeline> {
                         ),
                         _ => const SizedBox.shrink(),
                       };
-                final hudHere = index == lastAssistantIndex ? widget.hud : null;
-                final showHud = hudHere != null && hudHere.hasAnything;
-                if (block.metrics.isNotEmpty || showHud) {
+                if (block.metrics.isNotEmpty) {
                   content = Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       content,
-                      for (var i = 0; i < block.metrics.length; i++)
-                        _TurnMetricsFooter(
-                          event: block.metrics[i],
-                          hud: showHud && i == block.metrics.length - 1
-                              ? hudHere
-                              : null,
-                        ),
-                      if (showHud && block.metrics.isEmpty)
-                        _TurnMetricsFooter(hud: hudHere),
+                      for (final metric in block.metrics)
+                        _TurnMetricsFooter(event: metric),
                     ],
                   );
                 }
@@ -350,43 +385,30 @@ class _TimelineBlock {
   _TimelineBlock.event(this.event, {this.override}) : events = const [];
   _TimelineBlock.activity(this.events) : event = null, override = null;
 
-  final MaidAgentEvent? event;
-  final List<MaidAgentEvent> events;
+  final AgentTimelineEvent? event;
+  final List<AgentTimelineEvent> events;
   final Widget? override;
-  final List<MaidAgentEvent> metrics = [];
+  final List<AgentTimelineEvent> metrics = [];
 
   String get id => event?.id ?? 'activity:${events.first.id}';
 }
 
-bool _isActivity(MaidAgentEventKind kind) => switch (kind) {
-  MaidAgentEventKind.thinking ||
-  MaidAgentEventKind.tool ||
-  MaidAgentEventKind.todo ||
-  MaidAgentEventKind.status ||
-  MaidAgentEventKind.permission => true,
-  MaidAgentEventKind.message ||
-  MaidAgentEventKind.metrics ||
-  MaidAgentEventKind.terminal ||
-  MaidAgentEventKind.image ||
-  MaidAgentEventKind.error => false,
+bool _isActivity(AgentTimelineEventKind kind) => switch (kind) {
+  AgentTimelineEventKind.thinking ||
+  AgentTimelineEventKind.tool ||
+  AgentTimelineEventKind.todo ||
+  AgentTimelineEventKind.status ||
+  AgentTimelineEventKind.permission => true,
+  AgentTimelineEventKind.message ||
+  AgentTimelineEventKind.metrics ||
+  AgentTimelineEventKind.terminal ||
+  AgentTimelineEventKind.image ||
+  AgentTimelineEventKind.error => false,
 };
 
 enum _ToolCategory { read, edit, search, command, tool }
 
-_ToolCategory _toolCategory(MaidAgentEvent event) {
-  final detailType = event.toolDetail?.type;
-  if (detailType != null) {
-    switch (detailType) {
-      case 'shell':
-        return _ToolCategory.command;
-      case 'read':
-        return _ToolCategory.read;
-      case 'edit' || 'write':
-        return _ToolCategory.edit;
-      case 'search' || 'fetch':
-        return _ToolCategory.search;
-    }
-  }
+_ToolCategory _toolCategory(AgentTimelineEvent event) {
   final name = (event.toolName ?? '').toLowerCase();
   final title = (event.title ?? '').toLowerCase();
   final raw = '$name $title';
@@ -433,9 +455,9 @@ class _ActivityGroup extends StatefulWidget {
     this.toolAccessoryBuilder,
   });
 
-  final List<MaidAgentEvent> events;
+  final List<AgentTimelineEvent> events;
   final bool isRunning;
-  final Widget? Function(BuildContext context, MaidAgentEvent event)?
+  final Widget? Function(BuildContext context, AgentTimelineEvent event)?
   toolAccessoryBuilder;
 
   @override
@@ -447,25 +469,27 @@ class _ActivityGroupState extends State<_ActivityGroup> {
 
   bool get _running => widget.events.any(
     (event) =>
-        (event.kind == MaidAgentEventKind.tool &&
+        (event.kind == AgentTimelineEventKind.tool &&
             (event.toolStatus == null ||
-                event.toolStatus == MaidAgentToolStatus.running)) ||
+                event.toolStatus == AgentTimelineToolStatus.running)) ||
         event.streaming,
   );
 
   bool get _failed {
     final tools = widget.events
-        .where((event) => event.kind == MaidAgentEventKind.tool)
+        .where((event) => event.kind == AgentTimelineEventKind.tool)
         .toList();
     // A single failing tool is already marked on its own row; repeating the
     // error icon on the group summary would be noise.
     return tools.length > 1 &&
-        tools.any((event) => event.toolStatus == MaidAgentToolStatus.failed);
+        tools.any(
+          (event) => event.toolStatus == AgentTimelineToolStatus.failed,
+        );
   }
 
   String _summary() {
     final tools = widget.events
-        .where((event) => event.kind == MaidAgentEventKind.tool)
+        .where((event) => event.kind == AgentTimelineEventKind.tool)
         .toList();
     final counts = <_ToolCategory, int>{};
     for (final event in tools) {
@@ -504,15 +528,15 @@ class _ActivityGroupState extends State<_ActivityGroup> {
       'agentHostTimelineTool',
       'agentHostTimelineTools',
     );
-    if (widget.events.any((e) => e.kind == MaidAgentEventKind.thinking)) {
+    if (widget.events.any((e) => e.kind == AgentTimelineEventKind.thinking)) {
       parts.add('agentHostThinking'.tr());
     }
-    if (widget.events.any((e) => e.kind == MaidAgentEventKind.todo)) {
+    if (widget.events.any((e) => e.kind == AgentTimelineEventKind.todo)) {
       parts.add('agentHostTimelinePlan'.tr());
     }
     if (parts.isEmpty) {
       final status = widget.events
-          .where((e) => e.kind == MaidAgentEventKind.status)
+          .where((e) => e.kind == AgentTimelineEventKind.status)
           .lastOrNull;
       final text = status?.text.trim() ?? '';
       if (text.isNotEmpty) return text;
@@ -524,11 +548,12 @@ class _ActivityGroupState extends State<_ActivityGroup> {
   String _preview() {
     for (final event in widget.events.reversed) {
       final text = switch (event.kind) {
-        MaidAgentEventKind.tool => (event.title ?? event.toolName ?? '').trim(),
-        MaidAgentEventKind.thinking =>
+        AgentTimelineEventKind.tool =>
+          (event.title ?? event.toolName ?? '').trim(),
+        AgentTimelineEventKind.thinking =>
           event.text.replaceAll(RegExp(r'\s+'), ' ').trim(),
-        MaidAgentEventKind.status => event.text.trim(),
-        MaidAgentEventKind.todo => event.title?.trim() ?? '',
+        AgentTimelineEventKind.status => event.text.trim(),
+        AgentTimelineEventKind.todo => event.title?.trim() ?? '',
         _ => '',
       };
       if (text.isNotEmpty) return text;
@@ -549,7 +574,7 @@ class _ActivityGroupState extends State<_ActivityGroup> {
         : scheme.onSurfaceVariant;
     final rows = widget.events;
     final tools = rows
-        .where((event) => event.kind == MaidAgentEventKind.tool)
+        .where((event) => event.kind == AgentTimelineEventKind.tool)
         .toList();
     final singleTool = tools.length == 1 ? tools.first : null;
     final singleEvent = rows.length == 1 ? rows.first : null;
@@ -558,9 +583,9 @@ class _ActivityGroupState extends State<_ActivityGroup> {
         : singleEvent == null
         ? null
         : switch (singleEvent.kind) {
-            MaidAgentEventKind.thinking => Symbols.psychology,
-            MaidAgentEventKind.todo => Symbols.checklist,
-            MaidAgentEventKind.status => Symbols.info,
+            AgentTimelineEventKind.thinking => Symbols.psychology,
+            AgentTimelineEventKind.todo => Symbols.checklist,
+            AgentTimelineEventKind.status => Symbols.info,
             _ => null,
           };
     final idleColor = idleIcon == null ? iconColor : scheme.onSurfaceVariant;
@@ -762,8 +787,8 @@ class _ActivityRow extends StatefulWidget {
     this.toolAccessoryBuilder,
   });
 
-  final MaidAgentEvent event;
-  final Widget? Function(BuildContext context, MaidAgentEvent event)?
+  final AgentTimelineEvent event;
+  final Widget? Function(BuildContext context, AgentTimelineEvent event)?
   toolAccessoryBuilder;
 
   @override
@@ -779,35 +804,35 @@ class _ActivityRowState extends State<_ActivityRow> {
     final scheme = theme.colorScheme;
     final event = widget.event;
     final hasDetail = _hasDetail(event);
-    final toolCategory = event.kind == MaidAgentEventKind.tool
+    final toolCategory = event.kind == AgentTimelineEventKind.tool
         ? _toolCategory(event)
         : null;
     final title = _rowTitle(event);
     final preview = _rowPreview(event);
     final failed =
-        event.kind == MaidAgentEventKind.tool &&
-        event.toolStatus == MaidAgentToolStatus.failed;
+        event.kind == AgentTimelineEventKind.tool &&
+        event.toolStatus == AgentTimelineToolStatus.failed;
     final running =
-        event.kind == MaidAgentEventKind.tool &&
+        event.kind == AgentTimelineEventKind.tool &&
         (event.toolStatus == null ||
-            event.toolStatus == MaidAgentToolStatus.running);
+            event.toolStatus == AgentTimelineToolStatus.running);
     final icon = switch (event.kind) {
-      MaidAgentEventKind.thinking => Symbols.psychology,
-      MaidAgentEventKind.todo => Symbols.checklist,
-      MaidAgentEventKind.status => Symbols.info,
-      MaidAgentEventKind.permission => Symbols.shield_question,
-      MaidAgentEventKind.tool => _categoryIcon(
+      AgentTimelineEventKind.thinking => Symbols.psychology,
+      AgentTimelineEventKind.todo => Symbols.checklist,
+      AgentTimelineEventKind.status => Symbols.info,
+      AgentTimelineEventKind.permission => Symbols.shield_question,
+      AgentTimelineEventKind.tool => _categoryIcon(
         toolCategory ?? _ToolCategory.tool,
       ),
       _ => Symbols.build,
     };
     final iconColor = failed
         ? scheme.error
-        : event.kind == MaidAgentEventKind.thinking ||
-              event.kind == MaidAgentEventKind.status
+        : event.kind == AgentTimelineEventKind.thinking ||
+              event.kind == AgentTimelineEventKind.status
         ? scheme.onSurfaceVariant
         : scheme.primary;
-    final accessory = event.kind == MaidAgentEventKind.tool
+    final accessory = event.kind == AgentTimelineEventKind.tool
         ? widget.toolAccessoryBuilder?.call(context, event)
         : null;
 
@@ -836,8 +861,9 @@ class _ActivityRowState extends State<_ActivityRow> {
                             text: title,
                             style: theme.textTheme.labelMedium?.copyWith(
                               fontFamily:
-                                  event.kind == MaidAgentEventKind.tool ||
-                                      event.kind == MaidAgentEventKind.thinking
+                                  event.kind == AgentTimelineEventKind.tool ||
+                                      event.kind ==
+                                          AgentTimelineEventKind.thinking
                                   ? MaidKitFonts.mono
                                   : null,
                               fontWeight: FontWeight.w500,
@@ -863,7 +889,7 @@ class _ActivityRowState extends State<_ActivityRow> {
                     const SizedBox(width: MaidKitSpace.xs),
                     accessory,
                   ],
-                  if (event.kind == MaidAgentEventKind.tool) ...[
+                  if (event.kind == AgentTimelineEventKind.tool) ...[
                     const SizedBox(width: MaidKitSpace.xs),
                     _RowStatus(
                       running: running,
@@ -944,28 +970,28 @@ class _RowStatus extends StatelessWidget {
   }
 }
 
-String _rowTitle(MaidAgentEvent event) {
+String _rowTitle(AgentTimelineEvent event) {
   switch (event.kind) {
-    case MaidAgentEventKind.thinking:
+    case AgentTimelineEventKind.thinking:
       return 'agentHostThinking'.tr();
-    case MaidAgentEventKind.todo:
+    case AgentTimelineEventKind.todo:
       return event.title ?? 'agentHostTimelinePlan'.tr();
-    case MaidAgentEventKind.status:
+    case AgentTimelineEventKind.status:
       return event.text;
-    case MaidAgentEventKind.permission:
-      return event.title ?? event.permission?.title ?? event.toolName ?? 'Permission';
-    case MaidAgentEventKind.tool:
+    case AgentTimelineEventKind.permission:
+      return event.title ?? event.toolName ?? 'Permission';
+    case AgentTimelineEventKind.tool:
       return event.title ?? event.toolName ?? 'Tool';
     default:
       return event.title ?? '';
   }
 }
 
-String _rowPreview(MaidAgentEvent event) {
+String _rowPreview(AgentTimelineEvent event) {
   switch (event.kind) {
-    case MaidAgentEventKind.thinking:
+    case AgentTimelineEventKind.thinking:
       return event.text.replaceAll(RegExp(r'\s+'), ' ').trim();
-    case MaidAgentEventKind.todo:
+    case AgentTimelineEventKind.todo:
       final lines = event.text
           .split('\n')
           .where((line) => line.trim().isNotEmpty)
@@ -973,18 +999,14 @@ String _rowPreview(MaidAgentEvent event) {
       if (lines.isEmpty) return '';
       final done = lines.where((line) => line.startsWith('[x]')).length;
       return '$done/${lines.length}';
-    case MaidAgentEventKind.status:
+    case AgentTimelineEventKind.status:
       return '';
-    case MaidAgentEventKind.permission:
-      return event.toolDetail?.summary ?? event.text.trim();
-    case MaidAgentEventKind.tool:
+    case AgentTimelineEventKind.permission:
+      return event.text.trim();
+    case AgentTimelineEventKind.tool:
       final output = event.toolOutput?.trim() ?? '';
       if (failedStatus(event) && output.isNotEmpty) {
         return output.split('\n').first;
-      }
-      final summary = event.toolDetail?.summary?.trim() ?? '';
-      if (summary.isNotEmpty && summary != event.title?.trim()) {
-        return summary;
       }
       return '';
     default:
@@ -992,32 +1014,32 @@ String _rowPreview(MaidAgentEvent event) {
   }
 }
 
-bool failedStatus(MaidAgentEvent event) =>
-    event.kind == MaidAgentEventKind.tool &&
-    event.toolStatus == MaidAgentToolStatus.failed;
+bool failedStatus(AgentTimelineEvent event) =>
+    event.kind == AgentTimelineEventKind.tool &&
+    event.toolStatus == AgentTimelineToolStatus.failed;
 
-bool _hasDetail(MaidAgentEvent event) => switch (event.kind) {
-  MaidAgentEventKind.thinking => event.text.trim().isNotEmpty,
-  MaidAgentEventKind.tool =>
+bool _hasDetail(AgentTimelineEvent event) => switch (event.kind) {
+  AgentTimelineEventKind.thinking => event.text.trim().isNotEmpty,
+  AgentTimelineEventKind.tool =>
     (event.toolInput?.isNotEmpty == true) ||
         (event.toolOutput?.isNotEmpty == true) ||
         event.text.isNotEmpty,
-  MaidAgentEventKind.todo => event.text.trim().isNotEmpty,
-  MaidAgentEventKind.status => false,
+  AgentTimelineEventKind.todo => event.text.trim().isNotEmpty,
+  AgentTimelineEventKind.status => false,
   _ => false,
 };
 
 class _ActivityDetail extends StatelessWidget {
   const _ActivityDetail({required this.event});
 
-  final MaidAgentEvent event;
+  final AgentTimelineEvent event;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     switch (event.kind) {
-      case MaidAgentEventKind.thinking:
+      case AgentTimelineEventKind.thinking:
         return SelectableText(
           event.text,
           style: theme.textTheme.bodySmall?.copyWith(
@@ -1025,7 +1047,7 @@ class _ActivityDetail extends StatelessWidget {
             height: 1.4,
           ),
         );
-      case MaidAgentEventKind.todo:
+      case AgentTimelineEventKind.todo:
         final lines = event.text
             .split('\n')
             .where((line) => line.trim().isNotEmpty)
@@ -1061,7 +1083,7 @@ class _ActivityDetail extends StatelessWidget {
               ),
           ],
         );
-      case MaidAgentEventKind.tool:
+      case AgentTimelineEventKind.tool:
         final input = event.toolInput?.trim() ?? '';
         final output = (event.toolOutput ?? event.text).trim();
         final failed = failedStatus(event);
@@ -1216,7 +1238,7 @@ class _Collapsible extends StatelessWidget {
 class _MessageCard extends StatelessWidget {
   const _MessageCard({required this.event, this.header});
 
-  final MaidAgentEvent event;
+  final AgentTimelineEvent event;
   final Widget? header;
 
   @override
@@ -1287,20 +1309,6 @@ class _MessageCard extends StatelessWidget {
                         ),
                       ],
                     ),
-            if (event.images.isNotEmpty)
-              Padding(
-                padding: EdgeInsets.only(
-                  top: event.text.isNotEmpty ? MaidKitSpace.xs : 0,
-                ),
-                child: Wrap(
-                  spacing: MaidKitSpace.xs,
-                  runSpacing: MaidKitSpace.xs,
-                  children: [
-                    for (final image in event.images)
-                      MaidAgentImageCard(image: image, maxHeight: 200),
-                  ],
-                ),
-              ),
           ],
         ),
       ),
@@ -1309,81 +1317,47 @@ class _MessageCard extends StatelessWidget {
 }
 
 class _TurnMetricsFooter extends StatelessWidget {
-  const _TurnMetricsFooter({this.event, this.hud});
+  const _TurnMetricsFooter({required this.event});
 
-  final MaidAgentEvent? event;
-  final MaidAgentHud? hud;
+  final AgentTimelineEvent event;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final parts = <String>[];
-    final event = this.event;
-    var hasCachePart = false;
-    if (event != null) {
-      if (event.model != null && event.model!.isNotEmpty) {
-        parts.add(event.model!);
-      }
-      if (event.durationMs != null) {
-        parts.add(_formatDurationMs(event.durationMs!));
-      }
-      if (event.ttftMs != null) {
-        parts.add('TTFT ${_formatDurationMs(event.ttftMs!)}');
-      }
-      final cacheRate = _cacheHitRate(event);
-      if (event.inputTokens != null || event.outputTokens != null) {
-        final inTok = _compactTokens(event.inputTokens ?? 0);
-        final outTok = _compactTokens(event.outputTokens ?? 0);
-        final cached = event.cachedTokens != null && event.cachedTokens! > 0
-            ? ' (${_compactTokens(event.cachedTokens!)} cached'
-                  '${cacheRate != null ? ' ${(cacheRate * 100).round()}%' : ''})'
-            : '';
-        hasCachePart = cached.isNotEmpty;
-        parts.add('$inTok in · $outTok out$cached');
-      } else if (cacheRate != null) {
-        hasCachePart = true;
-        parts.add('${(cacheRate * 100).round()}% cache');
-      }
-      if (event.outputTokens != null &&
-          event.outputTokens! > 0 &&
-          event.durationMs != null &&
-          event.durationMs! > (event.ttftMs ?? 0)) {
-        final genMs = event.durationMs! - (event.ttftMs ?? 0);
-        if (genMs > 0) {
-          parts.add('${(event.outputTokens! / (genMs / 1000)).round()} tok/s');
-        }
-      }
-      if (event.costUsd != null && event.costUsd! > 0) {
-        parts.add('\$${event.costUsd!.toStringAsFixed(4)}');
+    if (event.model != null && event.model!.isNotEmpty) {
+      parts.add(event.model!);
+    }
+    if (event.durationMs != null) {
+      parts.add(_formatDurationMs(event.durationMs!));
+    }
+    if (event.ttftMs != null) {
+      parts.add('TTFT ${_formatDurationMs(event.ttftMs!)}');
+    }
+    final cacheRate = _cacheHitRate(event);
+    if (event.inputTokens != null || event.outputTokens != null) {
+      final inTok = _compactTokens(event.inputTokens ?? 0);
+      final outTok = _compactTokens(event.outputTokens ?? 0);
+      final cached = event.cachedTokens != null && event.cachedTokens! > 0
+          ? ' (${_compactTokens(event.cachedTokens!)} cached'
+                '${cacheRate != null ? ' ${(cacheRate * 100).round()}%' : ''})'
+          : '';
+      parts.add('$inTok in · $outTok out$cached');
+    } else if (cacheRate != null) {
+      parts.add('${(cacheRate * 100).round()}% cache');
+    }
+    if (event.outputTokens != null &&
+        event.outputTokens! > 0 &&
+        event.durationMs != null &&
+        event.durationMs! > (event.ttftMs ?? 0)) {
+      final genMs = event.durationMs! - (event.ttftMs ?? 0);
+      if (genMs > 0) {
+        parts.add('${(event.outputTokens! / (genMs / 1000)).round()} tok/s');
       }
     }
-    final hud = this.hud;
-    if (hud != null) {
-      if (hud.contextUsed != null) {
-        final used = AgentTokenCounter.format(hud.contextUsed!);
-        final window = hud.contextWindow != null
-            ? ' / ${AgentTokenCounter.format(hud.contextWindow!)}'
-            : '';
-        final ratio =
-            hud.contextRatio ??
-            (hud.contextWindow != null && hud.contextWindow! > 0
-                ? hud.contextUsed! / hud.contextWindow!
-                : null);
-        final percent = ratio != null
-            ? ' (${AgentTokenCounter.formatPercent(ratio)})'
-            : '';
-        parts.add('$used$window$percent context');
-      }
-      if (hud.cacheHitRate != null && !hasCachePart) {
-        parts.add('${(hud.cacheHitRate! * 100).round()}% cache');
-      }
-      if (hud.tokensPerSecond != null && hud.tokensPerSecond! > 0) {
-        parts.add('${hud.tokensPerSecond!.toStringAsFixed(0)} tok/s');
-      }
-      if ((hud.queuedMessages ?? 0) > 0) {
-        parts.add('${hud.queuedMessages} queued');
-      }
+    if (event.costUsd != null && event.costUsd! > 0) {
+      parts.add('\$${event.costUsd!.toStringAsFixed(4)}');
     }
     if (parts.isEmpty) return const SizedBox.shrink();
     return Padding(
@@ -1406,7 +1380,7 @@ class _TurnMetricsFooter extends StatelessWidget {
   }
 }
 
-double? _cacheHitRate(MaidAgentEvent event) {
+double? _cacheHitRate(AgentTimelineEvent event) {
   final explicit = event.cacheHitRate;
   if (explicit != null) return explicit.clamp(0.0, 1.0);
   final cached = event.cachedTokens;
@@ -1426,7 +1400,7 @@ String _formatDurationMs(int ms) {
 class _NoticeRow extends StatelessWidget {
   const _NoticeRow({required this.event});
 
-  final MaidAgentEvent event;
+  final AgentTimelineEvent event;
 
   @override
   Widget build(BuildContext context) {

@@ -13,7 +13,6 @@ import 'package:maid_kit/shared/presentation/tab_navigator.dart';
 import 'package:maid_kit/snippets/snippet_repository.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
-import 'home_mode.dart';
 import 'server_models.dart';
 import 'server_providers.dart';
 import 'session_layout.dart';
@@ -51,9 +50,6 @@ enum SessionTabType {
   maidCafeCloud,
   settings,
   agentChat,
-  codingAgents,
-  maidAgentConversation,
-  maidAgentGitReview,
 }
 
 /// The inner pages of the assets tab, in the order its own tab bar shows them.
@@ -272,69 +268,6 @@ class SettingsSessionTab extends DestinationTab {
   SessionTabType get type => SessionTabType.settings;
 }
 
-/// Host coding-agent workspace (Paseo-style control plane for local, SSH and
-/// MaidCafe daemon coding agents).
-class CodingAgentsSessionTab extends DestinationTab {
-  const CodingAgentsSessionTab({super.id = 'coding-agents'})
-    : super(serverName: 'Coding Agents');
-
-  @override
-  SessionTabType get type => SessionTabType.codingAgents;
-}
-
-/// One MaidAgent conversation mounted as a workspace tab.
-///
-/// The tab owns the conversation's identity in the bar: [conversationId] points
-/// at a live [MaidAgentSession] id (or a draft id while [isDraft] is true),
-/// [title] and [working] drive the bar entry without rebuilding the page. When
-/// a draft sends its first message the tab is retargeted in place to the new
-/// session id, keeping the same workspace tab.
-class MaidAgentConversationTab extends SessionTab {
-  const MaidAgentConversationTab({
-    required super.id,
-    required this.conversationId,
-    required this.title,
-    this.isDraft = false,
-    this.working = false,
-  }) : super(serverId: -1, serverName: 'Agent');
-
-  final String conversationId;
-  final String title;
-  final bool isDraft;
-  final bool working;
-
-  MaidAgentConversationTab copyWith({
-    String? conversationId,
-    String? title,
-    bool? isDraft,
-    bool? working,
-  }) => MaidAgentConversationTab(
-    id: id,
-    conversationId: conversationId ?? this.conversationId,
-    title: title ?? this.title,
-    isDraft: isDraft ?? this.isDraft,
-    working: working ?? this.working,
-  );
-
-  @override
-  SessionTabType get type => SessionTabType.maidAgentConversation;
-}
-
-/// One MaidAgent git review tab, showing the diff inspector for a session.
-class MaidAgentGitReviewTab extends SessionTab {
-  const MaidAgentGitReviewTab({
-    required super.id,
-    required this.sessionId,
-    required this.title,
-  }) : super(serverId: -1, serverName: 'Agent');
-
-  final String sessionId;
-  final String title;
-
-  @override
-  SessionTabType get type => SessionTabType.maidAgentGitReview;
-}
-
 /// One agent chat. The chat itself lives in the tab body; the tab carries the
 /// title and in-flight flag so the strip can show them without rebuilding the
 /// conversation.
@@ -545,14 +478,12 @@ final terminalTabsProvider =
 /// Whether the servers dashboard is the view the user is actually looking at.
 ///
 /// The dashboard owns the background statistics refresh — its cards are the
-/// readers — and a tab left behind in the strip, or the home tab left in its
-/// MaidAgent mode, must not keep dialling hosts nobody is watching. Selected in
-/// the focused tab, the same rule the status bar and the command palette use.
+/// readers — and a tab left behind in the strip must not keep dialling hosts
+/// nobody is watching. Selected in the focused tab, the same rule the status
+/// bar and the command palette use.
 final dashboardFocusedProvider = Provider<bool>((ref) {
   final tabs = ref.watch(terminalTabsProvider);
-  final homeMode = ref.watch(homeModeProvider);
-  return tabs.selectedTabContent is DashboardTab &&
-      homeMode == HomeMode.dashboard;
+  return tabs.selectedTabContent is DashboardTab;
 });
 
 /// Whether [tab] may grow another pane.
@@ -1426,34 +1357,9 @@ class TerminalTabsNotifier extends Notifier<TerminalTabsState> {
     paneId: paneId,
   );
 
-  /// Shows MaidAgent, which lives in the home tab in its agents mode.
-  ///
-  /// A named [paneId] is an explicit split viewport, so it still mounts a
-  /// standalone coding-agents pane there; otherwise the home tab is selected
-  /// and switched to Agents mode instead of opening a second copy of the view.
-  void openCodingAgents({String? paneId}) {
-    if (paneId != null) {
-      _insertTab(
-        CodingAgentsSessionTab(id: _instanceId('coding-agents')),
-        targetPaneId: paneId,
-      );
-      return;
-    }
-    final homeTab = state.tabs
-        .where((tab) => tab.id == 'dashboard')
-        .firstOrNull;
-    if (homeTab != null) {
-      select(homeTab.id);
-    } else {
-      _insertTab(const DashboardTab());
-    }
-    ref.read(homeModeProvider.notifier).setMode(HomeMode.agents);
-  }
-
   /// Shows the servers dashboard, opening the home tab again when the workspace
   /// was emptied by closing every other tab. The dashboard is the workspace's
-  /// home tab and cannot be closed, so without [paneId] this selects the home
-  /// tab and switches it to Dashboard mode.
+  /// home tab and cannot be closed, so without [paneId] this selects it.
   void openDashboard({String? paneId}) {
     if (paneId != null) {
       _insertTab(
@@ -1470,93 +1376,6 @@ class TerminalTabsNotifier extends Notifier<TerminalTabsState> {
     } else {
       _insertTab(const DashboardTab());
     }
-    ref.read(homeModeProvider.notifier).setMode(HomeMode.dashboard);
-  }
-
-  /// Opens [conversationId] as a workspace tab, or focuses the tab that already
-  /// holds that conversation.
-  MaidAgentConversationTab openMaidAgentConversation({
-    required String conversationId,
-    required String title,
-    bool isDraft = false,
-    bool working = false,
-    String? paneId,
-  }) {
-    final existing = paneId == null
-        ? state.allTabs
-              .whereType<MaidAgentConversationTab>()
-              .where((tab) => tab.conversationId == conversationId)
-              .firstOrNull
-        : null;
-    if (existing != null) {
-      select(existing.id);
-      return existing;
-    }
-    final tab = MaidAgentConversationTab(
-      id: paneId == null
-          ? 'agentconv-${DateTime.now().microsecondsSinceEpoch}'
-          : _instanceId('agentconv'),
-      conversationId: conversationId,
-      title: title,
-      isDraft: isDraft,
-      working: working,
-    );
-    _insertTab(tab, targetPaneId: paneId);
-    return tab;
-  }
-
-  /// Opens a standalone git review tab for [sessionId], or focuses the tab
-  /// that already reviews it.
-  MaidAgentGitReviewTab openMaidAgentGitReview({
-    required String sessionId,
-    required String title,
-    String? paneId,
-  }) {
-    final existing = paneId == null
-        ? state.allTabs
-              .whereType<MaidAgentGitReviewTab>()
-              .where((tab) => tab.sessionId == sessionId)
-              .firstOrNull
-        : null;
-    if (existing != null) {
-      select(existing.id);
-      return existing;
-    }
-    final tab = MaidAgentGitReviewTab(
-      id: 'gitreview-${DateTime.now().microsecondsSinceEpoch}',
-      sessionId: sessionId,
-      title: title,
-    );
-    _insertTab(tab, targetPaneId: paneId);
-    return tab;
-  }
-
-  /// Updates a MaidAgent conversation tab's identity or bar state in place.
-  void updateMaidAgentConversationTab(
-    String tabId, {
-    String? conversationId,
-    String? title,
-    bool? isDraft,
-    bool? working,
-  }) {
-    final content = state.allTabs
-        .whereType<MaidAgentConversationTab>()
-        .where((tab) => tab.id == tabId)
-        .firstOrNull;
-    if (content == null) return;
-    final updated = content.copyWith(
-      conversationId: conversationId,
-      title: title,
-      isDraft: isDraft,
-      working: working,
-    );
-    if (updated.conversationId == content.conversationId &&
-        updated.title == content.title &&
-        updated.isDraft == content.isDraft &&
-        updated.working == content.working) {
-      return;
-    }
-    _replaceTab(updated);
   }
 
   /// Opens a new agent chat tab — or mounts it in [paneId] — and returns it.
@@ -1844,10 +1663,8 @@ class TerminalTabsNotifier extends Notifier<TerminalTabsState> {
       TerminalTab(serverName: final name, :final terminal)
           when terminal.currentTaskActivity.running =>
         'sessionsCloseRunningTerminalMessage'.tr(args: [name]),
-      AgentChatSessionTab(working: true) ||
-      MaidAgentConversationTab(
-        working: true,
-      ) => 'sessionsCloseWorkingChatMessage'.tr(),
+      AgentChatSessionTab(working: true) =>
+        'sessionsCloseWorkingChatMessage'.tr(),
       _ => null,
     };
     if (message == null) return true;

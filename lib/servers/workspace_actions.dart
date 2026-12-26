@@ -144,20 +144,6 @@ List<WorkspaceAction> workspaceDestinationActions({
       ],
     ),
     destination(
-      key: 'agentHostTitle',
-      icon: Symbols.hub,
-      open: () => notifier.openCodingAgents(paneId: paneId),
-      aliases: [
-        'agentHostAgents'.tr(),
-        ?englishText(english, 'agentHostAgents'),
-        'paseo',
-        'maidagent',
-        'claude',
-        'codex',
-        'opencode',
-      ],
-    ),
-    destination(
       key: 'maidCafeCloudTitle',
       icon: Symbols.cloud,
       open: () => notifier.openMaidCafeCloud(paneId: paneId),
