@@ -67,8 +67,9 @@ class MaidCafeStatsScheduler {
   final Map<int, _RouteFailure> _failures = {};
 
   /// Longest a failed route is left alone before the next attempt, so a daemon
-  /// that comes back is picked up without the user asking for it.
-  static const Duration maxRetryDelay = Duration(minutes: 5);
+  /// that comes back after a restart or upgrade is picked up within a minute
+  /// without the user asking for it.
+  static const Duration maxRetryDelay = Duration(minutes: 1);
 
   /// Ids currently served from a daemon, so callers can tell which hosts are
   /// already covered without asking the daemon again.

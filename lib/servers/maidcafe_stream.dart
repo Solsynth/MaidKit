@@ -1251,8 +1251,8 @@ class MaidCafeStreamSession {
   MaidCafeGrpcTransport? _grpc;
   var _grpcProbed = false;
   http.Client? _streamClient;
-  final Set<StreamSubscription<MaidCafeStreamEvent>>
-  _activeStreamSubscriptions = {};
+  final Set<StreamSubscription<Object?>> _activeStreamSubscriptions = {};
+  final Set<StreamController<MaidCafeStreamEvent>> _streamControllers = {};
 
   String? get apiSecret => _apiSecret;
 
@@ -1971,14 +1971,18 @@ class MaidCafeStreamSession {
   static String _filePath(String path, Map<String, String> query) =>
       Uri(path: path, queryParameters: query).toString();
 
-  /// Opens a realtime SSE subscription over the session's port forward.
+  /// Opens a realtime stream over the session's route.
   ///
   /// Returns a single-subscription stream of decoded frames. The request
   /// header phase is guarded by a 10s timeout; after that, connection errors
   /// and non-200 responses surface through the stream's `onError` (HTTP 401
-  /// becomes [MaidCafeUnauthorizedException]). There is no auto-reconnect —
-  /// the consumer owns reconnection. The stream ends when the session is
-  /// closed.
+  /// becomes [MaidCafeUnauthorizedException]). The stream ends when the
+  /// session is closed.
+  ///
+  /// An accepted stream that later ends, or whose body breaks, means the
+  /// daemon restarted or the transport died. The session retires itself in
+  /// that case so the registry opens a fresh one and consumers re-subscribe
+  /// instead of staying latched to a dead stream.
   ///
   /// [processesLimit] caps how many processes `processes` frames carry for
   /// this subscription; `0` requests the complete process table. Daemons
@@ -1991,35 +1995,37 @@ class MaidCafeStreamSession {
     if (_grpc != null) {
       return _openGrpcStream(events, processesLimit);
     }
-    final forward = _forward;
-    if (forward == null) {
-      throw StateError('MaidCafe session has no active port forward.');
-    }
+    // The stream rides the same address as every request: the local port an
+    // SSH forward bound, or the published endpoint the user configured.
     // `hello` is always sent first regardless of the filter and is not part
     // of the daemon whitelist; omitting the param entirely means "all".
     final requested = events
         .where((event) => event != MaidCafeStreamEventType.hello)
         .toList();
-    final uri = Uri(
-      scheme: 'http',
-      host: forward.bindHost,
-      port: forward.bindPort,
-      path: '/api/v1/stream',
-      queryParameters: requested.isEmpty
-          ? null
-          : <String, String>{
+    final baseUrl = _baseUrl.replaceFirst(RegExp(r'/+$'), '');
+    final streamUrl = '$baseUrl/api/v1/stream';
+    final uri = requested.isEmpty
+        ? Uri.parse(streamUrl)
+        : Uri.parse(streamUrl).replace(
+            queryParameters: <String, String>{
               'events': requested.map((event) => event.name).join(','),
               'processesLimit': '$processesLimit',
             },
-    );
+          );
     final request = http.Request('GET', uri);
     final secret = _apiSecret;
     if (secret != null) request.headers['Authorization'] = 'Bearer $secret';
     request.headers['Accept'] = 'text/event-stream';
 
     final controller = StreamController<MaidCafeStreamEvent>();
+    _streamControllers.add(controller);
     StreamSubscription<MaidCafeStreamEvent>? frameSubscription;
     var cancelled = false;
+
+    void finishStream() {
+      _streamControllers.remove(controller);
+      if (!controller.isClosed) controller.close();
+    }
 
     Future<void> connect() async {
       request.headers.addAll(await maidKitUserAgentHeader());
@@ -2046,10 +2052,18 @@ class MaidCafeStreamSession {
             // surfaces ClientException on the socket stream. During teardown
             // (session close or consumer cancel) that is expected, not an
             // error: swallow it so it never escapes as an unhandled error.
-            if (cancelled || _closed) return;
-            controller.addError(error, stackTrace);
+            if (cancelled) return;
+            if (!_closed) unawaited(close());
+            if (!controller.isClosed) controller.addError(error, stackTrace);
+            finishStream();
           },
-          onDone: controller.close,
+          onDone: () {
+            // A 200 SSE response that ends was cut by the daemon restarting
+            // or the transport dying; retire the session so the registry
+            // dials a fresh one and consumers re-subscribe.
+            if (!cancelled && !_closed) unawaited(close());
+            finishStream();
+          },
         );
         if (cancelled) {
           unawaited(frameSubscription!.cancel());
@@ -2059,13 +2073,22 @@ class MaidCafeStreamSession {
       } catch (error, stackTrace) {
         if (!controller.isClosed) {
           controller.addError(error, stackTrace);
-          await controller.close();
+        }
+        finishStream();
+        // A status or auth refusal says nothing about the transport; anything
+        // else (the socket or forward died while connecting) retires the
+        // session so the next attempt gets a fresh route.
+        if (!cancelled &&
+            error is! StateError &&
+            error is! MaidCafeUnauthorizedException) {
+          unawaited(close());
         }
       }
     }
 
     controller.onCancel = () {
       cancelled = true;
+      _streamControllers.remove(controller);
       final subscription = frameSubscription;
       if (subscription != null) {
         _activeStreamSubscriptions.remove(subscription);
@@ -2080,33 +2103,79 @@ class MaidCafeStreamSession {
   Stream<MaidCafeStreamEvent> _openGrpcStream(
     Set<MaidCafeStreamEventType> events,
     int processesLimit,
-  ) async* {
+  ) {
+    final grpc = _grpc;
+    if (grpc == null) {
+      throw StateError('MaidCafe gRPC transport is not active.');
+    }
     final requested = events
         .where((event) => event != MaidCafeStreamEventType.hello)
         .map((event) => event.name)
         .toList();
-    try {
-      await for (final frame in _grpc!.streamEvents(
-        events: requested,
-        processesLimit: processesLimit,
-        secret: _apiSecret,
-      )) {
-        final name = frame.event.trim();
-        if (name.isEmpty || frame.data.isEmpty) continue;
-        try {
-          final decoded = jsonDecode(utf8.decode(frame.data));
-          final event = _streamEventFromPayload(name, decoded);
-          if (event != null) yield event;
-        } catch (_) {
-          // One malformed frame never kills the stream.
-        }
-      }
-    } on MaidCafeGrpcException catch (error) {
-      if (error.unauthenticated) {
-        throw const MaidCafeUnauthorizedException();
-      }
-      throw StateError(error.message);
+    final controller = StreamController<MaidCafeStreamEvent>();
+    _streamControllers.add(controller);
+    var cancelled = false;
+
+    void finishStream() {
+      _streamControllers.remove(controller);
+      if (!controller.isClosed) controller.close();
     }
+
+    final subscription = grpc
+        .streamEvents(
+          events: requested,
+          processesLimit: processesLimit,
+          secret: _apiSecret,
+        )
+        .listen(
+          (frame) {
+            final name = frame.event.trim();
+            if (name.isEmpty || frame.data.isEmpty) return;
+            try {
+              final decoded = jsonDecode(utf8.decode(frame.data));
+              final event = _streamEventFromPayload(name, decoded);
+              if (event != null && !controller.isClosed) controller.add(event);
+            } catch (_) {
+              // One malformed frame never kills the stream.
+            }
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            if (cancelled) return;
+            final mapped = error is MaidCafeGrpcException
+                ? (error.unauthenticated
+                      ? const MaidCafeUnauthorizedException()
+                      : StateError(error.message))
+                : error;
+            if (!controller.isClosed) {
+              controller.addError(mapped, stackTrace);
+            }
+            finishStream();
+            // Credential and missing-route answers come from a live daemon;
+            // everything else is the connection dying, so retire the session
+            // and let the registry open a fresh one next time.
+            if (!_closed &&
+                !(error is MaidCafeGrpcException &&
+                    (error.unauthenticated || error.unimplemented))) {
+              unawaited(close());
+            }
+          },
+          onDone: () {
+            // A server-streaming RPC ends only when the daemon closed it
+            // (restart, transport loss) or the channel shut down.
+            if (!cancelled && !_closed) unawaited(close());
+            finishStream();
+          },
+        );
+    _activeStreamSubscriptions.add(subscription);
+
+    controller.onCancel = () {
+      cancelled = true;
+      _streamControllers.remove(controller);
+      _activeStreamSubscriptions.remove(subscription);
+      unawaited(subscription.cancel());
+    };
+
+    return controller.stream;
   }
 
   Future<Map<String, dynamic>> invokeAction(
@@ -2786,6 +2855,11 @@ class MaidCafeStreamSession {
     _activeStreamSubscriptions.clear();
     for (final subscription in subscriptions) {
       await subscription.cancel();
+    }
+    final controllers = _streamControllers.toList();
+    _streamControllers.clear();
+    for (final controller in controllers) {
+      if (!controller.isClosed) unawaited(controller.close());
     }
     final streamClient = _streamClient;
     _streamClient = null;

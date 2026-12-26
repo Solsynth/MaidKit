@@ -309,9 +309,9 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage>
   /// Opens a MaidCafe session with the same credential flow the Activity tab
   /// uses, then subscribes to `runtimes` events.
   Future<void> _startRuntimesSse() async {
-    if (_runtimesSubscription != null || _runtimesSseAttempted) return;
+    if (_runtimesSubscription != null) return;
     final session = await _ensureMaidCafeStream();
-    if (session == null || !mounted) return;
+    if (session == null || !mounted || _runtimesSseAttempted) return;
     try {
       final events = session.openStream(
         events: const {MaidCafeStreamEventType.runtimes},
@@ -367,7 +367,7 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage>
     }
   }
 
-  Future<void> _refresh() async {
+  Future<void> _refresh({bool force = false}) async {
     if (_refreshing) return;
     final metricsEnabled = ref.read(serverMetricsEnabledProvider);
     final manager = ref.read(connectionManagerProvider);
@@ -376,14 +376,14 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage>
       // Statistics: the daemon leads whenever this client has a route to it —
       // a published endpoint, or a forward through the session below — and the
       // overview reads whatever it publishes. Skipping this while a session is
-      // live is what used to leave a MaidCafe-backed host on SSH numbers. The
-      // refresh is not forced, so a daemon that failed waits out its backoff
-      // rather than being dialled on every focused interval.
+      // live is what used to leave a MaidCafe-backed host on SSH numbers. An
+      // automatic tick honors the daemon's failure backoff; a manual refresh
+      // asks for a fresh read now.
       final collector = ref.read(maidCafeStatsCollectorProvider);
       if (metricsEnabled && collector.canServe(widget.server)) {
         await ref
             .read(maidCafeStatsSchedulerProvider)
-            .refreshServer(widget.server);
+            .refreshServer(widget.server, force: force);
       }
       // Statistics and system information come from the session; the
       // statistics probe stands aside while the daemon answers with numbers,
@@ -440,9 +440,9 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage>
   /// Opens a MaidCafe session with the same credential flow the Activity tab
   /// uses, then subscribes to `processes` events.
   Future<void> _startProcessesSse() async {
-    if (_processesSubscription != null || _processesSseAttempted) return;
+    if (_processesSubscription != null) return;
     final session = await _ensureMaidCafeStream();
-    if (session == null || !mounted) return;
+    if (session == null || !mounted || _processesSseAttempted) return;
     try {
       final events = session.openStream(
         events: const {MaidCafeStreamEventType.processes},
@@ -476,7 +476,10 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage>
     if (session != null) {
       _maidCafeStream = session;
       if (!identical(session, cached)) {
+        // A fresh session (a reconnect, or the daemon having restarted)
+        // warrants fresh stream attempts for both tabs.
         _processesSseAttempted = false;
+        _runtimesSseAttempted = false;
       }
     }
     return session;
@@ -577,7 +580,9 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage>
         actions: [
           IconButton(
             tooltip: 'detailRefreshDetails'.tr(),
-            onPressed: connected || daemonStats != null ? _refresh : null,
+            onPressed: connected || daemonStats != null
+                ? () => _refresh(force: true)
+                : null,
             icon: const Icon(Symbols.refresh),
           ),
           const SizedBox(width: 8),

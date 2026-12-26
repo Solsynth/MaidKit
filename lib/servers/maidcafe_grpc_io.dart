@@ -158,7 +158,10 @@ Future<MaidCafeGrpcTransport?> connectMaidCafeGrpc({
     credentials: useTls
         ? const ChannelCredentials.secure()
         : const ChannelCredentials.insecure(),
-    connectionTimeout: const Duration(seconds: 4),
+    // `connectionTimeout` is how long one connection is reused before the next
+    // call makes the client replace it; at a few seconds every later call sends
+    // a client GOAWAY and the connection churns. Only the dial is bounded here.
+    connectTimeout: const Duration(seconds: 4),
   );
   final channel = ClientChannel(host.trim(), port: port, options: options);
   return MaidCafeGrpcIoTransport._(

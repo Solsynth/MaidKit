@@ -58,6 +58,20 @@ class _OpDaemon {
       _json(request, {'ok': true, 'mode': 'daemon', 'id': 'host-1'});
       return;
     }
+    if (path == '/api/v1/stream') {
+      // One accepted SSE response, then the server ends it — what a daemon
+      // restarting under an open stream looks like to the client.
+      request.response.headers.contentType = ContentType(
+        'text',
+        'event-stream',
+      );
+      request.response.write(
+        'event: hello\ndata: {"stream":"v1","version":"0.1.0"}\n\n',
+      );
+      await request.response.flush();
+      await request.response.close();
+      return;
+    }
     requests.add((
       method: request.method,
       path: path,
@@ -938,6 +952,33 @@ cooldownSeconds = 60
           ),
         ),
       );
+    });
+  });
+
+  group('realtime stream over a direct endpoint', () {
+    late _OpDaemon daemon;
+
+    setUp(() async {
+      daemon = _OpDaemon();
+      await daemon.start();
+    });
+
+    tearDown(() async => daemon.stop());
+
+    test('streams over the session address and retires a session whose stream ended', () async {
+      final session = await MaidCafeStreamSession.openAt(
+        manager: SshConnectionManager(() => throw UnimplementedError()),
+        baseUrl: daemon.baseUrl,
+      );
+      addTearDown(session.close);
+
+      final events = await session.openStream().toList();
+      expect(events.single.type, MaidCafeStreamEventType.hello);
+
+      // The accepted stream ended without the consumer cancelling: the
+      // daemon restarted or the transport died. The session must close so
+      // the registry hands out a fresh one and consumers re-subscribe.
+      expect(session.isClosed, isTrue);
     });
   });
 
