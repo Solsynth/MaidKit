@@ -61,7 +61,9 @@ class ServerHealthChip extends StatelessWidget {
       message: stale
           ? 'healthChipStale'.tr(args: [score, band])
           : 'healthChipLive'.tr(args: [score, band]),
-      child: DecoratedBox(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
         decoration: BoxDecoration(
           color: color.withValues(alpha: 0.14),
           borderRadius: BorderRadius.circular(MaidKitRadius.pill),
@@ -80,17 +82,25 @@ class ServerHealthChip extends StatelessWidget {
                 color: color,
               ),
               const SizedBox(width: 4),
-              Text(
-                score,
-                style:
-                    (compact
-                            ? theme.textTheme.labelSmall
-                            : theme.textTheme.labelMedium)
-                        ?.copyWith(
-                          color: scheme.onSurface,
-                          fontWeight: FontWeight.w600,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
+              TweenAnimationBuilder<double>(
+                tween: Tween<double>(
+                  begin: value.score.toDouble(),
+                  end: value.score.toDouble(),
+                ),
+                duration: const Duration(milliseconds: 320),
+                curve: Curves.easeOutCubic,
+                builder: (context, animatedScore, _) => Text(
+                  '${animatedScore.round()}',
+                  style:
+                      (compact
+                              ? theme.textTheme.labelSmall
+                              : theme.textTheme.labelMedium)
+                          ?.copyWith(
+                            color: scheme.onSurface,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                ),
               ),
             ],
           ),

@@ -836,7 +836,8 @@ class _PercentLineChart extends StatelessWidget {
           ),
         ],
       ),
-      duration: Duration.zero,
+      duration: const Duration(milliseconds: 360),
+      curve: Curves.easeOutCubic,
     );
   }
 }
@@ -976,7 +977,8 @@ class _NetworkLineChart extends StatelessWidget {
             ),
         ],
       ),
-      duration: Duration.zero,
+      duration: const Duration(milliseconds: 360),
+      curve: Curves.easeOutCubic,
     );
   }
 

@@ -1081,9 +1081,9 @@ class _DaemonFleetRow extends ConsumerWidget {
         InkWell(
           onTap: busy
               ? null
-              : () => TabNavigator.of(
-                  context,
-                ).push(MaidCafeDaemonDetailPage(daemon: daemon)),
+              : () =>
+                    TabNavigator.of(context)
+                        .push(MaidCafeDaemonDetailPage(daemon: daemon)),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
             child: Row(
@@ -1315,10 +1315,16 @@ class _InlineMetric extends StatelessWidget {
       children: [
         Text(label, style: theme.textTheme.labelSmall?.copyWith(color: muted)),
         const SizedBox(width: 4),
-        Text(
-          value,
-          style: theme.textTheme.labelMedium?.copyWith(
-            fontFeatures: const [FontFeature.tabularFigures()],
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 220),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          child: Text(
+            value,
+            key: ValueKey(value),
+            style: theme.textTheme.labelMedium?.copyWith(
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
         ),
       ],
@@ -1443,9 +1449,8 @@ class _MetricHistoryChart extends StatelessWidget {
                       final firstIndex = touchedSpots.first.spotIndex
                           .clamp(0, samples.length - 1)
                           .toInt();
-                      final sampledAt = DateFormat(
-                        'yyyy-MM-dd HH:mm:ss',
-                      ).format(samples[firstIndex].sentAt.toLocal());
+                      final sampledAt = DateFormat('yyyy-MM-dd HH:mm:ss')
+                          .format(samples[firstIndex].sentAt.toLocal());
                       final items = <LineTooltipItem?>[];
                       for (var i = 0; i < touchedSpots.length; i++) {
                         final spot = touchedSpots[i];
@@ -1503,7 +1508,8 @@ class _MetricHistoryChart extends StatelessWidget {
                     ),
                 ],
               ),
-              duration: Duration.zero,
+              duration: const Duration(milliseconds: 420),
+              curve: Curves.easeOutCubic,
             ),
           ),
           const SizedBox(height: 8),
@@ -1653,12 +1659,18 @@ class _MetricLatestValue extends StatelessWidget {
             color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
-        Text(
-          value,
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: color,
-            fontWeight: FontWeight.w600,
-            fontFeatures: const [FontFeature.tabularFigures()],
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 220),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          child: Text(
+            value,
+            key: ValueKey(value),
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
         ),
       ],

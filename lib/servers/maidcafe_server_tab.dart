@@ -22,6 +22,7 @@ import 'maidcafe_config_editor.dart';
 import 'maidcafe_endpoint_section.dart';
 import 'maidcafe_health_section.dart';
 import 'maidcafe_install.dart';
+import 'maidcafe_metrics_history_section.dart';
 import 'maidcafe_priv.dart';
 import 'maidcafe_uninstall.dart';
 import 'maidcafe_stream.dart';
@@ -184,6 +185,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
   var _autoProbeSpent = false;
   Timer? _autoRetry;
   var _busy = false;
+  var _metricsRefreshTrigger = 0;
   var _transport = 'http';
   String? _message;
   var _state = _MaidCafeState.checking;
@@ -1326,7 +1328,7 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
     }
   }
 
-  Future<void> _refreshMetrics() async {
+  Future<void> _refreshMetrics({bool reloadPanels = false}) async {
     final stream = _stream;
     if (stream == null || _busy) return;
     setState(() {
@@ -1336,7 +1338,10 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
     try {
       await stream.metrics();
       if (mounted) {
-        setState(() => _streamVersion = _streamVersionLabel(stream));
+        setState(() {
+          _streamVersion = _streamVersionLabel(stream);
+          if (reloadPanels) _metricsRefreshTrigger++;
+        });
       }
     } catch (error) {
       Object messageError = error;
@@ -1584,78 +1589,112 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
   Widget _buildInstallation(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final bodyKey = !widget.connected ? 'disconnected' : _state.name;
     return SingleChildScrollView(
       padding: const EdgeInsets.all(MaidKitSpace.xl),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1120),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: scheme.primaryContainer.withValues(alpha: 0.45),
-                  borderRadius: BorderRadius.circular(MaidKitRadius.sm),
-                ),
-                child: Icon(
-                  Symbols.local_cafe,
-                  size: 20,
-                  color: scheme.primary,
-                ),
-              ),
-              const SizedBox(width: MaidKitSpace.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'maidCafeTitle'.tr(),
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+              Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: scheme.primaryContainer.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(MaidKitRadius.sm),
                     ),
-                    if (_streamVersion != null)
-                      Text(
-                        _streamVersion!,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
+                    child: Icon(
+                      Symbols.local_cafe,
+                      size: 20,
+                      color: scheme.primary,
+                    ),
+                  ),
+                  const SizedBox(width: MaidKitSpace.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'maidCafeTitle'.tr(),
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
-                      ),
-                  ],
+                        if (_streamVersion != null)
+                          Text(
+                            _streamVersion!,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  // Only a live stream is worth a check: this header also
+                  // covers hosts where no daemon has answered yet.
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    child: _stream != null
+                        ? Icon(
+                            Symbols.check_circle,
+                            key: const ValueKey('live'),
+                            size: 20,
+                            color: scheme.primary,
+                          )
+                        : const SizedBox.shrink(key: ValueKey('idle')),
+                  ),
+                ],
+              ),
+              const SizedBox(height: MaidKitSpace.lg),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 240),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                child: KeyedSubtree(
+                  key: ValueKey(bodyKey),
+                  child: !widget.connected
+                      ? _connectionPrompt()
+                      : _state == _MaidCafeState.checking
+                      ? _checkingPrompt()
+                      : _state == _MaidCafeState.conflict
+                      ? _conflictPrompt()
+                      : _state == _MaidCafeState.notInstalled
+                      ? _notInstalledPrompt(context)
+                      : _state == _MaidCafeState.unavailable
+                      ? _unavailablePrompt(context)
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            // The daemon's own overview of how the host is
+                            // doing, before the operations that act on it.
+                            if (_stream != null) ...[
+                              MaidCafeHealthSection(
+                                session: _stream!,
+                                refreshTrigger: _metricsRefreshTrigger,
+                              ),
+                              const SizedBox(height: MaidKitSpace.md),
+                              MaidCafeMetricsHistorySection(
+                                session: _stream!,
+                                refreshTrigger: _metricsRefreshTrigger,
+                              ),
+                              const SizedBox(height: MaidKitSpace.sm),
+                            ],
+                            _installationRunning(),
+                          ],
+                        ),
                 ),
               ),
-              // Only a live stream is worth a check: this header also covers
-              // hosts where no daemon has answered yet.
-              if (_stream != null)
-                Icon(Symbols.check_circle, size: 20, color: scheme.primary),
+              if (_message != null) ...[
+                const SizedBox(height: MaidKitSpace.lg),
+                _messageBanner(context),
+              ],
             ],
           ),
-          const SizedBox(height: MaidKitSpace.lg),
-          if (!widget.connected)
-            _connectionPrompt()
-          else if (_state == _MaidCafeState.checking)
-            _checkingPrompt()
-          else if (_state == _MaidCafeState.conflict)
-            _conflictPrompt()
-          else if (_state == _MaidCafeState.notInstalled)
-            _notInstalledPrompt(context)
-          else if (_state == _MaidCafeState.unavailable)
-            _unavailablePrompt(context)
-          else if (_state == _MaidCafeState.running) ...[
-            // The daemon's own overview of how the host is doing, before the
-            // operations that act on it.
-            if (_stream != null) ...[
-              MaidCafeHealthSection(session: _stream!),
-              const SizedBox(height: MaidKitSpace.sm),
-            ],
-            _installationRunning(),
-          ],
-          if (_message != null) ...[
-            const SizedBox(height: MaidKitSpace.lg),
-            _messageBanner(context),
-          ],
-        ],
+        ),
       ),
     );
   }
@@ -2600,6 +2639,97 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
     final scheme = theme.colorScheme;
     final muted = scheme.onSurfaceVariant;
     final latestVersion = _latestVersion;
+
+    final operationsSection = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MaidKitSectionLabel('maidCafeOperations'.tr()),
+        MaidKitSegmentedList(
+          children: [
+            ListTile(
+              leading: Icon(Symbols.tune, color: scheme.primary),
+              title: Text('maidCafeOpenPayloadTab'.tr()),
+              subtitle: Text('maidCafeConfigureHint'.tr()),
+              trailing: Icon(Symbols.chevron_right, color: muted),
+              enabled: !_busy,
+              onTap: _busy
+                  ? null
+                  : () => ref
+                        .read(terminalTabsProvider.notifier)
+                        .openMaidCafePayload(widget.server),
+            ),
+            ListTile(
+              leading: Icon(Symbols.article, color: muted),
+              title: Text('maidCafeViewDaemonLogs'.tr()),
+              subtitle: Text('maidCafeViewDaemonLogsHint'.tr()),
+              trailing: Icon(Symbols.chevron_right, color: muted),
+              enabled: !_busy,
+              onTap: _busy ? null : _showDaemonLogs,
+            ),
+            ListTile(
+              leading: Icon(Symbols.monitoring, color: muted),
+              title: Text('maidCafeRefreshMetrics'.tr()),
+              subtitle: Text('maidCafeRefreshMetricsHint'.tr()),
+              trailing: Icon(Symbols.refresh, size: 18, color: muted),
+              enabled: !_busy,
+              onTap: _busy ? null : () => _refreshMetrics(reloadPanels: true),
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final maintenanceAndDangerSection = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MaidKitSectionLabel('maidCafeMaintenanceSection'.tr()),
+        MaidKitSegmentedList(
+          children: [
+            ListTile(
+              leading: Icon(Symbols.update, color: muted),
+              title: Text('maidCafeCheckUpdate'.tr()),
+              subtitle: Text(
+                latestVersion != null
+                    ? 'maidCafeUpdateAvailableTitle'.tr(args: [latestVersion])
+                    : 'maidCafeCheckUpdateHint'.tr(),
+              ),
+              trailing: Icon(Symbols.chevron_right, color: muted),
+              enabled: !_busy,
+              onTap: _busy ? null : _checkForUpdate,
+            ),
+            ListTile(
+              leading: Icon(Symbols.key, color: muted),
+              title: Text('maidCafeRotateApiSecret'.tr()),
+              subtitle: Text('maidCafeRotateApiSecretHint'.tr()),
+              trailing: Icon(Symbols.chevron_right, color: muted),
+              enabled: !_busy,
+              onTap: _busy ? null : _rotateApiSecret,
+            ),
+          ],
+        ),
+        MaidKitSectionLabel('maidCafeDangerZone'.tr()),
+        MaidKitSegmentedList(
+          children: [
+            ListTile(
+              leading: Icon(Symbols.delete_outline, color: scheme.error),
+              title: Text(
+                'maidCafeUninstall'.tr(),
+                style: TextStyle(color: scheme.error),
+              ),
+              subtitle: Text('maidCafeUninstallHint'.tr()),
+              trailing: OutlinedButton(
+                onPressed: _busy ? null : _uninstall,
+                style: ButtonStyle(
+                  foregroundColor: WidgetStatePropertyAll(scheme.error),
+                ),
+                child: Text('maidCafeUninstall'.tr()),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -2647,83 +2777,23 @@ class _MaidCafeServerTabState extends ConsumerState<MaidCafeServerTab>
             ),
           ),
         ],
-        MaidKitSectionLabel('maidCafeOperations'.tr()),
-        MaidKitSegmentedList(
-          children: [
-            ListTile(
-              leading: Icon(Symbols.tune, color: scheme.primary),
-              title: Text('maidCafeOpenPayloadTab'.tr()),
-              subtitle: Text('maidCafeConfigureHint'.tr()),
-              trailing: Icon(Symbols.chevron_right, color: muted),
-              enabled: !_busy,
-              onTap: _busy
-                  ? null
-                  : () => ref
-                        .read(terminalTabsProvider.notifier)
-                        .openMaidCafePayload(widget.server),
-            ),
-            ListTile(
-              leading: Icon(Symbols.article, color: muted),
-              title: Text('maidCafeViewDaemonLogs'.tr()),
-              subtitle: Text('maidCafeViewDaemonLogsHint'.tr()),
-              trailing: Icon(Symbols.chevron_right, color: muted),
-              enabled: !_busy,
-              onTap: _busy ? null : _showDaemonLogs,
-            ),
-            ListTile(
-              leading: Icon(Symbols.monitoring, color: muted),
-              title: Text('maidCafeRefreshMetrics'.tr()),
-              subtitle: Text('maidCafeRefreshMetricsHint'.tr()),
-              trailing: Icon(Symbols.refresh, size: 18, color: muted),
-              enabled: !_busy,
-              onTap: _busy ? null : _refreshMetrics,
-            ),
-          ],
-        ),
-        MaidKitSectionLabel('maidCafeMaintenanceSection'.tr()),
-        MaidKitSegmentedList(
-          children: [
-            ListTile(
-              leading: Icon(Symbols.update, color: muted),
-              title: Text('maidCafeCheckUpdate'.tr()),
-              subtitle: Text(
-                latestVersion != null
-                    ? 'maidCafeUpdateAvailableTitle'.tr(args: [latestVersion])
-                    : 'maidCafeCheckUpdateHint'.tr(),
-              ),
-              trailing: Icon(Symbols.chevron_right, color: muted),
-              enabled: !_busy,
-              onTap: _busy ? null : _checkForUpdate,
-            ),
-            ListTile(
-              leading: Icon(Symbols.key, color: muted),
-              title: Text('maidCafeRotateApiSecret'.tr()),
-              subtitle: Text('maidCafeRotateApiSecretHint'.tr()),
-              trailing: Icon(Symbols.chevron_right, color: muted),
-              enabled: !_busy,
-              onTap: _busy ? null : _rotateApiSecret,
-            ),
-          ],
-        ),
-        MaidKitSectionLabel('maidCafeDangerZone'.tr()),
-        MaidKitSegmentedList(
-          children: [
-            ListTile(
-              leading: Icon(Symbols.delete_outline, color: scheme.error),
-              title: Text(
-                'maidCafeUninstall'.tr(),
-                style: TextStyle(color: scheme.error),
-              ),
-              subtitle: Text('maidCafeUninstallHint'.tr()),
-              trailing: OutlinedButton(
-                onPressed: _busy ? null : _uninstall,
-                style: ButtonStyle(
-                  foregroundColor: WidgetStatePropertyAll(scheme.error),
-                ),
-                child: Text('maidCafeUninstall'.tr()),
-              ),
-            ),
-          ],
+        LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth < 760) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [operationsSection, maintenanceAndDangerSection],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: operationsSection),
+                const SizedBox(width: MaidKitSpace.lg),
+                Expanded(child: maintenanceAndDangerSection),
+              ],
+            );
+          },
         ),
       ],
     );
