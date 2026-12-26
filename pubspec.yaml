@@ -52,7 +52,7 @@ dependencies:
     git:
       url: https://src.solsynth.dev/SoSYS/Socommon.git
       path: packages/solsynth_express
-      ref: f87988bf10af8ec7b5f45dc0b14add2adc29f52a
+      ref: 8d103a967f04bd9761ad61d8183ace6c4bc42d6e
   flutter_secure_storage: ^11.2.0
   flutter_web_auth_2: ^6.1.0
   hooks_riverpod: ^3.5.0
@@ -62,7 +62,7 @@ dependencies:
     git:
       url: https://src.solsynth.dev/SoSYS/Socommon.git
       path: packages/island_ui_foundation
-      ref: f87988bf10af8ec7b5f45dc0b14add2adc29f52a
+      ref: 8d103a967f04bd9761ad61d8183ace6c4bc42d6e
   window_manager:
     git:
       url: https://github.com/boyan01/window_manager.git

@@ -1145,8 +1145,8 @@ packages:
     dependency: transitive
     description:
       path: "packages/island_editor"
-      ref: f87988bf10af8ec7b5f45dc0b14add2adc29f52a
-      resolved-ref: f87988bf10af8ec7b5f45dc0b14add2adc29f52a
+      ref: "8d103a967f04bd9761ad61d8183ace6c4bc42d6e"
+      resolved-ref: "8d103a967f04bd9761ad61d8183ace6c4bc42d6e"
       url: "https://src.solsynth.dev/SoSYS/Socommon.git"
     source: git
     version: "6.2.0"
@@ -1154,8 +1154,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/island_ui_foundation"
-      ref: f87988bf10af8ec7b5f45dc0b14add2adc29f52a
-      resolved-ref: f87988bf10af8ec7b5f45dc0b14add2adc29f52a
+      ref: "8d103a967f04bd9761ad61d8183ace6c4bc42d6e"
+      resolved-ref: "8d103a967f04bd9761ad61d8183ace6c4bc42d6e"
       url: "https://src.solsynth.dev/SoSYS/Socommon.git"
     source: git
     version: "1.0.0"
@@ -1962,8 +1962,8 @@ packages:
     dependency: transitive
     description:
       path: "packages/solar_network_foundation"
-      ref: f87988bf10af8ec7b5f45dc0b14add2adc29f52a
-      resolved-ref: f87988bf10af8ec7b5f45dc0b14add2adc29f52a
+      ref: "8d103a967f04bd9761ad61d8183ace6c4bc42d6e"
+      resolved-ref: "8d103a967f04bd9761ad61d8183ace6c4bc42d6e"
       url: "https://src.solsynth.dev/SoSYS/Socommon.git"
     source: git
     version: "0.1.0"
@@ -1971,8 +1971,8 @@ packages:
     dependency: transitive
     description:
       path: "packages/solar_network_sdk"
-      ref: f87988bf10af8ec7b5f45dc0b14add2adc29f52a
-      resolved-ref: f87988bf10af8ec7b5f45dc0b14add2adc29f52a
+      ref: "8d103a967f04bd9761ad61d8183ace6c4bc42d6e"
+      resolved-ref: "8d103a967f04bd9761ad61d8183ace6c4bc42d6e"
       url: "https://src.solsynth.dev/SoSYS/Socommon.git"
     source: git
     version: "1.0.0"
@@ -1980,8 +1980,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/solsynth_express"
-      ref: f87988bf10af8ec7b5f45dc0b14add2adc29f52a
-      resolved-ref: f87988bf10af8ec7b5f45dc0b14add2adc29f52a
+      ref: "8d103a967f04bd9761ad61d8183ace6c4bc42d6e"
+      resolved-ref: "8d103a967f04bd9761ad61d8183ace6c4bc42d6e"
       url: "https://src.solsynth.dev/SoSYS/Socommon.git"
     source: git
     version: "0.1.0"
