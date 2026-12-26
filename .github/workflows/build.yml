@@ -327,6 +327,12 @@ jobs:
             echo "flutter pub get failed (attempt $attempt); retrying in 10s"
             sleep 10
           done
+      # cargokit's Gradle plugin (bundled with super_native_extensions and
+      # irondash_engine_context) calls Project.exec (removed in Gradle 9) and
+      # parses compileSdkVersion with substring(8), which breaks on API 37's
+      # "android-37.0". See buildtools/fix-cargokit-android.sh.
+      - name: Patch cargokit for Android build
+        run: bash buildtools/fix-cargokit-android.sh
       - run: dart run build_runner build --delete-conflicting-outputs
       - run: flutter build apk --release --split-per-abi --dart-define=DISTRIBUTION_API_BASE_URL="${{ vars.DISTRIBUTION_API_BASE_URL }}" --dart-define=DISTRIBUTION_PRODUCT_ID="${{ vars.DISTRIBUTION_PRODUCT_ID }}"
       - name: Archive Android artifacts
