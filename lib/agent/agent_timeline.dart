@@ -348,35 +348,36 @@ class _AgentTimelineState extends State<AgentTimeline> {
       ),
     );
 
-    final hasFade = _topFade > 0.01 || _bottomFade > 0.01;
+    // Keep the ShaderMask in the tree even at zero fade: swapping it for the
+    // bare list disposes the ListView subtree (and every expanded disclosure
+    // state) whenever expanding a row changes the scroll extent and toggles
+    // the edge fade.
     return NotificationListener<ScrollMetricsNotification>(
       onNotification: (notification) {
         _syncEdgeFades(notification.metrics);
         return false;
       },
-      child: hasFade
-          ? ShaderMask(
-              blendMode: BlendMode.dstIn,
-              shaderCallback: (bounds) {
-                final h = bounds.height;
-                final fadeFraction = h > 0
-                    ? (_edgeFadeExtent / h).clamp(0.0, 0.2)
-                    : 0.0;
-                return LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.white.withValues(alpha: 1.0 - _topFade),
-                    Colors.white,
-                    Colors.white,
-                    Colors.white.withValues(alpha: 1.0 - _bottomFade),
-                  ],
-                  stops: [0.0, fadeFraction, 1.0 - fadeFraction, 1.0],
-                ).createShader(bounds);
-              },
-              child: list,
-            )
-          : list,
+      child: ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (bounds) {
+          final h = bounds.height;
+          final fadeFraction = h > 0
+              ? (_edgeFadeExtent / h).clamp(0.0, 0.2)
+              : 0.0;
+          return LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Colors.white.withValues(alpha: 1.0 - _topFade),
+              Colors.white,
+              Colors.white,
+              Colors.white.withValues(alpha: 1.0 - _bottomFade),
+            ],
+            stops: [0.0, fadeFraction, 1.0 - fadeFraction, 1.0],
+          ).createShader(bounds);
+        },
+        child: list,
+      ),
     );
   }
 }
