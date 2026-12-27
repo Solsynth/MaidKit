@@ -580,15 +580,22 @@ Future<void> _installMaidCafeDaemon({
         architecture: distributionTarget.architecture,
       );
       if (packageManager != null) {
-        await manager.runPackageAction(
-          server.id,
-          manager: packageManager,
-          action: PackageAction.install,
-          packageName: _maidCafeDownloadPackage(packageManager),
-          sshUserIsRoot: server.username == 'root',
-          sudoPassword: sudoPassword,
-          onOutput: onOutput,
-        );
+        for (final packageName in [
+          _maidCafeDownloadPackage(packageManager),
+          // `setfacl` grants the login account immediate access to the
+          // daemon socket for processes that are already running.
+          if (transport != 'stdio') 'acl',
+        ]) {
+          await manager.runPackageAction(
+            server.id,
+            manager: packageManager,
+            action: PackageAction.install,
+            packageName: packageName,
+            sshUserIsRoot: server.username == 'root',
+            sudoPassword: sudoPassword,
+            onOutput: onOutput,
+          );
+        }
       } else {
         await manager.runPrivilegedScriptSnippet(
           server.id,
@@ -656,6 +663,37 @@ Future<void> _installMaidCafeDaemon({
   );
 }
 
+/// Grants the account that ran the install access to the daemon's local
+/// socket and configuration.
+///
+/// PaseoMaid discovers the daemon by running `mcc info --json` as the login
+/// user, while the socket directory and config are restricted to the
+/// `maidcafe` group. Group membership covers new login sessions, and a POSIX
+/// ACL grants already-running processes (such as a Paseo daemon) access
+/// immediately. The default ACL on the runtime directory is inherited by the
+/// socket the daemon recreates on every restart; `RuntimeDirectoryPreserve`
+/// keeps that directory across restarts.
+String _maidCafeOperatorAccessScript({required bool stdio}) {
+  if (stdio) return '';
+  return r'''
+operator="${SUDO_USER:-$(id -un)}"
+if [ -n "$operator" ] && [ "$operator" != "root" ] && id "$operator" >/dev/null 2>&1; then
+  getent group maidcafe >/dev/null 2>&1 || groupadd --system maidcafe
+  id -nG "$operator" 2>/dev/null | tr ' ' '\n' | grep -qx maidcafe || usermod -aG maidcafe "$operator" || true
+  if command -v setfacl >/dev/null 2>&1; then
+    setfacl -m "u:$operator:r--" /etc/maidcafe/config.toml 2>/dev/null || true
+    if [ -d /run/maidcafe ]; then
+      setfacl -m "u:$operator:r-x" /run/maidcafe 2>/dev/null || true
+      setfacl -d -m "u:$operator:rw-" /run/maidcafe 2>/dev/null || true
+    fi
+    if [ -S /run/maidcafe/daemon.sock ]; then
+      setfacl -m "u:$operator:rw-" /run/maidcafe/daemon.sock 2>/dev/null || true
+    fi
+  fi
+fi
+''';
+}
+
 /// The systemd unit MaidKit owns for the daemon. sudo needs its setuid bit
 /// for user-switching actions, so `NoNewPrivileges` is dropped only when a
 /// run-as user is configured; the install and config-sync scripts keep this
@@ -677,6 +715,7 @@ ExecReload=/bin/kill -HUP \$MAINPID
 Restart=on-failure
 RuntimeDirectory=maidcafe
 RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
 ${needsSudo ? '# NoNewPrivileges: disabled because the daemon delegates to sudo' : 'NoNewPrivileges=true'}
 ReadWritePaths=/etc/maidcafe
 PrivateTmp=true
@@ -852,13 +891,14 @@ if [ -n "\$new_version" ]; then
   fi
 fi
 ''';
+  final operatorAccess = _maidCafeOperatorAccessScript(stdio: stdio);
   if (updateOnly) {
     return '''set -eu
 ${stdio ? '' : '''command -v systemctl >/dev/null 2>&1 || {
   echo "MaidCafe daemon installation requires systemd." >&2
   exit 1
 }
-'''}$binaryInstall$versionBump$restartHealth''';
+'''}$binaryInstall$versionBump$restartHealth$operatorAccess''';
   }
   final serviceInstall = stdio
       ? ''
@@ -909,8 +949,9 @@ ${stdio ? '' : '''command -v systemctl >/dev/null 2>&1 || {
   echo "MaidCafe daemon installation requires systemd." >&2
   exit 1
 }
-'''}${stdio ? '' : '''if ! id maidcafe >/dev/null 2>&1; then
-  useradd --system --home /var/lib/maidcafe --create-home maidcafe
+'''}${stdio ? '' : '''getent group maidcafe >/dev/null 2>&1 || groupadd --system maidcafe
+if ! id maidcafe >/dev/null 2>&1; then
+  useradd --system --home /var/lib/maidcafe --create-home --gid maidcafe maidcafe
 fi
 '''}$binaryInstall
 install -d -o root -g root -m 0755 /etc/maidcafe
@@ -957,7 +998,7 @@ if [ ! -f /etc/maidcafe/host-id ]; then
 fi
 ${buildMaidCafeActionScriptsScript(actions, stdio: stdio, runAsUsers: runAsUsers)}
 ${buildMaidCafeAlarmFragmentsScript(alarms, stdio: stdio)}
-$serviceInstall''';
+$serviceInstall$operatorAccess''';
 }
 
 /// Strips legacy `[[daemon.actions]]` blocks from [currentConfig]: actions now
@@ -1142,7 +1183,8 @@ String buildMaidCafeUploadsPatchScript({
   final installMode = stdio ? '0644' : '0660';
   final installGroup = stdio ? 'root' : 'maidcafe';
   return '''set -eu
-${maidCafeInstallBase64Snippet(encoded: encodedConfig, destination: configPath, group: installGroup, mode: installMode)}''';
+${maidCafeInstallBase64Snippet(encoded: encodedConfig, destination: configPath, group: installGroup, mode: installMode)}
+${_maidCafeOperatorAccessScript(stdio: stdio)}''';
 }
 
 /// Builds a root-owned MaidCafe save script: patches only the edited values
@@ -1374,7 +1416,8 @@ $privScript
 ${maidCafeInstallBase64Snippet(encoded: encodedConfig, destination: configPath, group: installGroup, mode: installMode)}
 ${buildMaidCafeActionScriptsScript(actions, stdio: transport == 'stdio', runAsUsers: runAsUsers)}
 ${buildMaidCafeAlarmFragmentsScript(alarms, stdio: transport == 'stdio')}
-$serviceReconcile''';
+$serviceReconcile
+${_maidCafeOperatorAccessScript(stdio: transport == 'stdio')}''';
 }
 
 /// Patches every modeled field of [config] into [currentConfig], preserving
@@ -1605,7 +1648,8 @@ $privScript
 ${maidCafeInstallBase64Snippet(encoded: encodedConfig, destination: configPath, group: installGroup, mode: installMode)}
 ${buildMaidCafeActionScriptsScript(actions, stdio: transport == 'stdio', runAsUsers: runAsUsers)}
 ${buildMaidCafeAlarmFragmentsScript(alarms, stdio: transport == 'stdio')}
-$serviceReconcile''';
+$serviceReconcile
+${_maidCafeOperatorAccessScript(stdio: transport == 'stdio')}''';
 }
 
 /// Builds a root-owned script that writes [content] verbatim to the daemon's
@@ -1628,7 +1672,8 @@ String buildMaidCafeRawConfigScript({
   return '''set -eu
 install -d -o root -g root -m 0755 /etc/maidcafe
 ${maidCafeInstallBase64Snippet(encoded: encoded, destination: configPath, group: group, mode: mode)}
-$apply''';
+$apply
+${_maidCafeOperatorAccessScript(stdio: stdio)}''';
 }
 
 void _validateMaidCafeConfigFields({

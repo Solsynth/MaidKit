@@ -428,6 +428,96 @@ void main() {
     );
   });
 
+  test(
+    'installer grants the login account immediate and durable mcc access',
+    () {
+      final script = buildMaidCafeDaemonInstallScript(
+        daemonId: 'daemon-1',
+        cloudUrl: '',
+        cloudSecret: '',
+        artifactUrl: 'https://dist.example/maidcafe-daemon.tar',
+      );
+
+      expect(script, contains('RuntimeDirectoryPreserve=yes'));
+      expect(script, contains(r'operator="${SUDO_USER:-$(id -un)}"'));
+      expect(script, contains(r'usermod -aG maidcafe "$operator"'));
+      expect(
+        script,
+        contains(r'setfacl -m "u:$operator:r--" /etc/maidcafe/config.toml'),
+      );
+      expect(
+        script,
+        contains(r'setfacl -d -m "u:$operator:rw-" /run/maidcafe'),
+      );
+      expect(
+        script,
+        contains(r'setfacl -m "u:$operator:rw-" /run/maidcafe/daemon.sock'),
+      );
+      // The grant runs after the service started and created its socket.
+      expect(
+        script.indexOf(
+          r'setfacl -m "u:$operator:rw-" /run/maidcafe/daemon.sock',
+        ),
+        greaterThan(script.indexOf('systemctl restart maidcafe-daemon')),
+      );
+    },
+  );
+
+  test('updates and config saves keep the login account grant in place', () {
+    final update = buildMaidCafeDaemonInstallScript(
+      daemonId: 'daemon-1',
+      cloudUrl: '',
+      cloudSecret: '',
+      artifactUrl: 'https://dist.example/maidcafe-daemon.tar',
+      transport: 'http',
+      updateOnly: true,
+    );
+    expect(update, contains(r'usermod -aG maidcafe "$operator"'));
+    expect(
+      update,
+      contains(r'setfacl -m "u:$operator:r--" /etc/maidcafe/config.toml'),
+    );
+
+    final save = buildMaidCafeDaemonConfigScript(
+      currentConfig: _baseConfig,
+      daemonId: 'maidkit-1',
+      cloudUrl: 'https://mkc.solsynth.dev',
+      cloudSecret: 'cloud-secret',
+      transport: 'http',
+    );
+    expect(save, contains(r'usermod -aG maidcafe "$operator"'));
+    expect(
+      save,
+      contains(r'setfacl -m "u:$operator:r--" /etc/maidcafe/config.toml'),
+    );
+
+    final raw = buildMaidCafeRawConfigScript(
+      content: _baseConfig,
+      restart: false,
+    );
+    expect(raw, contains(r'usermod -aG maidcafe "$operator"'));
+
+    final uploads = buildMaidCafeUploadsPatchScript(
+      currentConfig: _baseConfig,
+      values: maidCafeUploadsPatchTomlValues({'statusUploadEnabled': true}),
+    );
+    expect(uploads, contains(r'usermod -aG maidcafe "$operator"'));
+  });
+
+  test('stdio installs do not touch host login groups or ACLs', () {
+    final script = buildMaidCafeDaemonInstallScript(
+      daemonId: 'daemon-1',
+      cloudUrl: '',
+      cloudSecret: '',
+      artifactUrl: 'https://dist.example/maidcafe-daemon.tar',
+      transport: 'stdio',
+    );
+
+    expect(script, isNot(contains('usermod -aG maidcafe')));
+    expect(script, isNot(contains('setfacl')));
+    expect(script, isNot(contains('groupadd')));
+  });
+
   test('updates replace only the daemon binary and record the new version', () {
     final script = buildMaidCafeDaemonInstallScript(
       daemonId: 'daemon-1',
