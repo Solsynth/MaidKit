@@ -16,6 +16,7 @@ on:
           - windows
           - linux
           - android
+          - web
       msstore:
         description: "Submit the Windows build to Microsoft Store (draft = refresh the Partner Center draft only)"
         required: true
@@ -341,6 +342,40 @@ jobs:
         with:
           name: build-output-android
           path: build/app/outputs/flutter-apk/app-*-release.apk
+
+  # Deploys the Flutter web build to the `maidkit` Cloudflare Pages project.
+  # Requires repository secrets CLOUDFLARE_API_TOKEN (Pages: Edit) and
+  # CLOUDFLARE_ACCOUNT_ID.
+  deploy-web:
+    if: github.event_name == 'push' || github.event.inputs.platform == 'all' || github.event.inputs.platform == 'web'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@v4
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.4
+          cache: true
+      # Retry + HTTP/1.1: git deps clone from src.solsynth.dev behind
+      # Cloudflare, which intermittently resets large pack transfers (curl 56).
+      - name: flutter pub get
+        shell: bash
+        run: |
+          git config --global http.version HTTP/1.1
+          for attempt in 1 2 3; do
+            flutter pub get && break
+            echo "flutter pub get failed (attempt $attempt); retrying in 10s"
+            sleep 10
+          done
+      - name: Build web
+        run: flutter build web --base-href=/ --release --dart-define=DISTRIBUTION_API_BASE_URL="${{ vars.DISTRIBUTION_API_BASE_URL }}" --dart-define=DISTRIBUTION_PRODUCT_ID="${{ vars.DISTRIBUTION_PRODUCT_ID }}"
+      - name: Deploy to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy build/web --project-name=maidkit --branch=master
 
   # Configure repository variables DISTRIBUTION_API_BASE_URL and
   # DISTRIBUTION_PRODUCT_ID, plus secret DISTRIBUTION_UPLOAD_KEY.

@@ -30,7 +30,7 @@ echo "Deploying to Cloudflare Pages..."
 BUILD_DIR="build/web"
 
 cd "$BUILD_DIR"
-wrangler pages deploy . --project-name="$PROJECT_NAME" --branch main
+wrangler pages deploy . --project-name="$PROJECT_NAME" --branch master
 cd -
 
 echo "Done! Web app version $FLUTTER_VERSION has been deployed to Cloudflare Pages."
