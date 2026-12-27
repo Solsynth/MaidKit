@@ -7,6 +7,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   desktop_webview_window
   file_saver
   firebase_core
+  flutter_inappwebview_windows
   flutter_secure_storage_windows
   gal
   irondash_engine_context
