@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# Patches cargokit's Gradle plugin in the pub cache so Android builds work on
-# Gradle 9 / AGP 9 with compileSdk 37.
+# Patches Flutter plugin Gradle scripts in the pub cache so Android builds work
+# on Gradle 9 / AGP 9 with compileSdk 37.
 #
-# super_native_extensions 0.9.1 and irondash_engine_context 0.5.5 bundle
-# cargokit's plugin.gradle, which has two incompatibilities:
+# 1. CargoKit (bundled with super_native_extensions 0.9.1 and
+#    irondash_engine_context 0.5.5):
+#    - Calls Project.exec, removed in Gradle 9. Replace it with the injected
+#      ExecOperations service.
+#    - Parses android.compileSdkVersion with substring(8). AGP 9 reports API
+#      37 as "android-37.0" (API 37 introduced minor SDK levels), so
+#      substring(8) yields "37.0" and `as int` throws NumberFormatException:
+#      For input string: "37.0". Extract the leading integer instead.
+# 2. flutter_inappwebview_android 1.1.3 (pulled via solar_network_foundation):
+#    - Calls getDefaultProguardFile('proguard-android.txt'), rejected by AGP 9
+#      because it includes -dontoptimize. Use proguard-android-optimize.txt.
 #
-# 1. It calls Project.exec, removed in Gradle 9. Replace it with the injected
-#    ExecOperations service.
-# 2. It parses android.compileSdkVersion with substring(8). AGP 9 reports API
-#    37 as "android-37.0" (API 37 introduced minor SDK levels), so substring(8)
-#    yields "37.0" and `as int` throws NumberFormatException: For input string:
-#    "37.0". Extract the leading integer instead.
-#
-# Remove this script once super_native_extensions ships a cargokit with both
-# fixes (0.10+ moves to native assets and drops cargokit).
-#
+# Remove each patch once its package ships the fix upstream.
 # Idempotent: safe to run on every `flutter pub get` / build.
 set -euo pipefail
 
@@ -78,4 +78,26 @@ for path in files:
         with open(path, "w", encoding="utf-8") as f:
             f.write(content)
         print(f"Patched: {path}")
+
+# AGP 9 rejects proguard-android.txt because it includes -dontoptimize.
+proguard_files = sorted(
+    set(
+        glob.glob(os.path.join(hosted_dir, "*", "android", "build.gradle"))
+        + glob.glob(os.path.join(hosted_dir, "*", "android", "build.gradle.kts"))
+    )
+)
+proguard_patched = 0
+for path in proguard_files:
+    with open(path, "r", encoding="utf-8") as f:
+        original = f.read()
+    if "proguard-android.txt" not in original:
+        continue
+    content = original.replace("proguard-android.txt", "proguard-android-optimize.txt")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+    proguard_patched += 1
+    print(f"Patched ProGuard default: {path}")
+
+if proguard_patched == 0:
+    print("OK (no proguard-android.txt references found).")
 PY

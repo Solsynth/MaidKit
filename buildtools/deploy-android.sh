@@ -35,12 +35,12 @@ done
 
 if [ "$SKIP_BUILD" = false ]; then
   echo "Building Flutter Android APK..."
+  flutter pub get
   if [ "$SKIP_PATCH" = false ]; then
-    ./buildtools/patch-android-gradle-cfg.sh
+    ./buildtools/patch-android-plugins.sh
   else
     echo "Skipping gradle patch (--no-patch flag detected)..."
   fi
-  flutter pub get
   dart run build_runner build --delete-conflicting-outputs
   ./buildtools/flutter.sh build apk --release --split-per-abi
 else
