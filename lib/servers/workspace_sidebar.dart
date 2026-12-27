@@ -11,6 +11,7 @@ import 'package:maid_kit/data/local/app_database.dart';
 import 'package:maid_kit/shared/presentation/empty_state.dart';
 import 'package:maid_kit/theme.dart';
 
+import 'file_management_state.dart';
 import 'file_management_tab.dart';
 import 'server_connection_actions.dart';
 import 'server_models.dart';
@@ -341,13 +342,21 @@ class _WorkspaceSidebarState extends ConsumerState<WorkspaceSidebar> {
                     child: Row(
                       children: [
                         Expanded(
-                          child: _SidebarSectionButton(
-                            icon: Symbols.folder_open,
-                            label: 'sidebarFiles'.tr(),
-                            selected:
-                                state.section == WorkspaceSidebarSection.files,
-                            onTap: () => notifier.setSection(
+                          child: FileDragHoverSwitch(
+                            enabled:
+                                state.section != WorkspaceSidebarSection.files,
+                            onActivate: () => notifier.setSection(
                               WorkspaceSidebarSection.files,
+                            ),
+                            child: _SidebarSectionButton(
+                              icon: Symbols.folder_open,
+                              label: 'sidebarFiles'.tr(),
+                              selected:
+                                  state.section ==
+                                  WorkspaceSidebarSection.files,
+                              onTap: () => notifier.setSection(
+                                WorkspaceSidebarSection.files,
+                              ),
                             ),
                           ),
                         ),

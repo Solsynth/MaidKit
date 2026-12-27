@@ -29,6 +29,7 @@ import 'package:maid_kit/theme.dart';
 
 import 'external_file_sync_service.dart';
 import 'file_editor_tab.dart';
+import 'file_management_state.dart';
 import 'remote_file_client_resolver.dart';
 import 'remote_file_system.dart';
 import 'remote_transfer.dart';
@@ -40,8 +41,6 @@ import 'transfer_conflict_preferences.dart';
 import 'upload_tree.dart';
 
 enum _FileSide { left, remote }
-
-enum _ClipboardMode { copy, cut }
 
 enum _ArchiveFormat { zip, tarGzip }
 
@@ -91,43 +90,6 @@ enum _TransferConflictChoice { overwrite, keepBoth, skip }
 /// one-off action, so it always offers the overwrite choice instead of
 /// silently renaming or overwriting the way the saved transfer mode would.
 const TransferConflictMode _kDropConflictMode = TransferConflictMode.ask;
-
-class _ClipboardEntry {
-  const _ClipboardEntry({
-    required this.side,
-    required this.path,
-    required this.name,
-    required this.isDirectory,
-    this.serverId,
-    this.isSymbolicLink = false,
-  });
-
-  final _FileSide side;
-  final String path;
-  final String name;
-  final bool isDirectory;
-  final bool isSymbolicLink;
-
-  /// Set when this entry belongs to the optional second remote pane.
-  final int? serverId;
-}
-
-class _FileClipboard {
-  const _FileClipboard({required this.mode, required this.entries});
-
-  final _ClipboardMode mode;
-  final List<_ClipboardEntry> entries;
-
-  bool get isEmpty => entries.isEmpty;
-  bool get isNotEmpty => entries.isNotEmpty;
-}
-
-class _FileDragData {
-  const _FileDragData({required this.side, required this.entries});
-
-  final _FileSide side;
-  final List<_ClipboardEntry> entries;
-}
 
 class FileManagementTabView extends ConsumerStatefulWidget {
   const FileManagementTabView({
@@ -183,7 +145,6 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
 
   /// Ids of the transfers this tab has queued.
   final _transferIds = <String>{};
-  String? _workingPath;
   var _draggingFiles = false;
   _FileSide? _dropTargetSide;
   Future<RemoteFileClient>? _fileClient;
@@ -212,7 +173,6 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
   int? _leftAnchorIndex;
   int? _remoteAnchorIndex;
   _FileSide? _focusedSide = _FileSide.remote;
-  _FileClipboard? _clipboard;
 
   var _showHiddenLeft = false;
   var _showHiddenRemote = false;
@@ -662,7 +622,33 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
   ///
   /// A queued transfer already holds its destination directory, so renaming or
   /// creating an entry there would race it.
-  bool get _busy => _workingPath != null || _transferIds.isNotEmpty;
+  bool get _busy => _transferIds.isNotEmpty;
+
+  int _serverIdFor(_FileSide side) =>
+      side == _FileSide.left ? _leftServerId! : widget.tab.serverId;
+
+  String _serverNameFor(_FileSide side) {
+    if (side == _FileSide.remote) {
+      return _serverRecord()?.name ?? widget.tab.serverName;
+    }
+    return (ref.read(serversProvider).asData?.value ?? const <Server>[])
+            .where((server) => server.id == _leftServerId)
+            .firstOrNull
+            ?.name ??
+        'fileManagerAnotherServer'.tr();
+  }
+
+  String _directoryFor(_FileSide side) =>
+      side == _FileSide.left ? _leftRemotePath : _remotePath;
+
+  String _instanceIdFor(_FileSide side) => '${widget.tab.id}:${side.name}';
+
+  void _notifyDirectoriesChanged(
+    Iterable<({int serverId, String directory})> locations,
+  ) {
+    if (!mounted) return;
+    ref.read(fileDirectoryChangeProvider.notifier).notifyTouched(locations);
+  }
 
   @override
   void dispose() {
@@ -1187,80 +1173,104 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
     });
   }
 
-  List<_ClipboardEntry> _entriesForSelection(_FileSide side) {
+  List<FileClipboardEntry> _entriesForSelection(_FileSide side) {
     if (side == _FileSide.left) {
+      final serverId = _leftServerId;
+      if (serverId == null) return const [];
+      final serverName = _serverNameFor(_FileSide.left);
       return [
         for (final entry in _leftRemoteEntries)
           if (_selectedLeftPaths.contains(
             _joinRemotePath(_leftRemotePath, entry.filename),
           ))
-            _ClipboardEntry(
-              side: _FileSide.left,
-              serverId: _leftServerId,
+            FileClipboardEntry(
+              serverId: serverId,
+              serverName: serverName,
               path: _joinRemotePath(_leftRemotePath, entry.filename),
               name: entry.filename,
               isDirectory: entry.attr.isDirectory,
               isSymbolicLink: _leftRemoteSymlinkPaths.contains(
                 _joinRemotePath(_leftRemotePath, entry.filename),
               ),
+              size: entry.attr.size,
             ),
       ];
     }
+    final serverName = _serverNameFor(_FileSide.remote);
     return [
       for (final entry in _remoteEntries)
         if (_selectedRemotePaths.contains(
           _joinRemotePath(_remotePath, entry.filename),
         ))
-          _ClipboardEntry(
-            side: _FileSide.remote,
+          FileClipboardEntry(
+            serverId: widget.tab.serverId,
+            serverName: serverName,
             path: _joinRemotePath(_remotePath, entry.filename),
             name: entry.filename,
             isDirectory: entry.attr.isDirectory,
             isSymbolicLink: _remoteSymlinkPaths.contains(
               _joinRemotePath(_remotePath, entry.filename),
             ),
+            size: entry.attr.size,
           ),
     ];
   }
 
-  _ClipboardEntry _clipboardEntryForLeft(SftpName entry) => _ClipboardEntry(
-    side: _FileSide.left,
-    serverId: _leftServerId,
-    path: _joinRemotePath(_leftRemotePath, entry.filename),
-    name: entry.filename,
-    isDirectory: entry.attr.isDirectory,
-    isSymbolicLink: _leftRemoteSymlinkPaths.contains(
-      _joinRemotePath(_leftRemotePath, entry.filename),
-    ),
-  );
+  FileClipboardEntry _clipboardEntryForLeft(SftpName entry) =>
+      FileClipboardEntry(
+        serverId: _leftServerId!,
+        serverName: _serverNameFor(_FileSide.left),
+        path: _joinRemotePath(_leftRemotePath, entry.filename),
+        name: entry.filename,
+        isDirectory: entry.attr.isDirectory,
+        isSymbolicLink: _leftRemoteSymlinkPaths.contains(
+          _joinRemotePath(_leftRemotePath, entry.filename),
+        ),
+        size: entry.attr.size,
+      );
 
-  _FileDragData _dragDataForLeft(SftpName entry) {
+  FileDragData _dragDataForLeft(SftpName entry) {
     final path = _joinRemotePath(_leftRemotePath, entry.filename);
     final selected = _selectedLeftPaths.contains(path)
         ? _entriesForSelection(_FileSide.left)
         : [_clipboardEntryForLeft(entry)];
-    return _FileDragData(side: _FileSide.left, entries: selected);
+    return FileDragData(
+      sourceServerId: _leftServerId!,
+      sourceServerName: _serverNameFor(_FileSide.left),
+      sourceDirectory: _leftRemotePath,
+      sourceInstanceId: _instanceIdFor(_FileSide.left),
+      entries: selected,
+    );
   }
 
-  _ClipboardEntry _clipboardEntryForRemote(SftpName entry) => _ClipboardEntry(
-    side: _FileSide.remote,
-    path: _joinRemotePath(_remotePath, entry.filename),
-    name: entry.filename,
-    isDirectory: entry.attr.isDirectory,
-    isSymbolicLink: _remoteSymlinkPaths.contains(
-      _joinRemotePath(_remotePath, entry.filename),
-    ),
-  );
+  FileClipboardEntry _clipboardEntryForRemote(SftpName entry) =>
+      FileClipboardEntry(
+        serverId: widget.tab.serverId,
+        serverName: _serverNameFor(_FileSide.remote),
+        path: _joinRemotePath(_remotePath, entry.filename),
+        name: entry.filename,
+        isDirectory: entry.attr.isDirectory,
+        isSymbolicLink: _remoteSymlinkPaths.contains(
+          _joinRemotePath(_remotePath, entry.filename),
+        ),
+        size: entry.attr.size,
+      );
 
-  _FileDragData _dragDataForRemote(SftpName entry) {
+  FileDragData _dragDataForRemote(SftpName entry) {
     final path = _joinRemotePath(_remotePath, entry.filename);
     final selected = _selectedRemotePaths.contains(path)
         ? _entriesForSelection(_FileSide.remote)
         : [_clipboardEntryForRemote(entry)];
-    return _FileDragData(side: _FileSide.remote, entries: selected);
+    return FileDragData(
+      sourceServerId: widget.tab.serverId,
+      sourceServerName: _serverNameFor(_FileSide.remote),
+      sourceDirectory: _remotePath,
+      sourceInstanceId: _instanceIdFor(_FileSide.remote),
+      entries: selected,
+    );
   }
 
-  Future<void> _renameEntry(_ClipboardEntry entry) async {
+  Future<void> _renameEntry(FileClipboardEntry entry) async {
     if (_busy) return;
     final name = await _showFileNameSheet(
       context,
@@ -1271,39 +1281,23 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
     );
     if (name == null || name == entry.name || !mounted) return;
 
-    setState(() => _workingPath = entry.path);
-    try {
-      final files = entry.serverId == null
-          ? await _files()
-          : await _leftFiles();
-      final destination = _joinRemotePath(_parentRemotePath(entry.path), name);
-      await files.rename(entry.path, destination);
-      if (entry.serverId == null) {
-        await _refreshRemote();
-      } else {
-        await _refreshLeftRemote();
-      }
-
-      if (mounted) {
-        showStyledSnackBar(
-          message: name,
-          title: 'fileManagerRenamed'.tr(),
-          icon: Symbols.check_circle,
-          accentColor: Theme.of(context).colorScheme.primary,
-        );
-      }
-    } catch (error) {
-      if (mounted) {
-        showStyledSnackBar(
-          message: error.toString(),
-          title: 'fileManagerRenameFailed'.tr(),
-          icon: Symbols.error,
-          accentColor: Theme.of(context).colorScheme.error,
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _workingPath = null);
-    }
+    final parentDir = _parentRemotePath(entry.path);
+    final destination = _joinRemotePath(parentDir, name);
+    _runTransfer(
+      title: 'fileManagerRenaming'.tr(args: [entry.name]),
+      totalBytes: null,
+      pauseable: false,
+      completeTitle: 'fileManagerRenamed'.tr(),
+      failedTitle: 'fileManagerRenameFailed'.tr(),
+      action: (controller, _) async {
+        controller.throwIfCancelled();
+        final files = await _filesFor(entry.serverId);
+        await files.rename(entry.path, destination);
+        _notifyDirectoriesChanged([
+          (serverId: entry.serverId, directory: parentDir),
+        ]);
+      },
+    );
   }
 
   Future<void> _createFolder(_FileSide side) async {
@@ -1316,95 +1310,125 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
     );
     if (name == null || !mounted) return;
 
-    setState(() => _workingPath = name);
-    try {
-      final files = side == _FileSide.left
-          ? await _leftFiles()
-          : await _files();
-      final directory = side == _FileSide.left ? _leftRemotePath : _remotePath;
-      await files.mkdir(_joinRemotePath(directory, name));
-      if (side == _FileSide.left) {
-        await _refreshLeftRemote();
-      } else {
-        await _refreshRemote();
-      }
-
-      if (mounted) {
-        showStyledSnackBar(
-          message: name,
-          title: 'fileManagerFolderCreated'.tr(),
-          icon: Symbols.check_circle,
-          accentColor: Theme.of(context).colorScheme.primary,
-        );
-      }
-    } catch (error) {
-      if (mounted) {
-        showStyledSnackBar(
-          message: error.toString(),
-          title: 'fileManagerCreateFolderFailed'.tr(),
-          icon: Symbols.error,
-          accentColor: Theme.of(context).colorScheme.error,
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _workingPath = null);
-    }
+    final serverId = _serverIdFor(side);
+    final directory = _directoryFor(side);
+    _runTransfer(
+      title: 'fileManagerCreating'.tr(args: [name]),
+      totalBytes: null,
+      pauseable: false,
+      completeTitle: 'fileManagerFolderCreated'.tr(),
+      failedTitle: 'fileManagerCreateFolderFailed'.tr(),
+      action: (controller, _) async {
+        controller.throwIfCancelled();
+        final files = await _filesFor(serverId);
+        await files.mkdir(_joinRemotePath(directory, name));
+        _notifyDirectoriesChanged([(serverId: serverId, directory: directory)]);
+      },
+    );
   }
 
-  void _setClipboard(_ClipboardMode mode) {
+  void _setClipboard(FileClipboardMode mode) {
     final side = _focusedSide;
     if (side == null) return;
     final entries = _entriesForSelection(side);
     if (entries.isEmpty) return;
-    setState(() {
-      _clipboard = _FileClipboard(mode: mode, entries: entries);
-    });
+    ref.read(fileClipboardProvider.notifier).setClipboard(mode, entries);
     if (!mounted) return;
     final label = entries.length == 1
         ? entries.first.name
         : '${entries.length} items';
     showStyledSnackBar(
       message: label,
-      title: mode == _ClipboardMode.copy
+      title: mode == FileClipboardMode.copy
           ? 'fileManagerCopied'.tr()
           : 'fileManagerCut'.tr(),
-      icon: mode == _ClipboardMode.copy
+      icon: mode == FileClipboardMode.copy
           ? Symbols.content_copy
           : Symbols.content_cut,
       accentColor: Theme.of(context).colorScheme.primary,
     );
   }
 
+  bool _canAcceptDropInto(
+    FileDragData data, {
+    required int targetServerId,
+    required String targetDirectory,
+  }) {
+    if (data.entries.isEmpty) return false;
+    if (data.sourceServerId == targetServerId &&
+        data.sourceDirectory == targetDirectory) {
+      return false;
+    }
+    if (data.sourceServerId == targetServerId) {
+      for (final entry in data.entries) {
+        if (entry.isDirectory &&
+            _isSameOrDescendantPath(targetDirectory, entry.path)) {
+          return false;
+        }
+        if (_parentRemotePath(entry.path) == targetDirectory) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   Future<void> _handleInternalDrop(
-    _FileDragData data,
-    _FileSide targetSide,
-  ) async {
-    if (data.side == targetSide || data.entries.isEmpty) {
+    FileDragData data,
+    _FileSide targetSide, {
+    String? targetDirectoryOverride,
+  }) async {
+    final targetServerId = _serverIdFor(targetSide);
+    final targetDirectory =
+        targetDirectoryOverride ?? _directoryFor(targetSide);
+    if (!_canAcceptDropInto(
+      data,
+      targetServerId: targetServerId,
+      targetDirectory: targetDirectory,
+    )) {
       return;
     }
     setState(() {
       _focusedSide = targetSide;
       _dropTargetSide = null;
     });
+    final forceCopy = HardwareKeyboard.instance.isAltPressed;
+    var queuedCount = 0;
     try {
       for (final entry in data.entries) {
-        await _transferBetweenServers(
-          entry,
-          sourceServerId: entry.serverId ?? widget.tab.serverId,
-          targetServerId: targetSide == _FileSide.left
-              ? _leftServerId!
-              : widget.tab.serverId,
-          targetDirectory: targetSide == _FileSide.left
-              ? _leftRemotePath
-              : _remotePath,
-          notify: false,
-        );
+        if (entry.serverId == targetServerId) {
+          if (forceCopy) {
+            _copyOnSameServer(
+              entry,
+              serverId: targetServerId,
+              targetDirectory: targetDirectory,
+              notify: false,
+            );
+          } else {
+            _moveOnSameServer(
+              entry,
+              serverId: targetServerId,
+              targetDirectory: targetDirectory,
+              notify: false,
+            );
+          }
+          queuedCount++;
+        } else {
+          await _transferBetweenServers(
+            entry,
+            sourceServerId: entry.serverId,
+            targetServerId: targetServerId,
+            targetDirectory: targetDirectory,
+            notify: false,
+          );
+          queuedCount++;
+        }
       }
-      if (mounted) {
+      if (mounted && queuedCount > 0) {
         showStyledSnackBar(
-          message: data.entries.length == 1
+          message: queuedCount == 1
               ? data.entries.first.name
-              : '${data.entries.length} items',
+              : '$queuedCount items',
           title: 'fileManagerTransferQueued'.tr(),
           icon: Symbols.schedule,
           accentColor: Theme.of(context).colorScheme.primary,
@@ -1423,33 +1447,41 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
   }
 
   Future<void> _pasteInto(_FileSide targetSide) async {
-    final clipboard = _clipboard;
+    final clipboard = ref.read(fileClipboardProvider);
     if (clipboard == null || clipboard.isEmpty || !_canPasteInto(targetSide)) {
       return;
     }
-    final transferPaste = clipboard.entries.any(
-      (entry) => entry.side != targetSide,
-    );
+    final targetServerId = _serverIdFor(targetSide);
+    final targetDirectory = _directoryFor(targetSide);
+    final mode = clipboard.mode;
+    final entries = List<FileClipboardEntry>.of(clipboard.entries);
 
     setState(() => _focusedSide = targetSide);
+    if (mode == FileClipboardMode.cut) {
+      ref.read(fileClipboardProvider.notifier).clear();
+    }
+
+    var queuedCount = 0;
     try {
-      for (final entry in clipboard.entries) {
-        await _pasteEntry(entry, clipboard.mode, targetSide);
+      for (final entry in entries) {
+        if (entry.serverId == targetServerId &&
+            entry.isDirectory &&
+            _isSameOrDescendantPath(targetDirectory, entry.path)) {
+          continue;
+        }
+        final queued = await _pasteEntry(
+          entry,
+          mode,
+          targetServerId: targetServerId,
+          targetDirectory: targetDirectory,
+        );
+        if (queued) queuedCount++;
       }
-      if (clipboard.mode == _ClipboardMode.cut) {
-        setState(() => _clipboard = null);
-      }
-      if (mounted) {
+      if (mounted && queuedCount > 0) {
         showStyledSnackBar(
-          message: transferPaste
-              ? '${clipboard.entries.length} transfer task${clipboard.entries.length == 1 ? '' : 's'}'
-              : clipboard.mode == _ClipboardMode.cut
-              ? 'Items moved'
-              : 'Items pasted',
-          title: transferPaste
-              ? 'fileManagerTransferQueued'.tr()
-              : 'fileManagerDone'.tr(),
-          icon: transferPaste ? Symbols.schedule : Symbols.check_circle,
+          message: queuedCount == 1 ? entries.first.name : '$queuedCount items',
+          title: 'fileManagerTransferQueued'.tr(),
+          icon: Symbols.schedule,
           accentColor: Theme.of(context).colorScheme.primary,
         );
       }
@@ -1465,61 +1497,52 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
     }
   }
 
-  Future<void> _pasteEntry(
-    _ClipboardEntry entry,
-    _ClipboardMode mode,
-    _FileSide targetSide,
-  ) async {
-    final leftServerId = _leftServerId;
-    final isLeftEntry = entry.side == _FileSide.left;
-    final isLeftTarget = targetSide == _FileSide.left;
-
-    // Same-side copy/cut inside the left server pane (SFTP rename/copy).
-    if (isLeftEntry && isLeftTarget && entry.serverId == leftServerId) {
-      if (mode == _ClipboardMode.cut) {
-        await _moveSameSide(entry, _FileSide.left);
-      } else {
-        await _copySameSide(entry, _FileSide.left);
+  Future<bool> _pasteEntry(
+    FileClipboardEntry entry,
+    FileClipboardMode mode, {
+    required int targetServerId,
+    required String targetDirectory,
+  }) async {
+    if (entry.serverId == targetServerId) {
+      if (mode == FileClipboardMode.cut) {
+        if (_parentRemotePath(entry.path) == targetDirectory) return false;
+        _moveOnSameServer(
+          entry,
+          serverId: targetServerId,
+          targetDirectory: targetDirectory,
+          notify: false,
+        );
+        return true;
       }
-      return;
+      _copyOnSameServer(
+        entry,
+        serverId: targetServerId,
+        targetDirectory: targetDirectory,
+        notify: false,
+      );
+      return true;
     }
 
-    // Left server <-> right server transfers.
-    if (_leftIsRemote && (isLeftEntry || isLeftTarget)) {
-      final targetServerId = isLeftTarget ? leftServerId! : widget.tab.serverId;
-      await _transferBetweenServers(
-        entry,
-        sourceServerId: entry.serverId ?? widget.tab.serverId,
-        targetServerId: targetServerId,
-        targetDirectory: isLeftTarget ? _leftRemotePath : _remotePath,
-        notify: false,
-        onSuccess: mode == _ClipboardMode.cut
-            ? () => _deleteRemoteEntryOnServer(
-                entry,
-                serverId: entry.serverId ?? widget.tab.serverId,
-              )
-            : null,
-      );
-      return;
-    }
-    if (mode == _ClipboardMode.cut) {
-      await _moveSameSide(entry, _FileSide.remote);
-    } else {
-      await _copySameSide(entry, _FileSide.remote);
-    }
+    await _transferBetweenServers(
+      entry,
+      sourceServerId: entry.serverId,
+      targetServerId: targetServerId,
+      targetDirectory: targetDirectory,
+      notify: false,
+      onSuccess: mode == FileClipboardMode.cut
+          ? () => _deleteRemoteEntryOnServer(entry, serverId: entry.serverId)
+          : null,
+    );
+    return true;
   }
 
-  bool _canPasteInto(_FileSide targetSide) {
-    final clipboard = _clipboard;
-    if (clipboard == null || clipboard.isEmpty) return false;
-    final transferPaste = clipboard.entries.any(
-      (entry) => entry.side != targetSide,
-    );
-    return transferPaste || !_busy;
+  bool _canPasteInto(_FileSide targetSide, [FileClipboard? clipboard]) {
+    final active = clipboard ?? ref.read(fileClipboardProvider);
+    return active != null && active.isNotEmpty;
   }
 
   Future<void> _transferBetweenServers(
-    _ClipboardEntry entry, {
+    FileClipboardEntry entry, {
     required int sourceServerId,
     required int targetServerId,
     required String targetDirectory,
@@ -1527,15 +1550,12 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
     Future<void> Function()? onSuccess,
   }) async {
     if (sourceServerId == targetServerId) return;
-    final source = await _filesFor(sourceServerId);
-    final size = entry.isDirectory
-        ? null
-        : (await source.stat(entry.path)).size;
     _runTransfer(
       title: 'fileManagerTransferring'.tr(args: [entry.name]),
-      totalBytes: size,
+      totalBytes: entry.isDirectory ? null : entry.size,
       notify: notify,
       action: (controller, reportProgress) async {
+        final source = await _filesFor(sourceServerId);
         final destination = await _filesFor(targetServerId);
         final target = await _resolveRemoteDestination(
           destination,
@@ -1575,8 +1595,9 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
             } catch (_) {}
           }
         }
-        await _refreshRemote();
-        await _refreshLeftRemote();
+        _notifyDirectoriesChanged([
+          (serverId: targetServerId, directory: targetDirectory),
+        ]);
       },
       onSuccess: onSuccess,
     );
@@ -1745,7 +1766,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
   }
 
   Future<void> _deleteRemoteEntryOnServer(
-    _ClipboardEntry entry, {
+    FileClipboardEntry entry, {
     required int serverId,
   }) async {
     final files = await _filesFor(serverId);
@@ -1756,12 +1777,13 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
     } else {
       await files.remove(entry.path);
     }
-    await _refreshLeftRemote();
-    await _refreshRemote();
+    _notifyDirectoriesChanged([
+      (serverId: serverId, directory: _parentRemotePath(entry.path)),
+    ]);
   }
 
   Future<void> _extractRemoteArchive(
-    _ClipboardEntry entry, {
+    FileClipboardEntry entry, {
     required int serverId,
     required String directory,
   }) async {
@@ -1771,13 +1793,14 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
         : 'tar -xzf ${_shellQuote(entry.name)}';
     await _runRemoteUtility(
       serverId: serverId,
+      directory: directory,
       title: 'fileManagerUnarchiving'.tr(args: [entry.name]),
       command: 'cd ${_shellQuote(directory)} && $command',
     );
   }
 
   Future<void> _archiveRemoteEntries(
-    List<_ClipboardEntry> entries, {
+    List<FileClipboardEntry> entries, {
     required int serverId,
     required String directory,
     required _ArchiveFormat format,
@@ -1799,6 +1822,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
         : 'tar -czf ${_shellQuote(archiveName)} -- $names';
     await _runRemoteUtility(
       serverId: serverId,
+      directory: directory,
       title: 'fileManagerArchiving'.tr(args: [archiveName]),
       command: 'cd ${_shellQuote(directory)} && $command',
     );
@@ -1813,6 +1837,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
   /// nothing, and the menu entries that call this are hidden there.
   Future<void> _runRemoteUtility({
     required int serverId,
+    required String directory,
     required String title,
     required String command,
   }) async {
@@ -1827,92 +1852,134 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       );
       return;
     }
-    setState(() => _workingPath = title);
-    try {
-      final result = await ref.read(connectionManagerProvider).withClient(
-        serverId,
-        (client) async {
+    _runTransfer(
+      title: title,
+      totalBytes: null,
+      pauseable: false,
+      completeTitle: 'fileManagerUtilityCompleted'.tr(),
+      failedTitle: 'fileManagerUtilityFailed'.tr(args: [title]),
+      action: (controller, _) async {
+        controller.throwIfCancelled();
+        await ref.read(connectionManagerProvider).withClient(serverId, (
+          client,
+        ) async {
           final session = await client.execute(command);
+          unawaited(
+            controller.cancelled.then((_) {
+              session.close();
+            }),
+          );
           final stdout = utf8.decoder.bind(session.stdout).join();
           final stderr = utf8.decoder.bind(session.stderr).join();
           await session.done;
+          controller.throwIfCancelled();
+          await stdout;
           final error = (await stderr).trim();
           if (session.exitCode != 0) {
             throw StateError(
               error.isEmpty ? 'fileManagerRemoteCommandFailed'.tr() : error,
             );
           }
-          return (await stdout).trim();
-        },
-      );
-      await _refreshRemote();
-      await _refreshLeftRemote();
-      if (mounted) {
-        showStyledSnackBar(
-          message: result.isEmpty ? title : result,
-          title: 'fileManagerUtilityCompleted'.tr(),
-          icon: Symbols.check_circle,
-          accentColor: Theme.of(context).colorScheme.primary,
-        );
-      }
-    } catch (error) {
-      if (mounted) {
-        showStyledSnackBar(
-          message: error.toString(),
-          title: 'fileManagerUtilityFailed'.tr(args: [title]),
-          icon: Symbols.error,
-          accentColor: Theme.of(context).colorScheme.error,
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _workingPath = null);
-    }
+        });
+        _notifyDirectoriesChanged([(serverId: serverId, directory: directory)]);
+      },
+    );
   }
 
-  Future<void> _moveSameSide(_ClipboardEntry entry, _FileSide side) async {
-    final isLeft = side == _FileSide.left;
-    final destinationDir = isLeft ? _leftRemotePath : _remotePath;
-    if (_parentRemotePath(entry.path) == destinationDir) return;
-    final files = isLeft ? await _leftFiles() : await _files();
-    final destination = await _resolveRemoteDestination(
-      files,
-      destinationDir,
-      entry.name,
+  void _moveOnSameServer(
+    FileClipboardEntry entry, {
+    required int serverId,
+    required String targetDirectory,
+    bool notify = true,
+  }) {
+    final sourceDir = _parentRemotePath(entry.path);
+    if (sourceDir == targetDirectory) return;
+    _runTransfer(
+      title: 'fileManagerMoving'.tr(args: [entry.name]),
+      totalBytes: null,
+      pauseable: false,
+      notify: notify,
+      action: (controller, _) async {
+        controller.throwIfCancelled();
+        final files = await _filesFor(serverId);
+        final destination = await _resolveRemoteDestination(
+          files,
+          targetDirectory,
+          entry.name,
+        );
+        if (destination == null) throw const TaskSkipped();
+        controller.throwIfCancelled();
+        await _removeRemoteEntry(files, destination);
+        await files.rename(entry.path, destination);
+        _notifyDirectoriesChanged([
+          (serverId: serverId, directory: sourceDir),
+          (serverId: serverId, directory: targetDirectory),
+        ]);
+      },
     );
-    if (destination == null) return;
-    await _removeRemoteEntry(files, destination);
-    await files.rename(entry.path, destination);
-    if (isLeft) {
-      await _refreshLeftRemote();
-    } else {
-      await _refreshRemote();
-    }
   }
 
-  Future<void> _copySameSide(_ClipboardEntry entry, _FileSide side) async {
-    final isLeft = side == _FileSide.left;
-    final files = isLeft ? await _leftFiles() : await _files();
-    final destination = await _resolveRemoteDestination(
-      files,
-      isLeft ? _leftRemotePath : _remotePath,
-      entry.name,
+  void _copyOnSameServer(
+    FileClipboardEntry entry, {
+    required int serverId,
+    required String targetDirectory,
+    bool notify = true,
+  }) {
+    _runTransfer(
+      title: 'fileManagerCopying'.tr(args: [entry.name]),
+      totalBytes: entry.isDirectory ? null : entry.size,
+      pauseable: true,
+      notify: notify,
+      action: (controller, reportProgress) async {
+        controller.throwIfCancelled();
+        final files = await _filesFor(serverId);
+        final destination = await _resolveRemoteDestination(
+          files,
+          targetDirectory,
+          entry.name,
+        );
+        if (destination == null) throw const TaskSkipped();
+        try {
+          if (entry.isDirectory) {
+            await _removeRemoteEntry(files, destination);
+            await _streamRemoteDirectory(
+              files,
+              files,
+              entry.path,
+              destination,
+              controller,
+              reportProgress,
+            );
+          } else {
+            await _streamRemoteFile(
+              files,
+              files,
+              entry.path,
+              destination,
+              controller,
+              reportProgress,
+            );
+          }
+        } finally {
+          if (controller.isCancelled) {
+            try {
+              if (entry.isDirectory) {
+                await _deleteRemoteDirectory(files, destination);
+              } else {
+                await files.remove(destination);
+              }
+            } catch (_) {}
+          }
+        }
+        _notifyDirectoriesChanged([
+          (serverId: serverId, directory: targetDirectory),
+        ]);
+      },
     );
-    if (destination == null) return;
-    if (entry.isDirectory) {
-      await _removeRemoteEntry(files, destination);
-      await _copyRemoteDirectory(files, entry.path, destination);
-    } else {
-      await _copyRemoteFile(files, entry.path, destination);
-    }
-    if (isLeft) {
-      await _refreshLeftRemote();
-    } else {
-      await _refreshRemote();
-    }
   }
 
   Future<void> _saveEntryToDevice(
-    _ClipboardEntry entry, {
+    FileClipboardEntry entry, {
     bool notify = true,
     Future<void> Function()? onSuccess,
   }) async {
@@ -1944,7 +2011,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
   }
 
   Future<void> _deleteEntries(
-    List<_ClipboardEntry> entries, {
+    List<FileClipboardEntry> entries, {
     required bool confirm,
     bool notify = true,
   }) async {
@@ -1966,61 +2033,74 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       if (!approved || !mounted) return;
     }
 
-    try {
-      final deletedLeft = <String>{};
-      final deletedRemote = <String>{};
-      for (final entry in entries) {
-        final isLeft = entry.side == _FileSide.left;
-        final files = isLeft
-            ? await _filesFor(entry.serverId ?? _leftServerId!)
-            : await _filesFor(widget.tab.serverId);
-        if (entry.isSymbolicLink) {
-          await files.remove(entry.path);
-        } else if (entry.isDirectory) {
-          await _deleteRemoteDirectory(files, entry.path);
-        } else {
-          await files.remove(entry.path);
-        }
-        (isLeft ? deletedLeft : deletedRemote).add(entry.path);
-      }
+    final title = entries.length == 1
+        ? 'fileManagerDeleting'.tr(args: [entries.first.name])
+        : 'fileManagerDeletingItems'.tr(args: ['${entries.length}']);
 
-      if (deletedRemote.isNotEmpty) {
-        setState(() {
-          _selectedRemotePaths = _selectedRemotePaths
-              .difference(deletedRemote)
-              .toSet();
-        });
-        await _refreshRemote();
-      }
-      if (deletedLeft.isNotEmpty) {
-        setState(() {
-          _selectedLeftPaths = _selectedLeftPaths
-              .difference(deletedLeft)
-              .toSet();
-        });
-        await _refreshLeftRemote();
-      }
-      if (notify && mounted) {
-        showStyledSnackBar(
-          message: entries.length == 1
-              ? entries.first.name
-              : '${entries.length} items',
-          title: 'fileManagerDeleted'.tr(),
-          icon: Symbols.delete,
-          accentColor: Theme.of(context).colorScheme.primary,
-        );
-      }
-    } catch (error) {
-      if (notify && mounted) {
-        showStyledSnackBar(
-          message: error.toString(),
-          title: 'fileManagerDeleteFailed'.tr(),
-          icon: Symbols.error,
-          accentColor: Theme.of(context).colorScheme.error,
-        );
-      }
-      rethrow;
-    }
+    _runTransfer(
+      title: title,
+      totalBytes: null,
+      pauseable: true,
+      notify: notify,
+      completeTitle: 'fileManagerDeleted'.tr(),
+      failedTitle: 'fileManagerDeleteFailed'.tr(),
+      action: (controller, _) async {
+        final touched = <({int serverId, String directory})>{};
+        final deletedByServer = <int, Set<String>>{};
+        try {
+          for (final entry in entries) {
+            await controller.waitIfPaused();
+            final files = await _filesFor(entry.serverId);
+            if (entry.isSymbolicLink) {
+              await files.remove(entry.path);
+            } else if (entry.isDirectory) {
+              await _deleteRemoteDirectory(
+                files,
+                entry.path,
+                controller: controller,
+              );
+            } else {
+              await files.remove(entry.path);
+            }
+            touched.add((
+              serverId: entry.serverId,
+              directory: _parentRemotePath(entry.path),
+            ));
+            (deletedByServer[entry.serverId] ??= <String>{}).add(entry.path);
+          }
+        } finally {
+          if (mounted && deletedByServer.isNotEmpty) {
+            final clipboardNotifier = ref.read(fileClipboardProvider.notifier);
+            for (final MapEntry(key: serverId, value: paths)
+                in deletedByServer.entries) {
+              clipboardNotifier.removeEntries(serverId, paths);
+            }
+            final deletedRemote =
+                deletedByServer[widget.tab.serverId] ?? const <String>{};
+            final deletedLeft = _leftServerId == null
+                ? const <String>{}
+                : (deletedByServer[_leftServerId!] ?? const <String>{});
+            if (deletedRemote.isNotEmpty || deletedLeft.isNotEmpty) {
+              setState(() {
+                if (deletedRemote.isNotEmpty) {
+                  _selectedRemotePaths = _selectedRemotePaths
+                      .difference(deletedRemote)
+                      .toSet();
+                }
+                if (deletedLeft.isNotEmpty) {
+                  _selectedLeftPaths = _selectedLeftPaths
+                      .difference(deletedLeft)
+                      .toSet();
+                }
+              });
+            }
+          }
+          if (touched.isNotEmpty) {
+            _notifyDirectoriesChanged(touched);
+          }
+        }
+      },
+    );
   }
 
   Future<void> _uploadDroppedFiles(List<DropItem> items) async {
@@ -2064,6 +2144,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
   /// own size, speed and cancel control instead of flooding the queue with
   /// hundreds of entries.
   void _uploadDropTree(UploadNode node, {Future<void> Function()? onFinish}) {
+    final targetDirectory = _remotePath;
     _runTransfer(
       title: 'fileManagerUploading'.tr(args: [node.name]),
       // An empty folder has nothing to measure, and a zero total would read as
@@ -2074,7 +2155,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
         final files = await _files();
         final target = await _resolveRemoteDestination(
           files,
-          _remotePath,
+          targetDirectory,
           node.name,
           conflictMode: _kDropConflictMode,
         );
@@ -2096,7 +2177,9 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
             } catch (_) {}
           }
         }
-        await _refreshRemote();
+        _notifyDirectoriesChanged([
+          (serverId: widget.tab.serverId, directory: targetDirectory),
+        ]);
       },
     );
   }
@@ -2352,64 +2435,24 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
     return transferredBytes;
   }
 
-  Future<void> _copyRemoteFile(
-    RemoteFileClient files,
-    String source,
-    String destination,
-  ) async {
-    final remoteFile = await files.open(
-      destination,
-      mode:
-          SftpFileOpenMode.write |
-          SftpFileOpenMode.create |
-          SftpFileOpenMode.truncate,
-    );
-    try {
-      final sourceFile = await files.open(source, mode: SftpFileOpenMode.read);
-      try {
-        final data = await sourceFile.readBytes();
-        await remoteFile.writeBytes(data);
-      } finally {
-        await sourceFile.close();
-      }
-    } finally {
-      await remoteFile.close();
-    }
-  }
-
-  Future<void> _copyRemoteDirectory(
-    RemoteFileClient files,
-    String source,
-    String destination,
-  ) async {
-    await files.mkdir(destination);
-    final entries = await files.listdir(source);
-    for (final entry in entries) {
-      if (entry.filename == '.' || entry.filename == '..') continue;
-      final childSource = _joinRemotePath(source, entry.filename);
-      final childDestination = _joinRemotePath(destination, entry.filename);
-      if (entry.attr.isDirectory) {
-        await _copyRemoteDirectory(files, childSource, childDestination);
-      } else if (entry.attr.isFile) {
-        await _copyRemoteFile(files, childSource, childDestination);
-      }
-    }
-  }
-
   Future<void> _deleteRemoteDirectory(
     RemoteFileClient files,
-    String path,
-  ) async {
+    String path, {
+    TaskControl? controller,
+  }) async {
+    await controller?.waitIfPaused();
     final entries = await files.listdir(path);
     for (final entry in entries) {
       if (entry.filename == '.' || entry.filename == '..') continue;
+      await controller?.waitIfPaused();
       final child = _joinRemotePath(path, entry.filename);
       if (entry.attr.isDirectory) {
-        await _deleteRemoteDirectory(files, child);
+        await _deleteRemoteDirectory(files, child, controller: controller);
       } else {
         await files.remove(child);
       }
     }
+    await controller?.waitIfPaused();
     await files.rmdir(path);
   }
 
@@ -2528,7 +2571,10 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
     required String title,
     required int? totalBytes,
     required Future<void> Function(TaskControl, TaskProgressReport) action,
+    bool pauseable = true,
     bool notify = true,
+    String? completeTitle,
+    String? failedTitle,
     Future<void> Function()? onSuccess,
     Future<void> Function()? onFinish,
   }) {
@@ -2539,12 +2585,13 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
         .read(taskProgressProvider.notifier)
         .run(
           AppTaskRequest(title: title, totalBytes: totalBytes, action: action),
+          pauseable: pauseable,
           onSuccess: onSuccess,
           onComplete: () {
             if (notify && mounted) {
               showStyledSnackBar(
                 message: title,
-                title: 'fileManagerTransferComplete'.tr(),
+                title: completeTitle ?? 'fileManagerTransferComplete'.tr(),
                 icon: Symbols.check_circle,
                 accentColor: Theme.of(context).colorScheme.primary,
               );
@@ -2554,7 +2601,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
             if (!notify || !mounted) return;
             showStyledSnackBar(
               message: error.toString(),
-              title: 'fileManagerTransferFailed'.tr(),
+              title: failedTitle ?? 'fileManagerTransferFailed'.tr(),
               icon: Symbols.error,
               accentColor: Theme.of(context).colorScheme.error,
             );
@@ -2768,7 +2815,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
           activator: const SingleActivator(LogicalKeyboardKey.keyC, meta: true),
           callback: () {
             _ensureRemoteContextSelection(entry, index);
-            _setClipboard(_ClipboardMode.copy);
+            _setClipboard(FileClipboardMode.copy);
           },
         ),
         MenuAction(
@@ -2776,7 +2823,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
           activator: const SingleActivator(LogicalKeyboardKey.keyX, meta: true),
           callback: () {
             _ensureRemoteContextSelection(entry, index);
-            _setClipboard(_ClipboardMode.cut);
+            _setClipboard(FileClipboardMode.cut);
           },
         ),
         MenuAction(
@@ -2899,7 +2946,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
           activator: const SingleActivator(LogicalKeyboardKey.keyC, meta: true),
           callback: () {
             _ensureLeftContextSelection(entry, index);
-            _setClipboard(_ClipboardMode.copy);
+            _setClipboard(FileClipboardMode.copy);
           },
         ),
         MenuAction(
@@ -2907,7 +2954,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
           activator: const SingleActivator(LogicalKeyboardKey.keyX, meta: true),
           callback: () {
             _ensureLeftContextSelection(entry, index);
-            _setClipboard(_ClipboardMode.cut);
+            _setClipboard(FileClipboardMode.cut);
           },
         ),
         MenuAction(
@@ -3266,11 +3313,11 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
         return KeyEventResult.handled;
       }
       if (logical == LogicalKeyboardKey.keyC) {
-        _setClipboard(_ClipboardMode.copy);
+        _setClipboard(FileClipboardMode.copy);
         return KeyEventResult.handled;
       }
       if (logical == LogicalKeyboardKey.keyX) {
-        _setClipboard(_ClipboardMode.cut);
+        _setClipboard(FileClipboardMode.cut);
         return KeyEventResult.handled;
       }
       if (logical == LogicalKeyboardKey.keyV) {
@@ -3362,12 +3409,28 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
 
   @override
   Widget build(BuildContext context) {
+    final clipboard = ref.watch(fileClipboardProvider);
+    ref.listen<FileDirectoryChange?>(fileDirectoryChangeProvider, (_, next) {
+      if (next == null) return;
+      if (next.touches(widget.tab.serverId, _remotePath)) {
+        unawaited(_refreshRemote());
+      }
+      final leftServerId = _leftServerId;
+      if (_leftIsRemote &&
+          leftServerId != null &&
+          next.touches(leftServerId, _leftRemotePath)) {
+        unawaited(_refreshLeftRemote());
+      }
+    });
+
     final scheme = Theme.of(context).colorScheme;
     final pathTextStyle = Theme.of(context).textTheme.bodySmall
         ?.copyWith(fontFamily: MaidKitFonts.mono, color: scheme.onSurface);
     // The left pane exists only once another server is chosen; with one server
     // this tab is a single-pane browser.
-    final leftPane = _leftIsRemote ? _buildLeftRemotePane(pathTextStyle) : null;
+    final leftPane = _leftIsRemote
+        ? _buildLeftRemotePane(pathTextStyle, clipboard)
+        : null;
     final displayedRemote = _displayedRemoteEntries;
     final remoteSelectedBytes = _selectedRemotePaths.isEmpty
         ? 0
@@ -3429,16 +3492,20 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       loading: _loadingRemote,
       hasEntries: _remoteEntries.isNotEmpty,
       error: _remoteError,
-      clipboardHint: _clipboardHint(_FileSide.remote),
-      onPasteClipboard: _clipboard != null && !_busy
+      clipboardHint: _clipboardHint(clipboard),
+      onPasteClipboard: _canPasteInto(_FileSide.remote, clipboard)
           ? () => _pasteInto(_FileSide.remote)
           : null,
-      onClearClipboard: _clipboard != null
-          ? () => setState(() => _clipboard = null)
+      onClearClipboard: clipboard != null && clipboard.isNotEmpty
+          ? () => ref.read(fileClipboardProvider.notifier).clear()
           : null,
       aboveList: _favoritePaths.isEmpty ? null : _favoritePathsPanel(),
       backgroundMenu: () => _paneBackgroundMenu(_FileSide.remote),
-      canAcceptDrop: (data) => data.side == _FileSide.left,
+      canAcceptDrop: (data) => _canAcceptDropInto(
+        data,
+        targetServerId: widget.tab.serverId,
+        targetDirectory: _remotePath,
+      ),
       onDragEntered: () => setState(() => _dropTargetSide = _FileSide.remote),
       onDragExited: () {
         if (_dropTargetSide == _FileSide.remote) {
@@ -3456,7 +3523,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
         onGoUp: _goUpRemote,
         loading: _loadingRemote,
         focused: _focusedSide == _FileSide.remote,
-        enableDrag: _leftIsRemote,
+        enableDrag: true,
         sortColumn: _remoteSortColumn,
         sortAscending: _remoteSortAscending,
         onToggleSort: (col) => _toggleSort(_FileSide.remote, col),
@@ -3472,7 +3539,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
               },
         currentPath: _remotePath,
         selectedPaths: _selectedRemotePaths,
-        cutPaths: _cutPathsFor(_FileSide.remote),
+        cutPaths: _cutPathsFor(_FileSide.remote, clipboard),
         onTapEntry: (entry, index) {
           _selectRemote(
             entry,
@@ -3486,6 +3553,16 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
           if (entry.attr.isFile) unawaited(_editRemote(entry));
         },
         dragDataFor: _dragDataForRemote,
+        canAcceptFolderDrop: (data, folderPath) => _canAcceptDropInto(
+          data,
+          targetServerId: widget.tab.serverId,
+          targetDirectory: folderPath,
+        ),
+        onAcceptFolderDrop: (data, folderPath) => _handleInternalDrop(
+          data,
+          _FileSide.remote,
+          targetDirectoryOverride: folderPath,
+        ),
         onContextPrepare: _ensureRemoteContextSelection,
         menuProvider: _remoteEntryMenu,
       ),
@@ -3623,13 +3700,11 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
     );
   }
 
-  Widget _buildLeftRemotePane(TextStyle? pathTextStyle) {
-    final serverName =
-        (ref.read(serversProvider).asData?.value ?? const <Server>[])
-            .where((server) => server.id == _leftServerId)
-            .firstOrNull
-            ?.name ??
-        'fileManagerAnotherServer'.tr();
+  Widget _buildLeftRemotePane(
+    TextStyle? pathTextStyle,
+    FileClipboard? clipboard,
+  ) {
+    final serverName = _serverNameFor(_FileSide.left);
     final displayedLeft = _displayedLeftRemoteEntries;
     final leftSelectedBytes = _selectedLeftPaths.isEmpty
         ? 0
@@ -3695,15 +3770,19 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
       loading: _loadingLeftRemote,
       hasEntries: _leftRemoteEntries.isNotEmpty,
       error: _leftRemoteError,
-      clipboardHint: _clipboardHint(_FileSide.left),
-      onPasteClipboard: _clipboard != null && !_busy
+      clipboardHint: _clipboardHint(clipboard),
+      onPasteClipboard: _canPasteInto(_FileSide.left, clipboard)
           ? () => _pasteInto(_FileSide.left)
           : null,
-      onClearClipboard: _clipboard != null
-          ? () => setState(() => _clipboard = null)
+      onClearClipboard: clipboard != null && clipboard.isNotEmpty
+          ? () => ref.read(fileClipboardProvider.notifier).clear()
           : null,
       backgroundMenu: () => _paneBackgroundMenu(_FileSide.left),
-      canAcceptDrop: (data) => data.side == _FileSide.remote,
+      canAcceptDrop: (data) => _canAcceptDropInto(
+        data,
+        targetServerId: _leftServerId!,
+        targetDirectory: _leftRemotePath,
+      ),
       onDragEntered: () => setState(() => _dropTargetSide = _FileSide.left),
       onDragExited: () {
         if (_dropTargetSide == _FileSide.left) {
@@ -3745,7 +3824,7 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
               },
         currentPath: _leftRemotePath,
         selectedPaths: _selectedLeftPaths,
-        cutPaths: _cutPathsFor(_FileSide.left),
+        cutPaths: _cutPathsFor(_FileSide.left, clipboard),
         onTapEntry: (entry, index) => _selectLeft(
           entry,
           index: index,
@@ -3766,33 +3845,43 @@ class _FileManagementTabViewState extends ConsumerState<FileManagementTabView> {
           if (entry.attr.isFile) unawaited(_editLeft(entry));
         },
         dragDataFor: _dragDataForLeft,
+        canAcceptFolderDrop: (data, folderPath) => _canAcceptDropInto(
+          data,
+          targetServerId: _leftServerId!,
+          targetDirectory: folderPath,
+        ),
+        onAcceptFolderDrop: (data, folderPath) => _handleInternalDrop(
+          data,
+          _FileSide.left,
+          targetDirectoryOverride: folderPath,
+        ),
         onContextPrepare: _ensureLeftContextSelection,
         menuProvider: _leftEntryMenu,
       ),
     );
   }
 
-  Set<String> _cutPathsFor(_FileSide side) {
-    final clipboard = _clipboard;
-    if (clipboard == null || clipboard.mode != _ClipboardMode.cut) {
+  Set<String> _cutPathsFor(_FileSide side, FileClipboard? clipboard) {
+    if (clipboard == null || clipboard.mode != FileClipboardMode.cut) {
       return const {};
     }
+    final serverId = side == _FileSide.left
+        ? _leftServerId
+        : widget.tab.serverId;
+    if (serverId == null) return const {};
     return clipboard.entries
-        .where((entry) => entry.side == side)
+        .where((entry) => entry.serverId == serverId)
         .map((entry) => entry.path)
         .toSet();
   }
 
-  String? _clipboardHint(_FileSide side) {
-    final clipboard = _clipboard;
+  String? _clipboardHint(FileClipboard? clipboard) {
     if (clipboard == null || clipboard.isEmpty) return null;
     final count = clipboard.entries.length;
-    final verb = clipboard.mode == _ClipboardMode.cut
+    final verb = clipboard.mode == FileClipboardMode.cut
         ? 'fileManagerCut'.tr()
         : 'fileManagerCopied'.tr();
-    final source = clipboard.entries.first.side == _FileSide.remote
-        ? 'remote'
-        : 'server';
+    final source = clipboard.entries.first.serverName;
     return '$verb $count from $source · paste here';
   }
 
@@ -4427,10 +4516,10 @@ class _FilePane extends StatelessWidget {
   final bool hasEntries;
   final String? error;
   final Menu Function() backgroundMenu;
-  final bool Function(_FileDragData data) canAcceptDrop;
+  final bool Function(FileDragData data) canAcceptDrop;
   final VoidCallback onDragEntered;
   final VoidCallback onDragExited;
-  final Future<void> Function(_FileDragData data) onAcceptDrop;
+  final Future<void> Function(FileDragData data) onAcceptDrop;
   final Widget child;
   final int totalItems;
   final bool showHidden;
@@ -4485,7 +4574,7 @@ class _FilePane extends StatelessWidget {
       child: ContextMenuWidget(
         desktopMenuWidgetBuilder: maidKitDesktopMenuWidgetBuilder,
         menuProvider: (_) => backgroundMenu(),
-        child: DragTarget<_FileDragData>(
+        child: DragTarget<FileDragData>(
           onWillAcceptWithDetails: (details) {
             if (!canAcceptDrop(details.data)) return false;
             onDragEntered();
@@ -4783,88 +4872,96 @@ class _FilePane extends StatelessWidget {
                         ),
                         child: Row(
                           children: [
-                            Text(
-                              statusSummary,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                            if (hiddenCount > 0 && onToggleHidden != null) ...[
-                              const SizedBox(width: MaidKitSpace.xs),
-                              InkWell(
-                                borderRadius: BorderRadius.circular(
-                                  MaidKitRadius.xs,
-                                ),
-                                onTap: onToggleHidden,
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                    vertical: 1,
-                                  ),
-                                  child: Text(
-                                    '· ${'fileManagerHiddenFiles'.tr(args: ['$hiddenCount'])}',
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  Text(
+                                    statusSummary,
                                     style: theme.textTheme.labelSmall?.copyWith(
-                                      color: scheme.onSurfaceVariant.withValues(
-                                        alpha: 0.8,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                            if (clipboardHint != null) ...[
-                              const SizedBox(width: MaidKitSpace.sm),
-                              Flexible(
-                                child: Text(
-                                  '· $clipboardHint',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: scheme.primary,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                              ),
-                              if (onPasteClipboard != null) ...[
-                                const SizedBox(width: MaidKitSpace.xs),
-                                InkWell(
-                                  borderRadius: BorderRadius.circular(
-                                    MaidKitRadius.xs,
-                                  ),
-                                  onTap: onPasteClipboard,
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 5,
-                                      vertical: 1,
-                                    ),
-                                    child: Text(
-                                      'fileManagerPaste'.tr(),
-                                      style: theme.textTheme.labelSmall
-                                          ?.copyWith(
-                                            color: scheme.primary,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                              if (onClearClipboard != null)
-                                InkWell(
-                                  borderRadius: BorderRadius.circular(
-                                    MaidKitRadius.xs,
-                                  ),
-                                  onTap: onClearClipboard,
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(2),
-                                    child: Icon(
-                                      Symbols.close,
-                                      size: 13,
                                       color: scheme.onSurfaceVariant,
                                     ),
                                   ),
-                                ),
-                            ],
-                            const Spacer(),
+                                  if (hiddenCount > 0 &&
+                                      onToggleHidden != null) ...[
+                                    const SizedBox(width: MaidKitSpace.xs),
+                                    InkWell(
+                                      borderRadius: BorderRadius.circular(
+                                        MaidKitRadius.xs,
+                                      ),
+                                      onTap: onToggleHidden,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 4,
+                                          vertical: 1,
+                                        ),
+                                        child: Text(
+                                          '· ${'fileManagerHiddenFiles'.tr(args: ['$hiddenCount'])}',
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(
+                                                color: scheme.onSurfaceVariant
+                                                    .withValues(alpha: 0.8),
+                                              ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                  if (clipboardHint != null) ...[
+                                    const SizedBox(width: MaidKitSpace.sm),
+                                    Flexible(
+                                      child: Text(
+                                        '· $clipboardHint',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                              color: scheme.primary,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                      ),
+                                    ),
+                                    if (onPasteClipboard != null) ...[
+                                      const SizedBox(width: MaidKitSpace.xs),
+                                      InkWell(
+                                        borderRadius: BorderRadius.circular(
+                                          MaidKitRadius.xs,
+                                        ),
+                                        onTap: onPasteClipboard,
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 5,
+                                            vertical: 1,
+                                          ),
+                                          child: Text(
+                                            'fileManagerPaste'.tr(),
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                                  color: scheme.primary,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                    if (onClearClipboard != null)
+                                      InkWell(
+                                        borderRadius: BorderRadius.circular(
+                                          MaidKitRadius.xs,
+                                        ),
+                                        onTap: onClearClipboard,
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(2),
+                                          child: Icon(
+                                            Symbols.close,
+                                            size: 13,
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: MaidKitSpace.sm),
                             Text(
                               'SFTP · UTF-8',
                               style: theme.textTheme.labelSmall?.copyWith(
@@ -5043,6 +5140,8 @@ class _RemoteFileList extends StatelessWidget {
     required this.onOpen,
     required this.onEdit,
     required this.dragDataFor,
+    required this.canAcceptFolderDrop,
+    required this.onAcceptFolderDrop,
     required this.onContextPrepare,
     required this.menuProvider,
     required this.canGoUp,
@@ -5077,7 +5176,10 @@ class _RemoteFileList extends StatelessWidget {
   final void Function(SftpName entry, int index) onTapEntry;
   final ValueChanged<SftpName> onOpen;
   final ValueChanged<SftpName> onEdit;
-  final _FileDragData Function(SftpName entry) dragDataFor;
+  final FileDragData Function(SftpName entry) dragDataFor;
+  final bool Function(FileDragData data, String folderPath) canAcceptFolderDrop;
+  final Future<void> Function(FileDragData data, String folderPath)
+  onAcceptFolderDrop;
   final void Function(SftpName entry, int index) onContextPrepare;
   final Menu Function(SftpName entry, int index) menuProvider;
 
@@ -5174,7 +5276,7 @@ class _RemoteFileList extends StatelessWidget {
                         ? _formatPosixPermissions(entry.attr.mode)
                         : null;
 
-                    final row = _FileRow(
+                    Widget buildRow({bool dropHighlighted = false}) => _FileRow(
                       icon: _fileIcon(entry.filename, isDirectory: isDirectory),
                       isDirectory: isDirectory,
                       isSymbolicLink: isSymbolicLink,
@@ -5186,12 +5288,24 @@ class _RemoteFileList extends StatelessWidget {
                       selected: selected,
                       focused: focused,
                       dimmed: dimmed,
+                      dropHighlighted: dropHighlighted,
                       isMobile: isMobile,
                       onTap: () => onTapEntry(entry, index),
                       onDoubleTap: isDirectory
                           ? () => onOpen(entry)
                           : () => onEdit(entry),
                     );
+
+                    final Widget interactiveRow = isDirectory
+                        ? DragTarget<FileDragData>(
+                            onWillAcceptWithDetails: (details) =>
+                                canAcceptFolderDrop(details.data, path),
+                            onAcceptWithDetails: (details) =>
+                                onAcceptFolderDrop(details.data, path),
+                            builder: (context, candidate, rejected) =>
+                                buildRow(dropHighlighted: candidate.isNotEmpty),
+                          )
+                        : buildRow();
 
                     final wrapped = allowDrag
                         ? _DraggableFileRow(
@@ -5201,9 +5315,9 @@ class _RemoteFileList extends StatelessWidget {
                               isDirectory: isDirectory,
                             ),
                             name: entry.filename,
-                            child: row,
+                            child: interactiveRow,
                           )
-                        : row;
+                        : interactiveRow;
 
                     return ContextMenuWidget(
                       desktopMenuWidgetBuilder: maidKitDesktopMenuWidgetBuilder,
@@ -5224,6 +5338,68 @@ class _RemoteFileList extends StatelessWidget {
   }
 }
 
+const double _kFileDragSlop = 6.0;
+
+class _SlopMultiDragGestureRecognizer extends MultiDragGestureRecognizer {
+  _SlopMultiDragGestureRecognizer({
+    super.debugOwner,
+    super.allowedButtonsFilter,
+  });
+
+  @override
+  MultiDragPointerState createNewPointerState(PointerDownEvent event) =>
+      _SlopMultiDragPointerState(event.position, event.kind, gestureSettings);
+
+  @override
+  String get debugDescription => 'slop multidrag';
+}
+
+class _SlopMultiDragPointerState extends MultiDragPointerState {
+  _SlopMultiDragPointerState(
+    super.initialPosition,
+    super.kind,
+    super.gestureSettings,
+  );
+
+  var _movedPastSlop = false;
+
+  @override
+  void checkForResolutionAfterMove() {
+    final delta = pendingDelta;
+    if (delta != null && delta.distance >= _kFileDragSlop) {
+      _movedPastSlop = true;
+      resolve(GestureDisposition.accepted);
+    }
+  }
+
+  @override
+  void accepted(GestureMultiDragStartCallback starter) {
+    if (_movedPastSlop) {
+      starter(initialPosition);
+    }
+  }
+}
+
+class _SlopDraggable<T extends Object> extends Draggable<T> {
+  const _SlopDraggable({
+    required super.child,
+    required super.feedback,
+    super.data,
+    super.childWhenDragging,
+    super.dragAnchorStrategy,
+  });
+
+  @override
+  MultiDragGestureRecognizer createRecognizer(
+    GestureMultiDragStartCallback onStart,
+  ) {
+    return _SlopMultiDragGestureRecognizer(
+      debugOwner: this,
+      allowedButtonsFilter: (buttons) => buttons == kPrimaryMouseButton,
+    )..onStart = onStart;
+  }
+}
+
 class _DraggableFileRow extends StatelessWidget {
   const _DraggableFileRow({
     required this.dragData,
@@ -5232,7 +5408,7 @@ class _DraggableFileRow extends StatelessWidget {
     required this.child,
   });
 
-  final _FileDragData dragData;
+  final FileDragData dragData;
   final IconData icon;
   final String name;
   final Widget child;
@@ -5241,7 +5417,7 @@ class _DraggableFileRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final count = dragData.entries.length;
     final feedbackLabel = count == 1 ? name : '$count items';
-    return Draggable<_FileDragData>(
+    return _SlopDraggable<FileDragData>(
       data: dragData,
       dragAnchorStrategy: pointerDragAnchorStrategy,
       feedback: Material(
@@ -5270,8 +5446,9 @@ class _FileRow extends StatefulWidget {
   const _FileRow({
     required this.icon,
     required this.name,
-    required this.selected,
-    required this.dimmed,
+    this.selected = false,
+    this.dimmed = false,
+    this.dropHighlighted = false,
     required this.onTap,
     this.isDirectory = false,
     this.isSymbolicLink = false,
@@ -5295,6 +5472,7 @@ class _FileRow extends StatefulWidget {
   final bool selected;
   final bool focused;
   final bool dimmed;
+  final bool dropHighlighted;
   final bool isMobile;
   final VoidCallback onTap;
   final VoidCallback? onDoubleTap;
@@ -5337,7 +5515,9 @@ class _FileRowState extends State<_FileRow> {
     final scheme = theme.colorScheme;
 
     final Color rowColor;
-    if (widget.selected) {
+    if (widget.dropHighlighted) {
+      rowColor = scheme.primary.withValues(alpha: 0.14);
+    } else if (widget.selected) {
       rowColor = widget.focused
           ? scheme.secondaryContainer.withValues(alpha: 0.65)
           : scheme.surfaceContainerHighest.withValues(alpha: 0.55);
@@ -5385,6 +5565,9 @@ class _FileRowState extends State<_FileRow> {
         decoration: BoxDecoration(
           color: rowColor,
           borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+          border: widget.dropHighlighted
+              ? Border.all(color: scheme.primary.withValues(alpha: 0.7))
+              : null,
         ),
         child: Opacity(
           opacity: contentOpacity,
@@ -5848,6 +6031,18 @@ String _parentRemotePath(String path) {
   final index = normalized.lastIndexOf('/');
   if (index <= 0) return '/';
   return normalized.substring(0, index);
+}
+
+bool _isSameOrDescendantPath(String targetDir, String entryPath) {
+  final normalizedTarget = targetDir.endsWith('/') && targetDir.length > 1
+      ? targetDir.substring(0, targetDir.length - 1)
+      : targetDir;
+  final normalizedEntry = entryPath.endsWith('/') && entryPath.length > 1
+      ? entryPath.substring(0, entryPath.length - 1)
+      : entryPath;
+  if (normalizedTarget == normalizedEntry) return true;
+  if (normalizedEntry == '/') return true;
+  return normalizedTarget.startsWith('$normalizedEntry/');
 }
 
 String _formatBytes(int? bytes) {

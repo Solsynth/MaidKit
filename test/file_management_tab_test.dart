@@ -1,15 +1,19 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:maid_kit/servers/file_management_state.dart';
 import 'package:maid_kit/servers/file_management_tab.dart';
 import 'package:maid_kit/servers/remote_file_system.dart';
 import 'package:maid_kit/servers/server_providers.dart';
 import 'package:maid_kit/servers/terminal_tabs_provider.dart';
 import 'package:maid_kit/shared/presentation/empty_state.dart';
+import 'package:maid_kit/shared/presentation/task_progress.dart';
 import 'package:maid_kit/theme.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -40,12 +44,93 @@ SftpName _file(
   ),
 );
 
+class _FakeRemoteFile implements RemoteFile {
+  _FakeRemoteFile(this._bytes, this._onWrite);
+
+  final Uint8List _bytes;
+  final void Function(Uint8List data) _onWrite;
+
+  @override
+  Stream<List<int>> read({
+    int? length,
+    int offset = 0,
+    int chunkSize = 65536,
+    int maxPendingRequests = 16,
+    void Function(int bytesRead)? onProgress,
+  }) async* {
+    if (offset >= _bytes.length) return;
+    final end = length == null
+        ? _bytes.length
+        : (offset + length).clamp(offset, _bytes.length);
+    final slice = Uint8List.sublistView(_bytes, offset, end);
+    onProgress?.call(slice.length);
+    yield slice;
+  }
+
+  @override
+  Future<Uint8List> readBytes() async => _bytes;
+
+  @override
+  Future<void> write(
+    Stream<List<int>> stream, {
+    int offset = 0,
+    int chunkSize = 65536,
+    int maxPendingRequests = 16,
+    TaskControl? control,
+    void Function(int written)? onProgress,
+  }) async {
+    final builder = BytesBuilder(copy: false);
+    var written = 0;
+    await for (final chunk in stream) {
+      await control?.waitIfPaused();
+      builder.add(chunk);
+      written += chunk.length;
+      onProgress?.call(written);
+    }
+    _onWrite(builder.takeBytes());
+  }
+
+  @override
+  Future<void> writeBytes(List<int> data, {int offset = 0}) async {
+    _onWrite(Uint8List.fromList(data));
+  }
+
+  @override
+  Future<void> close() async {}
+}
+
 class _FakeRemoteFileClient implements RemoteFileClient {
-  _FakeRemoteFileClient(this.tree, {this.error});
+  _FakeRemoteFileClient(this.tree, {this.error, Map<String, Uint8List>? data})
+    : fileData = data ?? {};
 
   final Map<String, List<SftpName>> tree;
+  final Map<String, Uint8List> fileData;
   final Object? error;
   final List<String> listedPaths = [];
+  final List<(String, String)> renames = [];
+  final List<String> createdDirs = [];
+  final List<String> removedPaths = [];
+
+  static String _parentOf(String path) {
+    final idx = path.lastIndexOf('/');
+    return idx <= 0 ? '/' : path.substring(0, idx);
+  }
+
+  static String _nameOf(String path) {
+    final idx = path.lastIndexOf('/');
+    return idx < 0 ? path : path.substring(idx + 1);
+  }
+
+  SftpName? _findEntry(String path) {
+    final parent = _parentOf(path);
+    final name = _nameOf(path);
+    final entries = tree[parent];
+    if (entries == null) return null;
+    for (final entry in entries) {
+      if (entry.filename == name) return entry;
+    }
+    return null;
+  }
 
   @override
   Future<String> absolute(String path) async =>
@@ -59,26 +144,81 @@ class _FakeRemoteFileClient implements RemoteFileClient {
   }
 
   @override
-  Future<SftpFileAttrs> stat(String path, {bool followLink = true}) async =>
-      SftpFileAttrs();
+  Future<SftpFileAttrs> stat(String path, {bool followLink = true}) async {
+    if (tree.containsKey(path)) {
+      return SftpFileAttrs(mode: SftpFileMode.value(0x41ED), size: 4096);
+    }
+    final entry = _findEntry(path);
+    if (entry != null) return entry.attr;
+    throw Exception('No such file: $path');
+  }
 
   @override
-  Future<void> remove(String path) async {}
+  Future<void> remove(String path) async {
+    removedPaths.add(path);
+    final parent = _parentOf(path);
+    final name = _nameOf(path);
+    tree[parent]?.removeWhere((e) => e.filename == name);
+    fileData.remove(path);
+  }
 
   @override
-  Future<void> rmdir(String path) async {}
+  Future<void> rmdir(String path) async {
+    removedPaths.add(path);
+    tree.remove(path);
+    final parent = _parentOf(path);
+    final name = _nameOf(path);
+    tree[parent]?.removeWhere((e) => e.filename == name);
+  }
 
   @override
-  Future<void> mkdir(String path) async {}
+  Future<void> mkdir(String path) async {
+    createdDirs.add(path);
+    tree.putIfAbsent(path, () => []);
+    final parent = _parentOf(path);
+    final name = _nameOf(path);
+    tree.putIfAbsent(parent, () => []).add(_dir(name));
+  }
 
   @override
-  Future<void> rename(String oldPath, String newPath) async {}
+  Future<void> rename(String oldPath, String newPath) async {
+    renames.add((oldPath, newPath));
+    final entry = _findEntry(oldPath);
+    final oldParent = _parentOf(oldPath);
+    final newParent = _parentOf(newPath);
+    final oldName = _nameOf(oldPath);
+    final newName = _nameOf(newPath);
+    tree[oldParent]?.removeWhere((e) => e.filename == oldName);
+    if (entry != null) {
+      tree
+          .putIfAbsent(newParent, () => [])
+          .add(
+            SftpName(
+              filename: newName,
+              longname: entry.longname,
+              attr: entry.attr,
+            ),
+          );
+    }
+    final bytes = fileData.remove(oldPath);
+    if (bytes != null) fileData[newPath] = bytes;
+  }
 
   @override
   Future<RemoteFile> open(
     String path, {
     SftpFileOpenMode mode = SftpFileOpenMode.read,
-  }) => throw UnimplementedError();
+  }) async {
+    final existing = fileData[path] ?? Uint8List.fromList([1, 2, 3, 4]);
+    return _FakeRemoteFile(existing, (written) {
+      fileData[path] = written;
+      final parent = _parentOf(path);
+      final name = _nameOf(path);
+      final list = tree.putIfAbsent(parent, () => []);
+      list.removeWhere((e) => e.filename == name);
+      list.add(_file(name, size: written.length));
+    });
+  }
 
   @override
   Future<void> close() async {}
@@ -345,5 +485,306 @@ void main() {
     await _pumpFileManager(tester, client: errorClient);
     expect(find.byType(MaidKitEmptyState), findsOneWidget);
     expect(find.text('commonRetry'), findsOneWidget);
+  });
+
+  testWidgets(
+    'shares copy/paste clipboard across views and reports task progress',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final client = _FakeRemoteFileClient(
+        {
+          '/src': [_file('report.txt', size: 12)],
+          '/dst': [],
+        },
+        data: {'/src/report.txt': Uint8List.fromList('hello world!'.codeUnits)},
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          serversProvider.overrideWith((ref) => const Stream.empty()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final observedTaskTitles = <String>[];
+      container.listen<List<AppTaskProgress>>(taskProgressProvider, (_, next) {
+        for (final task in next) {
+          if (!observedTaskTitles.contains(task.title)) {
+            observedTaskTitles.add(task.title);
+          }
+        }
+      });
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: createMaidKitTheme(Brightness.light),
+            home: Scaffold(
+              body: Row(
+                children: [
+                  Expanded(
+                    child: FileManagementTabView(
+                      key: const ValueKey('sidebar-view'),
+                      tab: const FileManagementTab(
+                        id: 'sidebar-files-1',
+                        serverId: 1,
+                        serverName: 'prod-01',
+                        initialPath: '/src',
+                      ),
+                      fileClientFactory: (_) async => client,
+                    ),
+                  ),
+                  Expanded(
+                    child: FileManagementTabView(
+                      key: const ValueKey('tab-view'),
+                      tab: const FileManagementTab(
+                        id: 'fm-tab-1',
+                        serverId: 1,
+                        serverName: 'prod-01',
+                        initialPath: '/dst',
+                      ),
+                      fileClientFactory: (_) async => client,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Select report.txt in the first view and copy via Cmd+C.
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.text('report.txt')),
+        kind: PointerDeviceKind.mouse,
+        buttons: kPrimaryMouseButton,
+      );
+      await tester.pump();
+      await gesture.up();
+      await tester.pump();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+
+      // Shared clipboard state is visible in both views.
+      final clipboard = container.read(fileClipboardProvider);
+      expect(clipboard, isNotNull);
+      expect(clipboard!.mode, FileClipboardMode.copy);
+      expect(clipboard.entries.single.path, '/src/report.txt');
+      expect(find.text('fileManagerPaste'), findsNWidgets(2));
+
+      // Tap Paste in the second view's status bar.
+      final pasteInTab = find.descendant(
+        of: find.byKey(const ValueKey('tab-view')),
+        matching: find.text('fileManagerPaste'),
+      );
+      await tester.tap(pasteInTab);
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      // Task progress was recorded and file was streamed into /dst.
+      expect(observedTaskTitles, isNotEmpty);
+      expect(client.fileData['/dst/report.txt'], isNotNull);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('tab-view')),
+          matching: find.text('report.txt'),
+        ),
+        findsOneWidget,
+      );
+
+      // Flush the 3-second completed-task removal timer.
+      await tester.pump(const Duration(seconds: 4));
+    },
+  );
+
+  testWidgets(
+    'drag and drop works across two single-pane views and refreshes both',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final client = _FakeRemoteFileClient({
+        '/src': [_file('archive.tar.gz', size: 256)],
+        '/dst': [_file('existing.txt', size: 10)],
+      });
+
+      final container = ProviderContainer(
+        overrides: [
+          serversProvider.overrideWith((ref) => const Stream.empty()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: createMaidKitTheme(Brightness.light),
+            home: Scaffold(
+              body: Row(
+                children: [
+                  Expanded(
+                    child: FileManagementTabView(
+                      key: const ValueKey('left-tab'),
+                      tab: const FileManagementTab(
+                        id: 'fm-left',
+                        serverId: 1,
+                        serverName: 'prod-01',
+                        initialPath: '/src',
+                      ),
+                      fileClientFactory: (_) async => client,
+                    ),
+                  ),
+                  Expanded(
+                    child: FileManagementTabView(
+                      key: const ValueKey('right-sidebar'),
+                      tab: const FileManagementTab(
+                        id: 'sidebar-files-1',
+                        serverId: 1,
+                        serverName: 'prod-01',
+                        initialPath: '/dst',
+                      ),
+                      fileClientFactory: (_) async => client,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Drag archive.tar.gz from left-tab onto right-sidebar.
+      final start = tester.getCenter(find.text('archive.tar.gz'));
+      final end = tester.getCenter(find.byKey(const ValueKey('right-sidebar')));
+      final drag = await tester.startGesture(start);
+      await tester.pump();
+      await drag.moveTo(end);
+      await tester.pump();
+      await drag.up();
+      await tester.pumpAndSettle();
+
+      expect(
+        client.renames,
+        contains(('/src/archive.tar.gz', '/dst/archive.tar.gz')),
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('left-tab')),
+          matching: find.text('archive.tar.gz'),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('right-sidebar')),
+          matching: find.text('archive.tar.gz'),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.pump(const Duration(seconds: 4));
+    },
+  );
+
+  testWidgets('drag and drop onto a folder row moves file into that folder', (
+    tester,
+  ) async {
+    final client = _FakeRemoteFileClient({
+      '/home/dev': [_dir('target'), _file('draft.md', size: 64)],
+      '/home/dev/target': [],
+    });
+    await _pumpFileManager(tester, client: client);
+
+    final start = tester.getCenter(find.text('draft.md'));
+    final end = tester.getCenter(find.text('target'));
+    final drag = await tester.startGesture(start);
+    await tester.pump();
+    await drag.moveTo(end);
+    await tester.pump();
+    await drag.up();
+    await tester.pumpAndSettle();
+
+    expect(
+      client.renames,
+      contains(('/home/dev/draft.md', '/home/dev/target/draft.md')),
+    );
+    expect(find.text('draft.md'), findsNothing);
+
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('FileDragHoverSwitch activates after hover delay', (
+    tester,
+  ) async {
+    var activated = false;
+    const dragData = FileDragData(
+      sourceServerId: 1,
+      sourceServerName: 'prod-01',
+      sourceDirectory: '/src',
+      sourceInstanceId: 'fm-1:remote',
+      entries: [
+        FileClipboardEntry(
+          serverId: 1,
+          serverName: 'prod-01',
+          path: '/src/a.txt',
+          name: 'a.txt',
+          isDirectory: false,
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: createMaidKitTheme(Brightness.light),
+        home: Scaffold(
+          body: Row(
+            children: [
+              const Draggable<FileDragData>(
+                data: dragData,
+                feedback: SizedBox(width: 20, height: 20),
+                child: SizedBox(width: 80, height: 40, child: Text('drag-me')),
+              ),
+              FileDragHoverSwitch(
+                enabled: true,
+                delay: const Duration(milliseconds: 200),
+                onActivate: () => activated = true,
+                child: const SizedBox(
+                  width: 80,
+                  height: 40,
+                  child: Text('tab-target'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final start = tester.getCenter(find.text('drag-me'));
+    final end = tester.getCenter(find.text('tab-target'));
+    final drag = await tester.startGesture(start);
+    await tester.pump();
+    await drag.moveTo(end);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(activated, isFalse);
+
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(activated, isTrue);
+
+    await drag.up();
+    await tester.pumpAndSettle();
   });
 }

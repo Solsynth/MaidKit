@@ -31,6 +31,7 @@ import 'servers_page.dart';
 import 'cloud_account_button.dart';
 import 'pane_launcher.dart';
 import 'file_editor_tab.dart';
+import 'file_management_state.dart';
 import 'file_management_tab.dart';
 import 'server_models.dart';
 import 'server_providers.dart';
@@ -1210,24 +1211,34 @@ class _WorkspaceTabBar extends ConsumerWidget {
                       child: _WorkspaceTabStrip(tabs: tabs, compact: compact),
                     ),
                     if (canShowSidebar)
-                      IconButton(
-                        tooltip:
-                            (sidebarVisible ? 'sidebarHide' : 'sidebarShow')
-                                .tr(),
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(
-                          minWidth: _tabBarHeight,
-                          minHeight: _tabBarHeight,
-                        ),
-                        onPressed: () => ref
-                            .read(workspaceSidebarProvider.notifier)
-                            .toggleVisible(),
-                        icon: Icon(
-                          sidebarVisible
-                              ? Symbols.view_sidebar
-                              : Symbols.side_navigation,
-                          size: 20,
+                      FileDragHoverSwitch(
+                        enabled: !sidebarVisible,
+                        onActivate: () {
+                          final notifier = ref.read(
+                            workspaceSidebarProvider.notifier,
+                          );
+                          notifier.setVisible(true);
+                          notifier.setSection(WorkspaceSidebarSection.files);
+                        },
+                        child: IconButton(
+                          tooltip:
+                              (sidebarVisible ? 'sidebarHide' : 'sidebarShow')
+                                  .tr(),
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: _tabBarHeight,
+                            minHeight: _tabBarHeight,
+                          ),
+                          onPressed: () => ref
+                              .read(workspaceSidebarProvider.notifier)
+                              .toggleVisible(),
+                          icon: Icon(
+                            sidebarVisible
+                                ? Symbols.view_sidebar
+                                : Symbols.side_navigation,
+                            size: 20,
+                          ),
                         ),
                       ),
                     // Pane splitting lives in the command palette (Shift+Tab,
@@ -1474,30 +1485,34 @@ class _TabEntry extends StatelessWidget {
             child: chip,
           );
 
-    return DragTarget<_TabDragData>(
-      onWillAcceptWithDetails: (details) => details.data.tabId != tab.id,
-      onAcceptWithDetails: (details) => onAcceptBefore(details.data),
-      builder: (context, candidate, rejected) {
-        return SizedBox(
-          height: _tabBarHeight,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (candidate.isNotEmpty)
-                Container(
-                  width: 2,
-                  margin: const EdgeInsets.symmetric(vertical: 8),
-                  decoration: BoxDecoration(
-                    color: scheme.primary,
-                    borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+    return FileDragHoverSwitch(
+      enabled: !selected,
+      onActivate: onSelect,
+      child: DragTarget<_TabDragData>(
+        onWillAcceptWithDetails: (details) => details.data.tabId != tab.id,
+        onAcceptWithDetails: (details) => onAcceptBefore(details.data),
+        builder: (context, candidate, rejected) {
+          return SizedBox(
+            height: _tabBarHeight,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (candidate.isNotEmpty)
+                  Container(
+                    width: 2,
+                    margin: const EdgeInsets.symmetric(vertical: 8),
+                    decoration: BoxDecoration(
+                      color: scheme.primary,
+                      borderRadius: BorderRadius.circular(MaidKitRadius.xs),
+                    ),
                   ),
-                ),
-              draggable,
-            ],
-          ),
-        );
-      },
+                draggable,
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 }
