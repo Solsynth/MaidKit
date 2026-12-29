@@ -162,7 +162,11 @@ class VaultFileStorage {
         ? await _vaultDirectory()
         : await Directory(directoryPath).create(recursive: true);
     final stem = _safeStem(fileName(name ?? 'MaidKit vault'));
-    return normalizePath('${directory.path}/$stem-${_uuid.v4()}$_extension');
+    final path = normalizePath(
+      '${directory.path}/$stem-${_uuid.v4()}$_extension',
+    );
+    if (directoryPath == null) _managedPaths.add(path);
+    return path;
   }
 
   /// Copies a vault picked outside MaidKit into managed storage and returns

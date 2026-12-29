@@ -501,9 +501,10 @@ class VaultLabelsNotifier extends Notifier<Map<String, String>> {
         final path = await storage.resolvePersistedPath(entry.key);
         if (path != null) restored[path] = entry.value.toString();
       }
-      state = restored;
+      final merged = {...restored, ...state};
+      state = merged;
       final persisted = <String, String>{};
-      for (final entry in restored.entries) {
+      for (final entry in merged.entries) {
         persisted[await storage.persistentPath(entry.key)] = entry.value;
       }
       await preferences.setString(

@@ -3391,6 +3391,20 @@ class $VaultMetadataTable extends VaultMetadata
         type: DriftSqlType.string,
         requiredDuringInsert: false,
       );
+  static const VerificationMeta _emptyPasswordMeta = const VerificationMeta(
+    'emptyPassword',
+  );
+  @override
+  late final GeneratedColumn<bool> emptyPassword = GeneratedColumn<bool>(
+    'empty_password',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("empty_password" IN (0, 1))',
+    ),
+  );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
   );
@@ -3415,6 +3429,7 @@ class $VaultMetadataTable extends VaultMetadata
     syncPassphraseNonce,
     encryptedTailscaleAuthKey,
     tailscaleAuthKeyNonce,
+    emptyPassword,
     createdAt,
   ];
   @override
@@ -3528,6 +3543,15 @@ class $VaultMetadataTable extends VaultMetadata
         ),
       );
     }
+    if (data.containsKey('empty_password')) {
+      context.handle(
+        _emptyPasswordMeta,
+        emptyPassword.isAcceptableOrUnknown(
+          data['empty_password']!,
+          _emptyPasswordMeta,
+        ),
+      );
+    }
     if (data.containsKey('created_at')) {
       context.handle(
         _createdAtMeta,
@@ -3589,6 +3613,10 @@ class $VaultMetadataTable extends VaultMetadata
         DriftSqlType.string,
         data['${effectivePrefix}tailscale_auth_key_nonce'],
       ),
+      emptyPassword: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}empty_password'],
+      ),
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
@@ -3615,6 +3643,7 @@ class VaultMetadataData extends DataClass
   final String? syncPassphraseNonce;
   final String? encryptedTailscaleAuthKey;
   final String? tailscaleAuthKeyNonce;
+  final bool? emptyPassword;
   final DateTime createdAt;
   const VaultMetadataData({
     required this.id,
@@ -3628,6 +3657,7 @@ class VaultMetadataData extends DataClass
     this.syncPassphraseNonce,
     this.encryptedTailscaleAuthKey,
     this.tailscaleAuthKeyNonce,
+    this.emptyPassword,
     required this.createdAt,
   });
   @override
@@ -3656,6 +3686,9 @@ class VaultMetadataData extends DataClass
     if (!nullToAbsent || tailscaleAuthKeyNonce != null) {
       map['tailscale_auth_key_nonce'] = Variable<String>(tailscaleAuthKeyNonce);
     }
+    if (!nullToAbsent || emptyPassword != null) {
+      map['empty_password'] = Variable<bool>(emptyPassword);
+    }
     map['created_at'] = Variable<DateTime>(createdAt);
     return map;
   }
@@ -3682,6 +3715,9 @@ class VaultMetadataData extends DataClass
       tailscaleAuthKeyNonce: tailscaleAuthKeyNonce == null && nullToAbsent
           ? const Value.absent()
           : Value(tailscaleAuthKeyNonce),
+      emptyPassword: emptyPassword == null && nullToAbsent
+          ? const Value.absent()
+          : Value(emptyPassword),
       createdAt: Value(createdAt),
     );
   }
@@ -3713,6 +3749,7 @@ class VaultMetadataData extends DataClass
       tailscaleAuthKeyNonce: serializer.fromJson<String?>(
         json['tailscaleAuthKeyNonce'],
       ),
+      emptyPassword: serializer.fromJson<bool?>(json['emptyPassword']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
     );
   }
@@ -3737,6 +3774,7 @@ class VaultMetadataData extends DataClass
       'tailscaleAuthKeyNonce': serializer.toJson<String?>(
         tailscaleAuthKeyNonce,
       ),
+      'emptyPassword': serializer.toJson<bool?>(emptyPassword),
       'createdAt': serializer.toJson<DateTime>(createdAt),
     };
   }
@@ -3753,6 +3791,7 @@ class VaultMetadataData extends DataClass
     Value<String?> syncPassphraseNonce = const Value.absent(),
     Value<String?> encryptedTailscaleAuthKey = const Value.absent(),
     Value<String?> tailscaleAuthKeyNonce = const Value.absent(),
+    Value<bool?> emptyPassword = const Value.absent(),
     DateTime? createdAt,
   }) => VaultMetadataData(
     id: id ?? this.id,
@@ -3774,6 +3813,9 @@ class VaultMetadataData extends DataClass
     tailscaleAuthKeyNonce: tailscaleAuthKeyNonce.present
         ? tailscaleAuthKeyNonce.value
         : this.tailscaleAuthKeyNonce,
+    emptyPassword: emptyPassword.present
+        ? emptyPassword.value
+        : this.emptyPassword,
     createdAt: createdAt ?? this.createdAt,
   );
   VaultMetadataData copyWithCompanion(VaultMetadataCompanion data) {
@@ -3805,6 +3847,9 @@ class VaultMetadataData extends DataClass
       tailscaleAuthKeyNonce: data.tailscaleAuthKeyNonce.present
           ? data.tailscaleAuthKeyNonce.value
           : this.tailscaleAuthKeyNonce,
+      emptyPassword: data.emptyPassword.present
+          ? data.emptyPassword.value
+          : this.emptyPassword,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
     );
   }
@@ -3823,6 +3868,7 @@ class VaultMetadataData extends DataClass
           ..write('syncPassphraseNonce: $syncPassphraseNonce, ')
           ..write('encryptedTailscaleAuthKey: $encryptedTailscaleAuthKey, ')
           ..write('tailscaleAuthKeyNonce: $tailscaleAuthKeyNonce, ')
+          ..write('emptyPassword: $emptyPassword, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
         .toString();
@@ -3841,6 +3887,7 @@ class VaultMetadataData extends DataClass
     syncPassphraseNonce,
     encryptedTailscaleAuthKey,
     tailscaleAuthKeyNonce,
+    emptyPassword,
     createdAt,
   );
   @override
@@ -3858,6 +3905,7 @@ class VaultMetadataData extends DataClass
           other.syncPassphraseNonce == this.syncPassphraseNonce &&
           other.encryptedTailscaleAuthKey == this.encryptedTailscaleAuthKey &&
           other.tailscaleAuthKeyNonce == this.tailscaleAuthKeyNonce &&
+          other.emptyPassword == this.emptyPassword &&
           other.createdAt == this.createdAt);
 }
 
@@ -3873,6 +3921,7 @@ class VaultMetadataCompanion extends UpdateCompanion<VaultMetadataData> {
   final Value<String?> syncPassphraseNonce;
   final Value<String?> encryptedTailscaleAuthKey;
   final Value<String?> tailscaleAuthKeyNonce;
+  final Value<bool?> emptyPassword;
   final Value<DateTime> createdAt;
   const VaultMetadataCompanion({
     this.id = const Value.absent(),
@@ -3886,6 +3935,7 @@ class VaultMetadataCompanion extends UpdateCompanion<VaultMetadataData> {
     this.syncPassphraseNonce = const Value.absent(),
     this.encryptedTailscaleAuthKey = const Value.absent(),
     this.tailscaleAuthKeyNonce = const Value.absent(),
+    this.emptyPassword = const Value.absent(),
     this.createdAt = const Value.absent(),
   });
   VaultMetadataCompanion.insert({
@@ -3900,6 +3950,7 @@ class VaultMetadataCompanion extends UpdateCompanion<VaultMetadataData> {
     this.syncPassphraseNonce = const Value.absent(),
     this.encryptedTailscaleAuthKey = const Value.absent(),
     this.tailscaleAuthKeyNonce = const Value.absent(),
+    this.emptyPassword = const Value.absent(),
     required DateTime createdAt,
   }) : formatVersion = Value(formatVersion),
        salt = Value(salt),
@@ -3920,6 +3971,7 @@ class VaultMetadataCompanion extends UpdateCompanion<VaultMetadataData> {
     Expression<String>? syncPassphraseNonce,
     Expression<String>? encryptedTailscaleAuthKey,
     Expression<String>? tailscaleAuthKeyNonce,
+    Expression<bool>? emptyPassword,
     Expression<DateTime>? createdAt,
   }) {
     return RawValuesInsertable({
@@ -3939,6 +3991,7 @@ class VaultMetadataCompanion extends UpdateCompanion<VaultMetadataData> {
         'encrypted_tailscale_auth_key': encryptedTailscaleAuthKey,
       if (tailscaleAuthKeyNonce != null)
         'tailscale_auth_key_nonce': tailscaleAuthKeyNonce,
+      if (emptyPassword != null) 'empty_password': emptyPassword,
       if (createdAt != null) 'created_at': createdAt,
     });
   }
@@ -3955,6 +4008,7 @@ class VaultMetadataCompanion extends UpdateCompanion<VaultMetadataData> {
     Value<String?>? syncPassphraseNonce,
     Value<String?>? encryptedTailscaleAuthKey,
     Value<String?>? tailscaleAuthKeyNonce,
+    Value<bool?>? emptyPassword,
     Value<DateTime>? createdAt,
   }) {
     return VaultMetadataCompanion(
@@ -3972,6 +4026,7 @@ class VaultMetadataCompanion extends UpdateCompanion<VaultMetadataData> {
           encryptedTailscaleAuthKey ?? this.encryptedTailscaleAuthKey,
       tailscaleAuthKeyNonce:
           tailscaleAuthKeyNonce ?? this.tailscaleAuthKeyNonce,
+      emptyPassword: emptyPassword ?? this.emptyPassword,
       createdAt: createdAt ?? this.createdAt,
     );
   }
@@ -4022,6 +4077,9 @@ class VaultMetadataCompanion extends UpdateCompanion<VaultMetadataData> {
         tailscaleAuthKeyNonce.value,
       );
     }
+    if (emptyPassword.present) {
+      map['empty_password'] = Variable<bool>(emptyPassword.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
@@ -4042,6 +4100,7 @@ class VaultMetadataCompanion extends UpdateCompanion<VaultMetadataData> {
           ..write('syncPassphraseNonce: $syncPassphraseNonce, ')
           ..write('encryptedTailscaleAuthKey: $encryptedTailscaleAuthKey, ')
           ..write('tailscaleAuthKeyNonce: $tailscaleAuthKeyNonce, ')
+          ..write('emptyPassword: $emptyPassword, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
         .toString();
@@ -10129,106 +10188,104 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   ];
 }
 
-typedef $$ServersTableCreateCompanionBuilder =
-    ServersCompanion Function({
-      Value<int> id,
-      required String name,
-      required String host,
-      Value<int> port,
-      required String username,
-      Value<DateTime?> lastConnectedAt,
-      Value<String?> syncId,
-      Value<DateTime?> createdAt,
-      Value<DateTime?> updatedAt,
-      Value<DateTime?> deletedAt,
-      Value<String?> credentialType,
-      Value<String?> encryptedCredential,
-      Value<String?> credentialNonce,
-      Value<int?> credentialId,
-      Value<String?> hostKeyAlgorithm,
-      Value<String?> hostKeyFingerprint,
-      Value<bool> collectStats,
-      Value<bool> collectSystemInfo,
-      Value<String?> proxyType,
-      Value<String?> proxyHost,
-      Value<int?> proxyPort,
-      Value<String?> proxyUsername,
-      Value<String?> encryptedProxyPassword,
-      Value<String?> proxyPasswordNonce,
-      Value<int?> jumpHostServerId,
-      Value<String?> environment,
-      Value<String?> initialSnippets,
-      Value<String?> tags,
-      Value<String> connectionType,
-      Value<String?> serialConfig,
-      Value<String?> maidCafeDaemonUrl,
-      Value<String?> encryptedMaidCafeWebhookSecret,
-      Value<String?> maidCafeWebhookSecretNonce,
-      Value<String?> encryptedMaidCafeMetricsSecret,
-      Value<String?> maidCafeMetricsSecretNonce,
-      Value<String?> maidCafeTerminalUrl,
-      Value<String?> encryptedMaidCafeTerminalSecret,
-      Value<String?> maidCafeTerminalSecretNonce,
-      Value<String?> maidCafeDaemonId,
-      Value<bool> maidCafeTerminalViaCloud,
-      Value<int?> maidCafeTerminalPort,
-      Value<bool?> maidCafeTerminalEnabled,
-      Value<String?> maidCafeTerminalUser,
-      Value<String?> maidCafeTerminalUsers,
-      Value<int?> sortOrder,
-      Value<String?> fileManagementInitialPath,
-      Value<String?> fileManagementFavorites,
-    });
-typedef $$ServersTableUpdateCompanionBuilder =
-    ServersCompanion Function({
-      Value<int> id,
-      Value<String> name,
-      Value<String> host,
-      Value<int> port,
-      Value<String> username,
-      Value<DateTime?> lastConnectedAt,
-      Value<String?> syncId,
-      Value<DateTime?> createdAt,
-      Value<DateTime?> updatedAt,
-      Value<DateTime?> deletedAt,
-      Value<String?> credentialType,
-      Value<String?> encryptedCredential,
-      Value<String?> credentialNonce,
-      Value<int?> credentialId,
-      Value<String?> hostKeyAlgorithm,
-      Value<String?> hostKeyFingerprint,
-      Value<bool> collectStats,
-      Value<bool> collectSystemInfo,
-      Value<String?> proxyType,
-      Value<String?> proxyHost,
-      Value<int?> proxyPort,
-      Value<String?> proxyUsername,
-      Value<String?> encryptedProxyPassword,
-      Value<String?> proxyPasswordNonce,
-      Value<int?> jumpHostServerId,
-      Value<String?> environment,
-      Value<String?> initialSnippets,
-      Value<String?> tags,
-      Value<String> connectionType,
-      Value<String?> serialConfig,
-      Value<String?> maidCafeDaemonUrl,
-      Value<String?> encryptedMaidCafeWebhookSecret,
-      Value<String?> maidCafeWebhookSecretNonce,
-      Value<String?> encryptedMaidCafeMetricsSecret,
-      Value<String?> maidCafeMetricsSecretNonce,
-      Value<String?> maidCafeTerminalUrl,
-      Value<String?> encryptedMaidCafeTerminalSecret,
-      Value<String?> maidCafeTerminalSecretNonce,
-      Value<String?> maidCafeDaemonId,
-      Value<bool> maidCafeTerminalViaCloud,
-      Value<int?> maidCafeTerminalPort,
-      Value<bool?> maidCafeTerminalEnabled,
-      Value<String?> maidCafeTerminalUser,
-      Value<String?> maidCafeTerminalUsers,
-      Value<int?> sortOrder,
-      Value<String?> fileManagementInitialPath,
-      Value<String?> fileManagementFavorites,
-    });
+typedef $$ServersTableCreateCompanionBuilder = ServersCompanion Function({
+  Value<int> id,
+  required String name,
+  required String host,
+  Value<int> port,
+  required String username,
+  Value<DateTime?> lastConnectedAt,
+  Value<String?> syncId,
+  Value<DateTime?> createdAt,
+  Value<DateTime?> updatedAt,
+  Value<DateTime?> deletedAt,
+  Value<String?> credentialType,
+  Value<String?> encryptedCredential,
+  Value<String?> credentialNonce,
+  Value<int?> credentialId,
+  Value<String?> hostKeyAlgorithm,
+  Value<String?> hostKeyFingerprint,
+  Value<bool> collectStats,
+  Value<bool> collectSystemInfo,
+  Value<String?> proxyType,
+  Value<String?> proxyHost,
+  Value<int?> proxyPort,
+  Value<String?> proxyUsername,
+  Value<String?> encryptedProxyPassword,
+  Value<String?> proxyPasswordNonce,
+  Value<int?> jumpHostServerId,
+  Value<String?> environment,
+  Value<String?> initialSnippets,
+  Value<String?> tags,
+  Value<String> connectionType,
+  Value<String?> serialConfig,
+  Value<String?> maidCafeDaemonUrl,
+  Value<String?> encryptedMaidCafeWebhookSecret,
+  Value<String?> maidCafeWebhookSecretNonce,
+  Value<String?> encryptedMaidCafeMetricsSecret,
+  Value<String?> maidCafeMetricsSecretNonce,
+  Value<String?> maidCafeTerminalUrl,
+  Value<String?> encryptedMaidCafeTerminalSecret,
+  Value<String?> maidCafeTerminalSecretNonce,
+  Value<String?> maidCafeDaemonId,
+  Value<bool> maidCafeTerminalViaCloud,
+  Value<int?> maidCafeTerminalPort,
+  Value<bool?> maidCafeTerminalEnabled,
+  Value<String?> maidCafeTerminalUser,
+  Value<String?> maidCafeTerminalUsers,
+  Value<int?> sortOrder,
+  Value<String?> fileManagementInitialPath,
+  Value<String?> fileManagementFavorites,
+});
+typedef $$ServersTableUpdateCompanionBuilder = ServersCompanion Function({
+  Value<int> id,
+  Value<String> name,
+  Value<String> host,
+  Value<int> port,
+  Value<String> username,
+  Value<DateTime?> lastConnectedAt,
+  Value<String?> syncId,
+  Value<DateTime?> createdAt,
+  Value<DateTime?> updatedAt,
+  Value<DateTime?> deletedAt,
+  Value<String?> credentialType,
+  Value<String?> encryptedCredential,
+  Value<String?> credentialNonce,
+  Value<int?> credentialId,
+  Value<String?> hostKeyAlgorithm,
+  Value<String?> hostKeyFingerprint,
+  Value<bool> collectStats,
+  Value<bool> collectSystemInfo,
+  Value<String?> proxyType,
+  Value<String?> proxyHost,
+  Value<int?> proxyPort,
+  Value<String?> proxyUsername,
+  Value<String?> encryptedProxyPassword,
+  Value<String?> proxyPasswordNonce,
+  Value<int?> jumpHostServerId,
+  Value<String?> environment,
+  Value<String?> initialSnippets,
+  Value<String?> tags,
+  Value<String> connectionType,
+  Value<String?> serialConfig,
+  Value<String?> maidCafeDaemonUrl,
+  Value<String?> encryptedMaidCafeWebhookSecret,
+  Value<String?> maidCafeWebhookSecretNonce,
+  Value<String?> encryptedMaidCafeMetricsSecret,
+  Value<String?> maidCafeMetricsSecretNonce,
+  Value<String?> maidCafeTerminalUrl,
+  Value<String?> encryptedMaidCafeTerminalSecret,
+  Value<String?> maidCafeTerminalSecretNonce,
+  Value<String?> maidCafeDaemonId,
+  Value<bool> maidCafeTerminalViaCloud,
+  Value<int?> maidCafeTerminalPort,
+  Value<bool?> maidCafeTerminalEnabled,
+  Value<String?> maidCafeTerminalUser,
+  Value<String?> maidCafeTerminalUsers,
+  Value<int?> sortOrder,
+  Value<String?> fileManagementInitialPath,
+  Value<String?> fileManagementFavorites,
+});
 
 class $$ServersTableFilterComposer
     extends Composer<_$AppDatabase, $ServersTable> {
@@ -11479,6 +11536,7 @@ typedef $$VaultMetadataTableCreateCompanionBuilder =
       Value<String?> syncPassphraseNonce,
       Value<String?> encryptedTailscaleAuthKey,
       Value<String?> tailscaleAuthKeyNonce,
+      Value<bool?> emptyPassword,
       required DateTime createdAt,
     });
 typedef $$VaultMetadataTableUpdateCompanionBuilder =
@@ -11494,6 +11552,7 @@ typedef $$VaultMetadataTableUpdateCompanionBuilder =
       Value<String?> syncPassphraseNonce,
       Value<String?> encryptedTailscaleAuthKey,
       Value<String?> tailscaleAuthKeyNonce,
+      Value<bool?> emptyPassword,
       Value<DateTime> createdAt,
     });
 
@@ -11558,6 +11617,11 @@ class $$VaultMetadataTableFilterComposer
 
   ColumnFilters<String> get tailscaleAuthKeyNonce => $composableBuilder(
     column: $table.tailscaleAuthKeyNonce,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get emptyPassword => $composableBuilder(
+    column: $table.emptyPassword,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -11631,6 +11695,11 @@ class $$VaultMetadataTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get emptyPassword => $composableBuilder(
+    column: $table.emptyPassword,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
@@ -11695,6 +11764,11 @@ class $$VaultMetadataTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<bool> get emptyPassword => $composableBuilder(
+    column: $table.emptyPassword,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
 }
@@ -11745,6 +11819,7 @@ class $$VaultMetadataTableTableManager
                 Value<String?> syncPassphraseNonce = const Value.absent(),
                 Value<String?> encryptedTailscaleAuthKey = const Value.absent(),
                 Value<String?> tailscaleAuthKeyNonce = const Value.absent(),
+                Value<bool?> emptyPassword = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
               }) => VaultMetadataCompanion(
                 id: id,
@@ -11758,6 +11833,7 @@ class $$VaultMetadataTableTableManager
                 syncPassphraseNonce: syncPassphraseNonce,
                 encryptedTailscaleAuthKey: encryptedTailscaleAuthKey,
                 tailscaleAuthKeyNonce: tailscaleAuthKeyNonce,
+                emptyPassword: emptyPassword,
                 createdAt: createdAt,
               ),
           createCompanionCallback:
@@ -11773,6 +11849,7 @@ class $$VaultMetadataTableTableManager
                 Value<String?> syncPassphraseNonce = const Value.absent(),
                 Value<String?> encryptedTailscaleAuthKey = const Value.absent(),
                 Value<String?> tailscaleAuthKeyNonce = const Value.absent(),
+                Value<bool?> emptyPassword = const Value.absent(),
                 required DateTime createdAt,
               }) => VaultMetadataCompanion.insert(
                 id: id,
@@ -11786,6 +11863,7 @@ class $$VaultMetadataTableTableManager
                 syncPassphraseNonce: syncPassphraseNonce,
                 encryptedTailscaleAuthKey: encryptedTailscaleAuthKey,
                 tailscaleAuthKeyNonce: tailscaleAuthKeyNonce,
+                emptyPassword: emptyPassword,
                 createdAt: createdAt,
               ),
           withReferenceMapper: (p0) => p0
@@ -13853,28 +13931,26 @@ typedef $$AgentProviderModelsTableProcessedTableManager =
       AgentProviderModel,
       PrefetchHooks Function()
     >;
-typedef $$McpServersTableCreateCompanionBuilder =
-    McpServersCompanion Function({
-      Value<int> id,
-      required String name,
-      required String command,
-      Value<String> arguments,
-      Value<String> environment,
-      Value<bool> enabled,
-      required DateTime createdAt,
-      required DateTime updatedAt,
-    });
-typedef $$McpServersTableUpdateCompanionBuilder =
-    McpServersCompanion Function({
-      Value<int> id,
-      Value<String> name,
-      Value<String> command,
-      Value<String> arguments,
-      Value<String> environment,
-      Value<bool> enabled,
-      Value<DateTime> createdAt,
-      Value<DateTime> updatedAt,
-    });
+typedef $$McpServersTableCreateCompanionBuilder = McpServersCompanion Function({
+  Value<int> id,
+  required String name,
+  required String command,
+  Value<String> arguments,
+  Value<String> environment,
+  Value<bool> enabled,
+  required DateTime createdAt,
+  required DateTime updatedAt,
+});
+typedef $$McpServersTableUpdateCompanionBuilder = McpServersCompanion Function({
+  Value<int> id,
+  Value<String> name,
+  Value<String> command,
+  Value<String> arguments,
+  Value<String> environment,
+  Value<bool> enabled,
+  Value<DateTime> createdAt,
+  Value<DateTime> updatedAt,
+});
 
 class $$McpServersTableFilterComposer
     extends Composer<_$AppDatabase, $McpServersTable> {
@@ -14997,12 +15073,11 @@ class $$AppSettingsTableTableManager
               $$AppSettingsTableOrderingComposer($db: db, $table: table),
           createComputedFieldComposer: () =>
               $$AppSettingsTableAnnotationComposer($db: db, $table: table),
-          updateCompanionCallback:
-              ({
-                Value<String> key = const Value.absent(),
-                Value<String> value = const Value.absent(),
-                Value<int> rowid = const Value.absent(),
-              }) => AppSettingsCompanion(key: key, value: value, rowid: rowid),
+          updateCompanionCallback: ({
+            Value<String> key = const Value.absent(),
+            Value<String> value = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) => AppSettingsCompanion(key: key, value: value, rowid: rowid),
           createCompanionCallback:
               ({
                 required String key,

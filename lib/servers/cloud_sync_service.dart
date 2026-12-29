@@ -221,9 +221,13 @@ String _apiErrorMessage(DioException error) {
   if (data is Map) {
     final values = Map<String, dynamic>.from(data);
     final message = values['detail'] ?? values['message'] ?? values['error'];
+    final details = _validationErrorDetails(values['errors']);
     if (message != null && message.toString().isNotEmpty) {
-      return message.toString();
+      return details == null
+          ? message.toString()
+          : '${message.toString()} ($details)';
     }
+    if (details != null) return details;
   }
   final status = error.response?.statusCode;
   if (status == null) {
@@ -283,6 +287,32 @@ Object? _decodeErrorBody(Object? data) {
   } on Object {
     return null;
   }
+}
+
+String? _validationErrorDetails(Object? errors) {
+  if (errors is Map) {
+    final parts = <String>[];
+    for (final entry in errors.entries) {
+      final value = entry.value;
+      final text = value is List
+          ? value
+                .map((item) => item.toString().trim())
+                .where((item) => item.isNotEmpty)
+                .join(', ')
+          : value?.toString().trim() ?? '';
+      if (text.isNotEmpty) {
+        parts.add('${entry.key}: $text');
+      }
+    }
+    if (parts.isNotEmpty) return parts.join('; ');
+  } else if (errors is List) {
+    final parts = errors
+        .map((item) => item.toString().trim())
+        .where((item) => item.isNotEmpty)
+        .toList();
+    if (parts.isNotEmpty) return parts.join('; ');
+  }
+  return null;
 }
 
 /// Solarpass authorization and Flywheel encrypted-blob transport.
@@ -622,6 +652,7 @@ class CloudSyncService {
         'from its cloud workspace and link it again.',
       );
     }
+    var uploadArchive = archive;
     try {
       final session = await _validSession();
       if (session == null) {
@@ -630,7 +661,6 @@ class CloudSyncService {
         );
       }
       var revision = configuration.revision;
-      var uploadArchive = archive;
       var remoteRevision = 0;
       var blobMissing = false;
       try {
@@ -657,12 +687,13 @@ class CloudSyncService {
           'again, or upload it from a device that still has this vault.',
         );
       }
-      // The blob is gone but this device still holds the vault. Treat the
-      // local copy as authoritative and recreate the blob from revision zero
-      // rather than uploading against a revision the server no longer has,
-      // which it would reject as a conflict and loop on.
-      if (blobMissing) revision = 0;
-      if (remoteRevision > revision) {
+      // The blob is gone (or has no committed revisions yet) while this device
+      // still holds the vault. Treat the local copy as authoritative and
+      // recreate the blob from revision zero rather than uploading against a
+      // revision the server no longer has, which it would reject as invalid or
+      // a conflict and loop on.
+      if (blobMissing || remoteRevision == 0) revision = 0;
+      if (!blobMissing && remoteRevision > 0 && remoteRevision != revision) {
         final remoteArchive = await _downloadRemoteArchive(
           configuration,
           session,
@@ -766,9 +797,14 @@ class CloudSyncService {
       await _saveConfiguration(updated);
       return updated;
     } on DioException catch (error) {
+      if (error.response?.statusCode == 401 && await _readSession() == null) {
+        throw const CloudSyncException(
+          'Sign in is required to sync this vault.',
+        );
+      }
       if (error.response?.statusCode == 409 && conflictRetryCount < 1) {
         return _sync(
-          archive: archive,
+          archive: uploadArchive,
           applyArchive: applyArchive,
           contentFingerprint: contentFingerprint,
           compareAndMergeArchive: compareAndMergeArchive,
@@ -1163,12 +1199,13 @@ class CloudSyncService {
     _Session session,
     Future<T> Function(String accessToken) request,
   ) async {
+    final active = await _readSession() ?? session;
     try {
-      return await request(session.accessToken);
+      return await request(active.accessToken);
     } on DioException catch (error) {
       if (error.response?.statusCode != 401) rethrow;
       debugPrint('[Solarpass] Bearer request returned 401; refreshing once.');
-      final refreshed = await _refreshSessionFor(session);
+      final refreshed = await _refreshSessionFor(active);
       if (refreshed == null) {
         debugPrint(
           '[Solarpass] Bearer request cannot be retried: refresh failed.',

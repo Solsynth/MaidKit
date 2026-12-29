@@ -192,14 +192,26 @@ class _VaultGateState extends ConsumerState<VaultGate>
     int generation,
     String? activeFile,
   ) async {
+    final vault = ref.read(vaultServiceProvider);
+    try {
+      final emptyPassword = await vault.hasEmptyPassword();
+      if (!mounted ||
+          generation != _vaultGeneration ||
+          activeFile != ref.read(activeVaultFileProvider) ||
+          _unlocked ||
+          _busy) {
+        return;
+      }
+      if (emptyPassword == false) return;
+    } catch (_) {
+      return;
+    }
     setState(() {
       _error = null;
       _busy = true;
     });
     try {
-      final unlocked = await ref
-          .read(vaultServiceProvider)
-          .unlockWithPassword('');
+      final unlocked = await vault.unlockWithPassword('');
       if (!mounted ||
           generation != _vaultGeneration ||
           activeFile != ref.read(activeVaultFileProvider)) {
@@ -356,9 +368,8 @@ class _VaultGateState extends ConsumerState<VaultGate>
 
   Future<void> _openCreatePage() async {
     if (_busy) return;
-    final created = await Navigator.of(
-      context,
-    ).push<bool>(MaterialPageRoute(builder: (_) => const VaultCreatePage()));
+    final created = await Navigator.of(context)
+        .push<bool>(MaterialPageRoute(builder: (_) => const VaultCreatePage()));
     if (created == true && mounted) {
       _setUnlocked(true);
       unawaited(_autoSync());
@@ -663,9 +674,8 @@ class _VaultGateState extends ConsumerState<VaultGate>
                                                             onPressed: _busy
                                                                 ? null
                                                                 : _unlockWithBiometrics,
-                                                            tooltip:
-                                                                'vaultBiometricAction'
-                                                                    .tr(),
+                                                            tooltip: 'vaultBiometricAction'
+                                                                .tr(),
                                                             constraints:
                                                                 const BoxConstraints(),
                                                             padding: .zero,

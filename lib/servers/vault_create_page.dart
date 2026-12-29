@@ -541,6 +541,7 @@ class _VaultCreatePageState extends ConsumerState<VaultCreatePage> {
       final path = await ref
           .read(vaultFileStorageProvider)
           .createVaultPath(name: name);
+      await ref.read(vaultLabelsProvider.notifier).rename(path, name);
       final sync = ref.read(cloudSyncServiceForVaultProvider(path));
       await sync.enable(workspace, existingBlob: blob);
       ref.invalidate(cloudSyncConfigurationForVaultProvider(path));

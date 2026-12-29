@@ -143,6 +143,19 @@ class VaultService {
   Future<bool> hasVault() async =>
       (await _database.select(_database.vaultMetadata).get()).isNotEmpty;
 
+  /// Whether this vault was created or last unlocked with an empty password.
+  ///
+  /// Returns `null` for vaults created before this flag was recorded, so the
+  /// startup gate can probe once and persist the result instead of paying
+  /// PBKDF2 on every launch for password-protected vaults.
+  Future<bool?> hasEmptyPassword() async {
+    final rows = await (_database.select(
+      _database.vaultMetadata,
+    )..orderBy([(table) => OrderingTerm.asc(table.id)])).get();
+    if (rows.isEmpty) return null;
+    return rows.first.emptyPassword;
+  }
+
   Future<bool> isBiometricUnlockEnabled() async =>
       await _secureStorage.containsKey(key: _biometricKey);
 
@@ -172,6 +185,7 @@ class VaultService {
             wrappedDataKeyNonce: _encode(wrapped.nonce),
             verifier: _encode(_pack(verifier)),
             verifierNonce: _encode(verifier.nonce),
+            emptyPassword: Value(password.isEmpty),
             createdAt: DateTime.now().toUtc(),
           ),
         );
@@ -197,13 +211,26 @@ class VaultService {
         'verifier',
       );
       _dataKey = candidate;
+      await _recordEmptyPassword(metadata, password.isEmpty);
       await _cacheSyncPassphrase(password);
       return true;
     } on SecretBoxAuthenticationError {
+      if (password.isEmpty) await _recordEmptyPassword(metadata, false);
       return false;
     } on ArgumentError {
+      if (password.isEmpty) await _recordEmptyPassword(metadata, false);
       return false;
     }
+  }
+
+  Future<void> _recordEmptyPassword(
+    VaultMetadataData metadata,
+    bool value,
+  ) async {
+    if (metadata.emptyPassword == value) return;
+    await (_database.update(_database.vaultMetadata)
+          ..where((table) => table.id.equals(metadata.id)))
+        .write(VaultMetadataCompanion(emptyPassword: Value(value)));
   }
 
   Future<bool> unlockWithBiometrics() async {
@@ -308,6 +335,7 @@ class VaultService {
         salt: Value(_encode(salt)),
         wrappedDataKey: Value(_encode(_pack(wrapped))),
         wrappedDataKeyNonce: Value(_encode(wrapped.nonce)),
+        emptyPassword: Value(newPassword.isEmpty),
       ),
     );
     await _cacheSyncPassphrase(newPassword);

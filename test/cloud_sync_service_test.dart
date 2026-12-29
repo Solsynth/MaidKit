@@ -570,9 +570,10 @@ void main() {
       archive: 'local-archive',
       applyArchive: (archive) async => appliedArchive = archive,
       contentFingerprint: () async => 'merged-fingerprint',
-      compareAndMergeArchive:
-          ({required localArchive, required remoteArchive}) async =>
-              const CloudSyncArchiveMergeResult.merged('merged-archive'),
+      compareAndMergeArchive: ({
+        required localArchive,
+        required remoteArchive,
+      }) async => const CloudSyncArchiveMergeResult.merged('merged-archive'),
     );
 
     expect(appliedArchive, 'merged-archive');
@@ -1258,4 +1259,269 @@ void main() {
       ),
     );
   });
+
+  test(
+    'resets expected revision to zero when remote blob has revision zero',
+    () async {
+      final storage = _MemoryStorage()
+        ..values[_sessionKey] = jsonEncode({
+          'access_token': 'valid-token',
+          'expires_at': DateTime.now()
+              .add(const Duration(days: 1))
+              .toUtc()
+              .toIso8601String(),
+        })
+        ..values[_configurationKey('reset-rev-vault')] = jsonEncode(
+          _syncConfiguration(revision: 5),
+        );
+      int? expectedRevision;
+      final dio = Dio()
+        ..httpClientAdapter = _CannedAdapter((options) async {
+          if (options.method == 'PUT') {
+            final data = options.data;
+            if (data is FormData) {
+              expectedRevision = int.tryParse(
+                data.fields
+                    .firstWhere((field) => field.key == 'ExpectedRevision')
+                    .value,
+              );
+            }
+            return _json({'revision': 1}, 200);
+          }
+          return _json({'current_revision': 0}, 200);
+        });
+      final service = CloudSyncService(
+        vaultId: 'reset-rev-vault',
+        secureStorage: storage,
+        dio: dio,
+      );
+
+      final configuration = await service.sync(
+        archive: 'local-archive',
+        applyArchive: (_) async {},
+      );
+
+      expect(expectedRevision, 0);
+      expect(configuration.revision, 1);
+    },
+  );
+
+  test('reconciles against a lower non-zero remote revision instead of sending a stale one', () async {
+    final storage = _MemoryStorage()
+      ..values[_sessionKey] = jsonEncode({
+        'access_token': 'valid-token',
+        'expires_at': DateTime.now()
+            .add(const Duration(days: 1))
+            .toUtc()
+            .toIso8601String(),
+      })
+      ..values[_configurationKey('lower-rev-vault')] = jsonEncode(
+        _syncConfiguration(revision: 8),
+      );
+    int? expectedRevision;
+    final dio = Dio()
+      ..httpClientAdapter = _CannedAdapter((options) async {
+        if (options.uri.path.endsWith('/content')) {
+          return ResponseBody.fromString('remote-archive', 200);
+        }
+        if (options.method == 'PUT') {
+          final data = options.data;
+          if (data is FormData) {
+            expectedRevision = int.tryParse(
+              data.fields
+                  .firstWhere((field) => field.key == 'ExpectedRevision')
+                  .value,
+            );
+          }
+          return _json({'revision': 4}, 200);
+        }
+        return _json({'current_revision': 3}, 200);
+      });
+    final service = CloudSyncService(
+      vaultId: 'lower-rev-vault',
+      secureStorage: storage,
+      dio: dio,
+    );
+
+    final configuration = await service.sync(
+      archive: 'local-archive',
+      applyArchive: (_) async {},
+      compareAndMergeArchive: ({
+        required localArchive,
+        required remoteArchive,
+      }) async => const CloudSyncArchiveMergeResult.merged('merged-archive'),
+    );
+
+    expect(expectedRevision, 3);
+    expect(configuration.revision, 4);
+  });
+
+  test(
+    'reuses a rotated token across subsequent requests in the same sync',
+    () async {
+      final storage = _MemoryStorage()
+        ..values[_sessionKey] = jsonEncode({
+          'access_token': 'stale-token',
+          'refresh_token': 'valid-refresh',
+          'expires_at': DateTime.now()
+              .add(const Duration(minutes: 5))
+              .toUtc()
+              .toIso8601String(),
+        })
+        ..values[_configurationKey('mid-sync-refresh-vault')] = jsonEncode(
+          _syncConfiguration(revision: 1),
+        );
+      final seenTokens = <String?>[];
+      var refreshes = 0;
+      final dio = Dio()
+        ..httpClientAdapter = _CannedAdapter((options) async {
+          switch (options.uri.path) {
+            case '/.well-known/openid-configuration':
+              return _json({
+                'authorization_endpoint': 'https://id.solian.app/authorize',
+                'token_endpoint': 'https://id.solian.app/token',
+              }, 200);
+            case '/token':
+              refreshes++;
+              return _json({
+                'access_token': 'fresh-token',
+                'refresh_token': 'rotated-refresh',
+                'expires_in': 3600,
+              }, 200);
+            default:
+              final auth = options.headers['Authorization'] as String?;
+              seenTokens.add(auth);
+              if (auth != 'Bearer fresh-token') {
+                return _json({'error': 'unauthorized'}, 401);
+              }
+              if (options.uri.path.endsWith('/content')) {
+                return ResponseBody.fromString('remote-archive', 200);
+              }
+              if (options.method == 'PUT') {
+                return _json({'revision': 3}, 200);
+              }
+              return _json({'current_revision': 2}, 200);
+          }
+        });
+      final service = CloudSyncService(
+        vaultId: 'mid-sync-refresh-vault',
+        secureStorage: storage,
+        dio: dio,
+      );
+
+      final configuration = await service.sync(
+        archive: 'local-archive',
+        applyArchive: (_) async {},
+        compareAndMergeArchive: ({
+          required localArchive,
+          required remoteArchive,
+        }) async => const CloudSyncArchiveMergeResult.merged('merged-archive'),
+      );
+
+      expect(configuration.revision, 3);
+      expect(refreshes, 1);
+      expect(seenTokens, [
+        'Bearer stale-token',
+        'Bearer fresh-token',
+        'Bearer fresh-token',
+        'Bearer fresh-token',
+      ]);
+    },
+  );
+
+  test(
+    'surfaces sign-in required when a mid-sync 401 cannot be refreshed',
+    () async {
+      final storage = _MemoryStorage()
+        ..values[_sessionKey] = jsonEncode({
+          'access_token': 'stale-token',
+          'refresh_token': 'expired-refresh',
+          'expires_at': DateTime.now()
+              .add(const Duration(minutes: 5))
+              .toUtc()
+              .toIso8601String(),
+        })
+        ..values[_configurationKey('expired-refresh-vault')] = jsonEncode(
+          _syncConfiguration(revision: 1),
+        );
+      final dio = Dio()
+        ..httpClientAdapter = _CannedAdapter((options) async {
+          switch (options.uri.path) {
+            case '/.well-known/openid-configuration':
+              return _json({
+                'authorization_endpoint': 'https://id.solian.app/authorize',
+                'token_endpoint': 'https://id.solian.app/token',
+              }, 200);
+            case '/token':
+              return _json({'error': 'invalid_grant'}, 400);
+            default:
+              return _json({'error': 'unauthorized'}, 401);
+          }
+        });
+      final service = CloudSyncService(
+        vaultId: 'expired-refresh-vault',
+        secureStorage: storage,
+        dio: dio,
+      );
+
+      await expectLater(
+        service.sync(archive: 'local-archive', applyArchive: (_) async {}),
+        throwsA(
+          isA<CloudSyncException>().having(
+            (error) => error.toString(),
+            'message',
+            contains('Sign in is required'),
+          ),
+        ),
+      );
+    },
+  );
+
+  test(
+    'includes field validation details when the server answers 400 with errors',
+    () async {
+      final storage = _MemoryStorage()
+        ..values[_sessionKey] = jsonEncode({
+          'access_token': 'valid-token',
+          'expires_at': DateTime.now()
+              .add(const Duration(days: 1))
+              .toUtc()
+              .toIso8601String(),
+        })
+        ..values[_configurationKey('validation-error-vault')] = jsonEncode(
+          _syncConfiguration(revision: 0),
+        );
+      final dio = Dio()
+        ..httpClientAdapter = _CannedAdapter((options) async {
+          if (options.method == 'PUT') {
+            return _json({
+              'message': 'The request data is invalid.',
+              'errors': {
+                'ExpectedRevision': ['Must be >= 0'],
+              },
+            }, 400);
+          }
+          return _json({'current_revision': 0}, 200);
+        });
+      final service = CloudSyncService(
+        vaultId: 'validation-error-vault',
+        secureStorage: storage,
+        dio: dio,
+      );
+
+      await expectLater(
+        service.sync(archive: 'local-archive', applyArchive: (_) async {}),
+        throwsA(
+          isA<CloudSyncException>().having(
+            (error) => error.toString(),
+            'message',
+            allOf(
+              contains('The request data is invalid.'),
+              contains('ExpectedRevision: Must be >= 0'),
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }

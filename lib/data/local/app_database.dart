@@ -128,6 +128,9 @@ class VaultMetadata extends Table {
   // the vault so the embedded node can reconnect after a restart.
   TextColumn get encryptedTailscaleAuthKey => text().nullable()();
   TextColumn get tailscaleAuthKeyNonce => text().nullable()();
+  // Whether this vault uses an empty password (unencrypted). Null until first
+  // recorded so legacy vaults are probed at most once on startup.
+  BoolColumn get emptyPassword => boolean().nullable()();
   DateTimeColumn get createdAt => dateTime()();
 }
 
@@ -375,7 +378,7 @@ class AppDatabase extends _$AppDatabase {
   static const String webDatabaseName = 'maid_kit';
 
   @override
-  int get schemaVersion => 42;
+  int get schemaVersion => 43;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -555,14 +558,12 @@ class AppDatabase extends _$AppDatabase {
           for (final row in legacyRows) {
             final id = row.read<int>('id');
             final created =
-                DateTime.tryParse(
-                  row.read<String>('created_at'),
-                )?.toIso8601String() ??
+                DateTime.tryParse(row.read<String>('created_at'))
+                    ?.toIso8601String() ??
                 row.read<String>('created_at');
             final updated =
-                DateTime.tryParse(
-                  row.read<String>('updated_at'),
-                )?.toIso8601String() ??
+                DateTime.tryParse(row.read<String>('updated_at'))
+                    ?.toIso8601String() ??
                 row.read<String>('updated_at');
             final decoded = jsonDecode(row.read<String>('messages'));
             final lines = <String>[
@@ -578,9 +579,8 @@ class AppDatabase extends _$AppDatabase {
                 for (final message in decoded)
                   if (message is Map) jsonEncode(message),
             ];
-            await File(
-              '${directory.path}${Platform.pathSeparator}$id.jsonl',
-            ).writeAsString('${lines.join('\n')}\n');
+            await File('${directory.path}${Platform.pathSeparator}$id.jsonl')
+                .writeAsString('${lines.join('\n')}\n');
           }
         }
         await customStatement('DROP TABLE IF EXISTS agent_conversations');
@@ -844,6 +844,17 @@ class AppDatabase extends _$AppDatabase {
         await customStatement('DROP TABLE IF EXISTS github_repo_pins');
         await customStatement('DROP TABLE IF EXISTS github_connections');
         await customStatement('DROP TABLE IF EXISTS github_tokens');
+      }
+      if (from < 43) {
+        // Remembers whether the vault uses an empty password so startup does
+        // not pay PBKDF2 probing password-protected vaults on every launch.
+        final emptyPasswordColumn = await customSelect(
+          "SELECT name FROM pragma_table_info('vault_metadata') "
+          "WHERE name = 'empty_password'",
+        ).get();
+        if (emptyPasswordColumn.isEmpty) {
+          await m.addColumn(vaultMetadata, vaultMetadata.emptyPassword);
+        }
       }
     },
   );

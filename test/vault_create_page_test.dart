@@ -175,10 +175,15 @@ void main() {
                     .watch(cloudSyncConfigurationProvider)
                     .asData
                     ?.value;
+                final activePath = ref.watch(activeVaultFileProvider);
+                final activeLabel = activePath == null
+                    ? 'none'
+                    : ref.watch(vaultLabelsProvider)[activePath] ?? 'unlabeled';
                 return Scaffold(
                   body: Column(
                     children: [
                       Text('linked:${configuration?.blobId ?? 'none'}'),
+                      Text('label:$activeLabel'),
                       TextButton(
                         onPressed: () => Navigator.of(context).push(
                           MaterialPageRoute(
@@ -217,6 +222,13 @@ void main() {
       find.text('linked:blob-1'),
       findsOneWidget,
       reason: 'the gate reads this provider and must see the new cloud link',
+    );
+    expect(
+      find.text('label:Workspace'),
+      findsOneWidget,
+      reason:
+          'the downloaded vault must keep its chosen name instead of falling '
+          'back to the generated UUID file name',
     );
   });
 

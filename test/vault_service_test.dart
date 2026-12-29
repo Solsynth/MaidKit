@@ -185,4 +185,39 @@ void main() {
       await directory.delete(recursive: true);
     }
   });
+
+  test('records whether a vault uses an empty password across create, unlock and changePassword', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'vault_empty_pw_test',
+    );
+    final database = AppDatabase(filePath: '${directory.path}/vault.sqlite');
+    final vault = VaultService(database, secureStorage: _MemoryStorage());
+    try {
+      await vault.create('secret-pass');
+      expect(await vault.hasEmptyPassword(), isFalse);
+
+      await vault.changePassword('');
+      expect(await vault.hasEmptyPassword(), isTrue);
+
+      await vault.changePassword('new-secret');
+      expect(await vault.hasEmptyPassword(), isFalse);
+
+      // Simulate a legacy vault whose metadata row predates the column.
+      await database
+          .update(database.vaultMetadata)
+          .write(const VaultMetadataCompanion(emptyPassword: Value(null)));
+      expect(await vault.hasEmptyPassword(), isNull);
+
+      await vault.lock();
+      expect(await vault.unlockWithPassword(''), isFalse);
+      expect(
+        await vault.hasEmptyPassword(),
+        isFalse,
+        reason: 'a failed blank probe must be remembered for future launches',
+      );
+    } finally {
+      await database.close();
+      await directory.delete(recursive: true);
+    }
+  });
 }
