@@ -1,7 +1,9 @@
 package app
 
 import (
+	"fmt"
 	"math"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -284,10 +286,21 @@ func (a *App) agentMessageView(st *agentState, m *agentMessage) {
 				s.MaxWidth(620), s.Padding(10, 14), s.Radius(iui.RadiusCard),
 				s.Background(p.PrimaryContainer),
 			)).Children(func() {
-				ui.DynamicOn(m.text.Get, func(text string) {
-					ui.Text(text).Style(
-						s.FontSize(13.5), s.LineHeight(1.5), s.TextColor(p.OnPrimaryContainer),
-					)
+				ui.Column().Style(s.Gap(6)).Children(func() {
+					ui.DynamicOn(m.text.Get, func(text string) {
+						if text == "" {
+							return
+						}
+						ui.Text(text).Style(
+							s.FontSize(13.5), s.LineHeight(1.5), s.TextColor(p.OnPrimaryContainer),
+						)
+					})
+					if len(m.attachments) > 0 {
+						a.agentAttachmentChips(m.attachments)
+					}
+					if len(m.mentions) > 0 {
+						a.agentMentionChips(m.mentions)
+					}
 				})
 			})
 		})
@@ -380,6 +393,81 @@ func (a *App) agentToolCard(st *agentState, m *agentMessage) {
 				s.LineHeight(1.5),
 			)
 		})
+		a.agentLiveCommandControls(st, m)
+	})
+}
+
+// agentLiveCommandControls exposes the running command's stdin and stop
+// control. The saved password button only appears when a password-credential
+// server's credential is loaded (terminal_sudo_autofill_enabled on) and the
+// command is actually showing a sudo prompt; it is never sent automatically.
+func (a *App) agentLiveCommandControls(st *agentState, m *agentMessage) {
+	p := a.colors
+	ui.Dynamic(func() {
+		if !m.live.Get() || !m.interactive {
+			return
+		}
+		ui.Column().Style(s.Of(
+			s.Width(s.Fill), s.Gap(6), s.PaddingTop(6),
+		)).Children(func() {
+			row := ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.End)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+					iui.TextField(m.input, iui.FieldOptions{
+						Label: "Command input", Size: iui.FieldXSmall,
+						Placeholder: "Type input for the running command",
+					}).Style(s.Width(s.Fill))
+				})
+				iui.Button("Send input", iui.ButtonOptions{
+					Kind: iui.KindNeutral, Size: iui.SizeSmall,
+					OnClick: func() { st.sendCommandInput(m.input.Peek()) },
+				})
+				iui.Button("Stop command", iui.ButtonOptions{
+					Kind: iui.KindQuiet, Size: iui.SizeSmall,
+					OnClick: st.stopActiveCommand,
+				})
+			})
+			_ = row
+			ui.Dynamic(func() {
+				if !m.prompting.Get() {
+					return
+				}
+				wait := ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Text("Command is waiting for input").Style(
+						s.FontSize(12), s.TextColor(p.OnSurfaceVariant),
+					)
+					if m.hasSavedPassword {
+						iui.Button("Send saved password", iui.ButtonOptions{
+							Kind: iui.KindNeutral, Size: iui.SizeSmall,
+							OnClick: st.sendSavedPassword,
+						})
+					}
+				})
+				_ = wait
+			})
+		})
+	})
+	_ = p
+}
+
+func (a *App) agentAttachmentChips(attachments []agent.AgentAttachment) {
+	p := a.colors
+	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.GapX(6), s.GapY(6)).Children(func() {
+		for _, attachment := range attachments {
+			label := attachment.Name
+			if attachment.Error != "" {
+				label += " — " + attachment.Error
+			}
+			iui.Chip(label)
+		}
+	})
+	_ = p
+}
+
+func (a *App) agentMentionChips(mentions []agent.AgentMention) {
+	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.GapX(6), s.GapY(6)).Children(func() {
+		for _, mention := range mentions {
+			iui.Chip(mention.Token())
+		}
 	})
 }
 
@@ -444,11 +532,222 @@ func (a *App) agentComposer(st *agentState) {
 		s.Width(s.Fill), s.NoShrink(true), s.Padding(10, 16, 10, 14), s.Gap(8),
 		s.Background(p.ContainerLow),
 	))
+	wrap.OnFileDrop(func(paths []string) {
+		if st.pending.Peek() != nil {
+			return
+		}
+		for _, path := range paths {
+			st.addAttachment(agent.ReadAttachment(filepath.Base(path), path, nil))
+		}
+	})
 	wrap.Children(func() {
+		// Queued prompts sit above the composer while a turn is running.
+		ui.Dynamic(func() {
+			queue := st.queue.Get()
+			if len(queue) == 0 {
+				return
+			}
+			ui.Column().Style(s.Of(
+				s.Width(s.Fill), s.Gap(4), s.Padding(6, 8),
+				s.Radius(iui.RadiusCard), s.Background(p.Container),
+			)).Children(func() {
+				for index, item := range queue {
+					i := index
+					queued := item
+					label := queued.Text
+					if strings.TrimSpace(label) == "" && len(queued.Attachments) > 0 {
+						label = queued.Attachments[0].Name
+					}
+					detail := fmt.Sprintf("Queued · #%d", i+1)
+					if n := len(queued.Attachments); n > 0 {
+						detail += fmt.Sprintf(" · %d attachments", n)
+					}
+					row := ui.Row().Style(s.Of(
+						s.Width(s.Fill), s.Gap(8), s.Align(s.Center),
+						s.Padding(4, 6), s.Radius(iui.RadiusMark),
+					))
+					row.Children(func() {
+						col := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2))
+						col.Children(func() {
+							ui.Text(label).Style(
+								s.FontSize(12), s.TextColor(p.OnSurface),
+								s.NoWrap(true), s.MaxLines(1), s.Overflow(s.Clip),
+							)
+							ui.Text(detail).Style(s.FontSize(10.5), s.TextColor(p.Outline))
+						})
+						iui.Button("Steer", iui.ButtonOptions{
+							Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+							OnClick: func() { st.steerQueued(i) },
+						})
+						iui.Button("Remove", iui.ButtonOptions{
+							Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+							OnClick: func() { st.removeQueued(i) },
+						})
+					})
+				}
+			})
+		})
+		// Attachments queued for the next turn.
+		ui.Dynamic(func() {
+			attachments := st.attachments.Get()
+			if len(attachments) == 0 {
+				return
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.GapX(8), s.GapY(6)).Children(func() {
+				for index, attachment := range attachments {
+					i := index
+					tile := attachment
+					tileRow := ui.Row().Style(s.Of(
+						s.Gap(6), s.Align(s.Center), s.Padding(4, 8),
+						s.Radius(iui.RadiusMark), s.Background(p.ContainerLowest),
+						s.BorderWidth(1), s.BorderColor(p.OutlineVariant),
+					))
+					if !tile.IsImage {
+						tileRow.OnClick(func() { st.openEditAttachment(i) })
+					}
+					tileRow.Children(func() {
+						if tile.IsImage {
+							iui.ImageIcon.Element(14).Style(s.TextColor(p.OnSurfaceVariant))
+						} else {
+							iui.DescriptionIcon.Element(14).Style(s.TextColor(p.OnSurfaceVariant))
+						}
+						ui.Column().Style(s.Gap(1)).Children(func() {
+							ui.Text(tile.Name).Style(
+								s.FontSize(12), s.TextColor(p.OnSurface), s.NoWrap(true),
+							)
+							subtitle := ""
+							if tile.Error != "" {
+								subtitle = tile.Error
+							} else if tile.IsImage {
+								subtitle = agent.FormatAttachmentBytes(tile.ByteSize)
+							} else {
+								subtitle = fmt.Sprintf("%s characters",
+									agent.FormatAttachmentCharacters(tile.CharacterCount()))
+							}
+							ui.Text(subtitle).Style(
+								s.FontSize(10.5), s.TextColor(p.OnSurfaceVariant),
+								s.NoWrap(true), s.MaxLines(1),
+							)
+						})
+						if !tile.IsImage && tile.Error == "" {
+							iui.IconButton("Edit attachment "+tile.Name, iui.DescriptionIcon, iui.ButtonOptions{
+								Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+								OnClick: func() { st.openEditAttachment(i) },
+							})
+						}
+						iui.IconButton("Remove attachment "+tile.Name, iui.CloseIcon, iui.ButtonOptions{
+							Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+							OnClick: func() { st.removeAttachment(i) },
+						})
+					})
+				}
+			})
+		})
+		// Picked resources.
+		ui.Dynamic(func() {
+			mentions := st.mentions.Get()
+			if len(mentions) == 0 {
+				return
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.GapX(6), s.GapY(4)).Children(func() {
+				for index, mention := range mentions {
+					i := index
+					chosen := mention
+					chip := ui.Row().Style(s.Of(
+						s.Gap(4), s.Align(s.Center), s.Padding(2, 6),
+						s.Radius(iui.RadiusMark), s.Background(p.SecondaryContainer),
+					))
+					chip.Children(func() {
+						ui.Text(chosen.Token()).Style(
+							iui.MonoStyle, s.FontSize(11.5), s.TextColor(p.OnSecondaryContainer),
+						)
+						iui.IconButton("Remove mention "+chosen.Name, iui.CloseIcon, iui.ButtonOptions{
+							Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+							OnClick: func() { st.removeMention(i) },
+						})
+					})
+				}
+			})
+		})
+		var area *ui.TextAreaElement
+		// Mention picker overlay.
+		ui.Dynamic(func() {
+			draft := st.draft.Get()
+			_ = draft
+			_ = st.mentions.Get()
+			_ = st.mentionHighlight.Get()
+			_ = st.mentionDismissed.Get()
+			_ = st.a.servers.Get()
+			_ = st.a.snippets.Get()
+			_ = st.a.agentSkills.Get()
+			if st.working.Peek() && area == nil {
+				return
+			}
+			if st.pending.Peek() != nil || area == nil {
+				return
+			}
+			token, ok := st.mentionTokenAt(area)
+			if !ok {
+				return
+			}
+			if st.mentionDismissed.Get() == mentionTokenKey(token) {
+				return
+			}
+			matches := st.mentionMatches(token)
+			box := ui.Column().Style(s.Of(
+				s.Width(s.Fill), s.Gap(2), s.Padding(4, 6),
+				s.Radius(iui.RadiusCard), s.Background(p.Container),
+				s.BorderWidth(1), s.BorderColor(p.OutlineVariant),
+			))
+			box.Children(func() {
+				if len(matches) == 0 {
+					ui.Text("No matching resources").Style(
+						s.FontSize(11.5), s.TextColor(p.OnSurfaceVariant),
+					)
+					return
+				}
+				for index, candidate := range matches {
+					idx := index
+					choice := candidate
+					row := ui.Row().Style(s.Of(
+						s.Width(s.Fill), s.Gap(8), s.Align(s.Center),
+						s.Padding(4, 6), s.Radius(iui.RadiusMark),
+					))
+					if idx == st.mentionHighlight.Peek() {
+						row.Style(s.Background(p.ContainerLowest))
+					}
+					row.OnClick(func() { st.acceptMention(choice, token, area) })
+					row.Children(func() {
+						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+							ui.Text(choice.Name).Style(
+								s.FontSize(12), s.TextColor(p.OnSurface), s.NoWrap(true),
+							)
+							detail := string(choice.Kind)
+							if choice.Detail != "" {
+								detail += " · " + choice.Detail
+							}
+							ui.Text(detail).Style(
+								s.FontSize(10.5), s.TextColor(p.OnSurfaceVariant), s.NoWrap(true),
+							)
+						})
+						ui.Text(choice.Token()).Style(
+							iui.MonoStyle, s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
+						)
+					})
+				}
+			})
+		})
 		row := ui.Row().Style(s.Width(s.Fill), s.Align(s.End), s.Gap(8))
 		row.Children(func() {
+			ui.Dynamic(func() {
+				disabled := st.pending.Get() != nil
+				iui.IconButton("Attach files", iui.AttachFileIcon, iui.ButtonOptions{
+					Kind: iui.KindQuiet, Size: iui.SizeMedium, Disabled: disabled,
+					OnClick: st.openAttachDialog,
+				})
+			})
 			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-				area := ui.TextAreaBase(st.draft)
+				area = ui.TextAreaBase(st.draft)
 				area.Label("Message the agent")
 				area.CaretGlide(iui.CaretGlideDuration)
 				area.FocusRing(false)
@@ -463,17 +762,32 @@ func (a *App) agentComposer(st *agentState) {
 					s.TextColor(iui.BaseContent), s.CaretColor(iui.Primary),
 					s.PlaceholderColor(iui.Faint.Alpha(0.80)),
 				))
+				area.OnChange(func() { st.handleDraftChange(area) })
+				area.OnPaste(func(text string) bool {
+					if len([]rune(text)) < agent.PasteTextAttachmentChars {
+						return false
+					}
+					st.addTextAttachment(text)
+					return true
+				})
+				area.OnTextKey(func(k ui.TextKey) bool {
+					return st.handleComposerKey(k, area)
+				})
 			})
 			ui.Dynamic(func() {
 				if st.working.Get() {
 					iui.IconButton("Stop", iui.StopIcon, iui.ButtonOptions{
 						Kind: iui.KindNeutral, Size: iui.SizeMedium, OnClick: st.stop,
 					})
+					disabled := !st.canSubmit()
+					iui.IconButton("Queue message", iui.ScheduleIcon, iui.ButtonOptions{
+						Kind: iui.KindPrimary, Size: iui.SizeMedium, Disabled: disabled, OnClick: st.submit,
+					})
 					return
 				}
-				disabled := strings.TrimSpace(st.draft.Get()) == "" || st.pending.Get() != nil
+				disabled := !st.canSubmit()
 				iui.IconButton("Send", iui.SendIcon, iui.ButtonOptions{
-					Kind: iui.KindPrimary, Size: iui.SizeMedium, Disabled: disabled, OnClick: st.send,
+					Kind: iui.KindPrimary, Size: iui.SizeMedium, Disabled: disabled, OnClick: st.submit,
 				})
 			})
 		})
@@ -494,12 +808,32 @@ func (a *App) agentComposer(st *agentState) {
 			a.agentCompactSelect(a.stringSignal(settings.KeyAgentReasoning), reasoning, names, "Reasoning", 156, func() {
 				a.setStringSetting(settings.KeyAgentReasoning, a.stringSignal(settings.KeyAgentReasoning).Peek())
 			})
+			ui.Dynamic(func() {
+				label := st.contextMeterLabel()
+				if label == "" {
+					return
+				}
+				ui.Text(label).Style(s.FontSize(11), s.TextColor(p.OnSurfaceVariant))
+			})
 			ui.Box().Style(s.Grow(1))
 			ui.Text("Actions wait for approval per the run policy in Settings → Agent.").Style(
 				s.FontSize(11), s.TextColor(p.Outline),
 			)
 		})
 	})
+}
+
+// canSubmit reports whether the composer holds something sendable and no
+// unsendable attachment or pending proposal holds the turn.
+func (st *agentState) canSubmit() bool {
+	if st.pending.Get() != nil {
+		return false
+	}
+	attachments := st.attachments.Get()
+	if hasFailedAttachment(attachments) {
+		return false
+	}
+	return strings.TrimSpace(st.draft.Get()) != "" || hasSendableAttachment(attachments)
 }
 
 // --- manager panels ---
@@ -721,6 +1055,39 @@ func (a *App) agentDialogs() {
 				return
 			}
 			a.agentMCPFormBody(st, form)
+		})
+	})
+	iui.Dialog(st.attachOpen, iui.DialogOptions{
+		Title: "Attach file", MaxWidth: 520,
+		OnClose: st.cancelAttachDialog,
+	}, func() {
+		ui.Column().Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
+			iui.TextField(st.attachPath, iui.FieldOptions{
+				Label: "File path", Placeholder: "/path/to/file or image",
+			}).Style(s.Width(s.Fill))
+			ui.Text("Reads a text file as an attachment, or an image as a data URL.").Style(
+				s.FontSize(11.5), s.TextColor(iui.Dim),
+			)
+			ui.DynamicOn(st.attachError.Get, func(message string) {
+				if message != "" {
+					iui.Note(iui.ToneDanger, message)
+				}
+			})
+			dialogActions("Cancel", st.cancelAttachDialog, "Attach", iui.ToneNeutral, st.confirmAttachFile, nil)
+		})
+	})
+	iui.Dialog(st.editAttachOpen, iui.DialogOptions{
+		Title: "Edit attachment", MaxWidth: 640, MaxHeight: 640,
+		OnClose: st.cancelEditAttachment,
+	}, func() {
+		ui.Column().Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
+			ui.DynamicOn(st.editAttachName.Get, func(name string) {
+				ui.Text(name).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent))
+			})
+			iui.TextArea(st.editAttachText, iui.FieldOptions{
+				Label: "Attachment text", Placeholder: "Attachment contents",
+			}).Style(s.Of(s.MinHeight(220), s.Width(s.Fill)))
+			dialogActions("Cancel", st.cancelEditAttachment, "Save", iui.ToneNeutral, st.saveEditAttachment, nil)
 		})
 	})
 }

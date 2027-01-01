@@ -38,6 +38,14 @@ type agentMessage struct {
 	autoApproved bool
 }
 
+// queuedPrompt is one message waiting behind the running turn.
+type queuedPrompt struct {
+	ID          int
+	Text        string
+	Attachments []agent.AgentAttachment
+	Mentions    []agent.AgentMention
+}
+
 type pendingProposal struct {
 	proposal   *agent.Proposal
 	serverName string
@@ -97,6 +105,28 @@ type agentState struct {
 	pending  *ui.Signal[*pendingProposal]
 	history  *ui.Signal[[]agent.ConversationSummary]
 	status   *ui.Signal[string]
+
+	mentionHighlight *ui.Signal[int]
+	mentionDismissed *ui.Signal[string]
+
+	attachOpen     *ui.Signal[bool]
+	attachPath     *ui.Signal[string]
+	attachError    *ui.Signal[string]
+	editAttachOpen *ui.Signal[bool]
+	editAttachIdx  int
+	editAttachName *ui.Signal[string]
+	editAttachText *ui.Signal[string]
+
+	generatedTitle string
+	titleRequested bool
+	queueSeq       int
+	draftLast      string
+	restoringDraft bool
+
+	cmdMu       sync.Mutex
+	cmdSession  *agent.ExecutionSession
+	cmdPassword string
+	cmdCard     *agentMessage
 
 	historyOpen *ui.Signal[bool]
 	panel       *ui.Signal[string] // "" chat | providers | skills | mcp
@@ -201,12 +231,29 @@ func (a *App) resetAgent() {
 	}
 	st.closeAllMCP()
 	st.messages.Set(nil)
-	st.draft.Set("")
+	st.setDraft("")
 	st.working.Set(false)
 	st.thinking.Set(false)
 	st.pending.Set(nil)
 	st.status.Set("")
 	st.panel.Set("")
+	st.attachments.Set(nil)
+	st.mentions.Set(nil)
+	st.queue.Set(nil)
+	st.meter.Set(agent.AgentContextMeter{})
+	st.staticTokens.Set(0)
+	st.historyTokens.Set(0)
+	st.mentionHighlight.Set(0)
+	st.mentionDismissed.Set("")
+	st.attachOpen.Set(false)
+	st.editAttachOpen.Set(false)
+	st.generatedTitle = ""
+	st.titleRequested = false
+	st.cmdMu.Lock()
+	st.cmdSession = nil
+	st.cmdPassword = ""
+	st.cmdCard = nil
+	st.cmdMu.Unlock()
 	st.historyList().Set(nil)
 	st.providerOpen.Set(false)
 	st.providerForm.Set(nil)
@@ -358,10 +405,12 @@ func (st *agentState) appendToolMessage(text, preview string) *agentMessage {
 func (st *agentState) newMessage(kind agentMessageKind, text string) *agentMessage {
 	st.seq++
 	return &agentMessage{
-		ID:   st.seq,
-		Kind: kind,
-		text: ui.NewSignal(text),
-		live: ui.NewSignal(false),
+		ID:        st.seq,
+		Kind:      kind,
+		text:      ui.NewSignal(text),
+		live:      ui.NewSignal(false),
+		prompting: ui.NewSignal(false),
+		input:     ui.NewSignal(""),
 	}
 }
 
@@ -383,10 +432,26 @@ func (st *agentState) newConversation() {
 	}
 	st.gen++
 	st.messages.Set(nil)
+	st.setDraft("")
 	st.pending.Set(nil)
 	st.working.Set(false)
 	st.thinking.Set(false)
 	st.status.Set("")
+	st.attachments.Set(nil)
+	st.mentions.Set(nil)
+	st.queue.Set(nil)
+	st.mentionHighlight.Set(0)
+	st.mentionDismissed.Set("")
+	st.meter.Set(agent.AgentContextMeter{})
+	st.staticTokens.Set(0)
+	st.historyTokens.Set(0)
+	st.generatedTitle = ""
+	st.titleRequested = false
+	st.cmdMu.Lock()
+	st.cmdSession = nil
+	st.cmdPassword = ""
+	st.cmdCard = nil
+	st.cmdMu.Unlock()
 	st.conversationID = 0
 	st.context = nil
 	st.pendingContext = nil
@@ -420,10 +485,18 @@ func (st *agentState) loadConversation(id int64) {
 		case "tool":
 			kind = agentToolMessage
 		}
-		st.appendMessage(kind, saved.Text)
+		msg := st.appendMessage(kind, saved.Text)
+		msg.attachments = saved.Attachments
+		msg.mentions = saved.Mentions
 	}
 	st.context = st.contextFromMessages()
 	st.pendingContext = cloneContext(st.context)
+	st.historyTokens.Set(agent.EstimateMessages(st.context))
+	loadedTitle := strings.TrimSpace(conv.Title)
+	if loadedTitle != "" && loadedTitle != "New conversation" {
+		st.generatedTitle = loadedTitle
+		st.titleRequested = true
+	}
 	st.panel.Set("")
 }
 
@@ -433,7 +506,9 @@ func (st *agentState) contextFromMessages() []map[string]any {
 		text := msg.text.Peek()
 		switch msg.Kind {
 		case agentUserMessage:
-			context = append(context, map[string]any{"role": "user", "content": text})
+			context = append(context, map[string]any{
+				"role": "user", "content": agent.UserContent(text, msg.attachments, msg.mentions),
+			})
 		case agentToolMessage:
 			context = append(context, map[string]any{
 				"role": "assistant", "content": "Tool result from an earlier action:\n" + text,
@@ -445,6 +520,31 @@ func (st *agentState) contextFromMessages() []map[string]any {
 	return context
 }
 
+// conversationTitle derives the fallback title from the opening user turn.
+func (st *agentState) conversationTitle() string {
+	if title := strings.TrimSpace(st.generatedTitle); title != "" {
+		return title
+	}
+	title := ""
+	for _, msg := range st.messages.Peek() {
+		if msg.Kind != agentUserMessage {
+			continue
+		}
+		title = strings.Join(strings.Fields(msg.text.Peek()), " ")
+		if title == "" && len(msg.attachments) > 0 {
+			title = msg.attachments[0].Name
+		}
+		break
+	}
+	if title == "" {
+		title = "New conversation"
+	}
+	if runes := []rune(title); len(runes) > 48 {
+		title = string(runes[:48]) + "…"
+	}
+	return title
+}
+
 func (st *agentState) persistConversation() {
 	if st.conversations == nil {
 		return
@@ -453,7 +553,6 @@ func (st *agentState) persistConversation() {
 	if len(msgs) == 0 {
 		return
 	}
-	var title string
 	var saved []agent.ConversationMessage
 	for _, msg := range msgs {
 		text := msg.text.Peek()
@@ -461,21 +560,14 @@ func (st *agentState) persistConversation() {
 		switch msg.Kind {
 		case agentUserMessage:
 			role = "user"
-			if title == "" {
-				title = text
-			}
 		case agentToolMessage:
 			role = "tool"
 		}
-		saved = append(saved, agent.ConversationMessage{Role: role, Text: text})
+		saved = append(saved, agent.ConversationMessage{
+			Role: role, Text: text, Attachments: msg.attachments, Mentions: msg.mentions,
+		})
 	}
-	title = strings.Join(strings.Fields(title), " ")
-	if title == "" {
-		title = "New conversation"
-	}
-	if runes := []rune(title); len(runes) > 48 {
-		title = string(runes[:48]) + "…"
-	}
+	title := st.conversationTitle()
 	var providerID *int64
 	if provider, ok := st.selectedProvider(); ok {
 		id := provider.ID
@@ -580,21 +672,168 @@ func enabledMCPServers(servers []model.MCPServer) []model.MCPServer {
 	return out
 }
 
+func (st *agentState) setDraft(text string) {
+	st.draftLast = text
+	st.draft.Set(text)
+}
+
+func cloneAttachments(src []agent.AgentAttachment) []agent.AgentAttachment {
+	if len(src) == 0 {
+		return nil
+	}
+	return append([]agent.AgentAttachment(nil), src...)
+}
+
+func cloneMentions(src []agent.AgentMention) []agent.AgentMention {
+	if len(src) == 0 {
+		return nil
+	}
+	return append([]agent.AgentMention(nil), src...)
+}
+
+func hasSendableAttachment(attachments []agent.AgentAttachment) bool {
+	for _, attachment := range attachments {
+		if attachment.IsSendable() {
+			return true
+		}
+	}
+	return false
+}
+
+func hasFailedAttachment(attachments []agent.AgentAttachment) bool {
+	for _, attachment := range attachments {
+		if attachment.Error != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// appendUserMessage adds a user turn with the attachments and mentions that
+// rode with it.
+func (st *agentState) appendUserMessage(text string, attachments []agent.AgentAttachment, mentions []agent.AgentMention) *agentMessage {
+	msg := st.newMessage(agentUserMessage, text)
+	msg.attachments = cloneAttachments(attachments)
+	msg.mentions = cloneMentions(mentions)
+	return st.pushMessage(msg)
+}
+
+// submit sends the draft, or queues it while a turn is in flight.
+func (st *agentState) submit() {
+	if st.working.Peek() {
+		st.queuePrompt()
+		return
+	}
+	st.send()
+}
+
+// queuePrompt queues the composer's draft behind the running turn.
+func (st *agentState) queuePrompt() {
+	if st.pending.Peek() != nil || len(st.a.servers.Peek()) == 0 {
+		return
+	}
+	text := strings.TrimSpace(st.draft.Peek())
+	attachments := cloneAttachments(st.attachments.Peek())
+	if hasFailedAttachment(attachments) {
+		return
+	}
+	if text == "" && !hasSendableAttachment(attachments) {
+		return
+	}
+	mentions := agent.LiveMentions(text, st.mentions.Peek())
+	st.queueSeq++
+	item := &queuedPrompt{
+		ID: st.queueSeq, Text: text,
+		Attachments: attachments, Mentions: cloneMentions(mentions),
+	}
+	next := append(append([]*queuedPrompt(nil), st.queue.Peek()...), item)
+	st.queue.Set(next)
+	st.setDraft("")
+	st.attachments.Set(nil)
+	st.mentions.Set(nil)
+	st.mentionDismissed.Set("")
+}
+
+// steerQueued moves a queued prompt to the front and cancels the active token
+// so the next request starts as soon as the current turn unwinds.
+func (st *agentState) steerQueued(index int) {
+	queue := st.queue.Peek()
+	if index < 0 || index >= len(queue) {
+		return
+	}
+	item := queue[index]
+	rest := append(append([]*queuedPrompt(nil), queue[:index]...), queue[index+1:]...)
+	if st.working.Peek() {
+		next := append([]*queuedPrompt{item}, rest...)
+		st.queue.Set(next)
+		if st.cancel != nil {
+			st.cancel()
+		}
+		return
+	}
+	st.queue.Set(rest)
+	st.launchPrompt(item.Text, item.Attachments, item.Mentions,
+		agent.UserContent(item.Text, item.Attachments, item.Mentions))
+}
+
+func (st *agentState) removeQueued(index int) {
+	queue := st.queue.Peek()
+	if index < 0 || index >= len(queue) {
+		return
+	}
+	next := append(append([]*queuedPrompt(nil), queue[:index]...), queue[index+1:]...)
+	st.queue.Set(next)
+}
+
+// drainQueue starts the next queued prompt when no turn or proposal owns the
+// chat.
+func (st *agentState) drainQueue() {
+	if st.working.Peek() || st.pending.Peek() != nil || len(st.a.servers.Peek()) == 0 {
+		return
+	}
+	queue := st.queue.Peek()
+	if len(queue) == 0 {
+		return
+	}
+	item := queue[0]
+	st.queue.Set(append([]*queuedPrompt(nil), queue[1:]...))
+	st.launchPrompt(item.Text, item.Attachments, item.Mentions,
+		agent.UserContent(item.Text, item.Attachments, item.Mentions))
+}
+
 // send submits the composer's draft as the next user turn.
 func (st *agentState) send() {
-	a := st.a
 	if st.working.Peek() || st.pending.Peek() != nil || st.panel.Peek() != "" {
 		return
 	}
-	prompt := strings.TrimSpace(st.draft.Peek())
-	if prompt == "" {
+	text := strings.TrimSpace(st.draft.Peek())
+	attachments := cloneAttachments(st.attachments.Peek())
+	if hasFailedAttachment(attachments) {
 		return
 	}
+	if text == "" && !hasSendableAttachment(attachments) {
+		return
+	}
+	mentions := agent.LiveMentions(text, st.mentions.Peek())
+	content := agent.UserContent(text, attachments, mentions)
+	if !st.launchPrompt(text, attachments, mentions, content) {
+		return
+	}
+	st.setDraft("")
+	st.attachments.Set(nil)
+	st.mentions.Set(nil)
+	st.mentionDismissed.Set("")
+}
+
+// launchPrompt validates the selected provider and servers and starts one
+// turn. It reports whether the turn was started.
+func (st *agentState) launchPrompt(displayText string, attachments []agent.AgentAttachment, mentions []agent.AgentMention, content any) bool {
+	a := st.a
 	provider, ok := st.selectedProvider()
 	if !ok {
 		st.status.Set("Add an AI provider to start chatting.")
 		st.panel.Set("providers")
-		return
+		return false
 	}
 	modelName := strings.TrimSpace(st.model.Peek())
 	if modelName == "" {
@@ -602,21 +841,21 @@ func (st *agentState) send() {
 	}
 	if modelName == "" {
 		st.status.Set("Choose a model for this provider.")
-		return
+		return false
 	}
 	servers := a.servers.Peek()
 	if len(servers) == 0 {
 		st.status.Set("Add a server before using the agent.")
-		return
+		return false
 	}
 	apiKey, err := a.store.AgentProviderAPIKey(a.ctx, provider)
 	if err != nil {
 		st.status.Set("Could not read the provider key: " + err.Error())
-		return
+		return false
 	}
 	cfg := a.prefs.Snapshot()
 	history := cloneContext(st.context)
-	base := append(cloneContext(history), map[string]any{"role": "user", "content": prompt})
+	base := append(cloneContext(history), map[string]any{"role": "user", "content": content})
 	opts := agent.ContextOptions{
 		Servers:  serverTargets(servers),
 		Snippets: snippetTargets(a.snippets.Peek()),
@@ -636,9 +875,10 @@ func (st *agentState) send() {
 		ReasoningEffort:     reasoningEffort(cfg.AgentReasoning),
 		Secrets:             st.secretRedactorFor(cfg),
 	}
+	st.staticTokens.Set(service.EstimateStaticTokens(opts))
+	st.historyTokens.Set(agent.EstimateMessages(history))
 
-	st.appendMessage(agentUserMessage, prompt)
-	st.draft.Set("")
+	st.appendUserMessage(displayText, attachments, mentions)
 	st.status.Set("")
 	st.working.Set(true)
 	st.thinking.Set(true)
@@ -653,7 +893,14 @@ func (st *agentState) send() {
 		turnOpts := opts
 		turnOpts.MCPTools = tools
 		turnOpts.MCPUnavailable = unavailable
-		turn, reqErr := service.Request(ctx, turnOpts, prompt, history, func(text string) {
+		static := service.EstimateStaticTokens(turnOpts)
+		a.post(func() {
+			if st.gen != gen {
+				return
+			}
+			st.staticTokens.Set(static)
+		})
+		turn, reqErr := service.Request(ctx, turnOpts, content, history, func(text string) {
 			a.post(func() {
 				if st.gen != gen {
 					return
@@ -669,6 +916,7 @@ func (st *agentState) send() {
 			st.handleTurn(turn, reqErr, tc)
 		})
 	}()
+	return true
 }
 
 // stop cancels the active request or command.
@@ -688,6 +936,63 @@ func (st *agentState) streamAssistant(text string) {
 	st.tickTranscript()
 }
 
+func (st *agentState) recordCall(turn *agent.Turn) {
+	if turn == nil {
+		return
+	}
+	st.meter.Set(st.meter.Peek().Record(turn.Usage, turn.EstimatedPromptTokens))
+}
+
+// maybeGenerateTitle asks the provider for a topic title after the opening
+// turn and saves it into the conversation header.
+func (st *agentState) maybeGenerateTitle(turn *agent.Turn, tc agentTurnContext) {
+	if st.titleRequested || turn == nil || tc.service == nil {
+		return
+	}
+	var first *agentMessage
+	for _, msg := range st.messages.Peek() {
+		if msg.Kind == agentUserMessage {
+			first = msg
+			break
+		}
+	}
+	if first == nil {
+		return
+	}
+	st.titleRequested = true
+	reply := turn.Text
+	if strings.TrimSpace(reply) == "" && turn.Proposal != nil {
+		reply = turn.Proposal.Title()
+	}
+	var names []string
+	for _, attachment := range first.attachments {
+		names = append(names, attachment.Name)
+	}
+	svc := *tc.service
+	userPrompt := first.text.Peek()
+	gen := st.gen
+	a := st.a
+	go func() {
+		ctx, cancel := context.WithTimeout(a.ctx, agent.TitleTimeout)
+		defer cancel()
+		title := svc.GenerateConversationTitle(ctx, userPrompt, reply, names)
+		if title == "" {
+			return
+		}
+		a.post(func() {
+			if st.gen != gen {
+				return
+			}
+			st.generatedTitle = title
+			st.persistConversation()
+		})
+	}()
+}
+
+func (st *agentState) updateHistoryTokens() {
+	st.historyTokens.Set(agent.EstimateMessages(st.context))
+}
+
 func (st *agentState) handleTurn(turn *agent.Turn, err error, tc agentTurnContext) {
 	st.thinking.Set(false)
 	if err != nil {
@@ -701,8 +1006,11 @@ func (st *agentState) handleTurn(turn *agent.Turn, err error, tc agentTurnContex
 			st.appendMessage(agentAssistantMessage, "Error: "+err.Error())
 		}
 		st.persistConversation()
+		st.drainQueue()
 		return
 	}
+	st.recordCall(turn)
+	st.maybeGenerateTitle(turn, tc)
 	copy := tc
 	st.turnCtx = &copy
 	if turn.Proposal != nil {
@@ -739,7 +1047,9 @@ func (st *agentState) handleTurn(turn *agent.Turn, err error, tc agentTurnContex
 	st.pending.Set(nil)
 	st.working.Set(false)
 	st.cancel = nil
+	st.updateHistoryTokens()
 	st.persistConversation()
+	st.drainQueue()
 }
 
 // declineProposal records the user's refusal and closes the turn.
@@ -753,7 +1063,9 @@ func (st *agentState) declineProposal() {
 	base := cloneContext(st.pendingContext)
 	st.context = append(base, map[string]any{"role": "assistant", "content": declined})
 	st.pendingContext = cloneContext(st.context)
+	st.updateHistoryTokens()
 	st.persistConversation()
+	st.drainQueue()
 }
 
 // approveProposal runs the pending action and continues the conversation with
@@ -774,21 +1086,48 @@ func (st *agentState) approveProposal(autoApproved bool) {
 
 	card := st.appendToolMessage(prop.Title()+":\n", prop.Detail())
 	card.autoApproved = autoApproved
+	card.interactive = prop.Kind == agent.ActionCommand
+	card.prompting.Set(false)
+	card.input.Set("")
+	password := ""
+	if card.interactive {
+		password = st.commandSavedPassword(prop)
+		card.hasSavedPassword = password != ""
+	}
 	card.live.Set(true)
+	st.cmdMu.Lock()
+	st.cmdCard = card
+	st.cmdSession = nil
+	st.cmdPassword = password
+	st.cmdMu.Unlock()
 	st.tickTranscript()
 
 	history := cloneContext(st.pendingContext)
 	gen := st.gen
 	ctx, cancel := context.WithCancel(a.ctx)
 	st.cancel = cancel
-	sink := agent.Sink{OnOutput: func(chunk string) {
-		a.post(func() {
-			if st.gen != gen {
+	interactive := prop.Kind == agent.ActionCommand
+	sink := agent.Sink{
+		Interactive: interactive,
+		OnOutput: func(chunk string) {
+			a.post(func() {
+				if st.gen != gen {
+					return
+				}
+				st.appendToolOutput(card, chunk)
+			})
+		},
+		OnSession: func(session *agent.ExecutionSession) {
+			if !interactive {
 				return
 			}
-			st.appendToolOutput(card, chunk)
-		})
-	}}
+			st.cmdMu.Lock()
+			if st.cmdCard == card {
+				st.cmdSession = session
+			}
+			st.cmdMu.Unlock()
+		},
+	}
 	go func() {
 		result := st.executeProposal(ctx, prop, sink)
 		a.post(func() {
@@ -797,6 +1136,14 @@ func (st *agentState) approveProposal(autoApproved bool) {
 			}
 			card.text.Set(prop.Title() + ":\n" + result)
 			card.live.Set(false)
+			card.prompting.Set(false)
+			st.cmdMu.Lock()
+			if st.cmdCard == card {
+				st.cmdSession = nil
+				st.cmdPassword = ""
+				st.cmdCard = nil
+			}
+			st.cmdMu.Unlock()
 			st.tickTranscript()
 		})
 		if ctx.Err() != nil {
@@ -840,12 +1187,98 @@ func (st *agentState) appendToolOutput(card *agentMessage, chunk string) {
 	if remaining := agent.MaxStreamedChars - len(current); len(chunk) > remaining {
 		chunk = chunk[:remaining]
 	}
-	card.text.Set(current + chunk)
+	next := current + chunk
+	card.text.Set(next)
+	if card.interactive && card.hasSavedPassword {
+		tail := next
+		if len(tail) > 600 {
+			tail = tail[len(tail)-600:]
+		}
+		plain := agent.SettleTerminalOutput(tail)
+		lines := strings.Split(plain, "\n")
+		last := ""
+		if len(lines) > 0 {
+			last = lines[len(lines)-1]
+		}
+		card.prompting.Set(sudoPromptArmed(last))
+	}
 	st.tickTranscript()
 }
 
-// executeProposal runs the action and always yields a result string for the
-// model: a failed action is information the model can react to.
+// commandSavedPassword returns the server's saved password for an explicit
+// "send saved password" button. Only password credentials qualify, only when
+// terminal_sudo_autofill_enabled is on, and the value is never sent without
+// the user pressing that button.
+func (st *agentState) commandSavedPassword(prop *agent.Proposal) string {
+	if prop == nil || prop.Kind != agent.ActionCommand || st.a == nil || st.a.store == nil {
+		return ""
+	}
+	if !st.a.prefs.Snapshot().SudoAutofill {
+		return ""
+	}
+	serverID, ok := prop.ServerID()
+	if !ok {
+		return ""
+	}
+	server, err := st.a.store.ServerByID(st.a.ctx, serverID)
+	if err != nil {
+		return ""
+	}
+	cred, err := st.a.store.CredentialForServer(st.a.ctx, server)
+	if err != nil || cred.Type != model.CredentialPassword || cred.Password == nil {
+		return ""
+	}
+	return *cred.Password
+}
+
+// sendCommandInput writes one line to the running command's stdin.
+func (st *agentState) sendCommandInput(line string) {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return
+	}
+	st.cmdMu.Lock()
+	session := st.cmdSession
+	card := st.cmdCard
+	st.cmdMu.Unlock()
+	if session != nil {
+		session.SendLine(line)
+	}
+	if card != nil {
+		card.input.Set("")
+		card.prompting.Set(false)
+	}
+}
+
+// sendSavedPassword answers a sudo prompt with the server's saved password,
+// only on this explicit action. Credentials are never sent automatically.
+func (st *agentState) sendSavedPassword() {
+	st.cmdMu.Lock()
+	session := st.cmdSession
+	password := st.cmdPassword
+	card := st.cmdCard
+	st.cmdMu.Unlock()
+	if password == "" {
+		return
+	}
+	if session != nil {
+		session.SendLine(password)
+	}
+	if card != nil {
+		card.prompting.Set(false)
+	}
+}
+
+// stopActiveCommand terminates the running command without cancelling the turn.
+func (st *agentState) stopActiveCommand() {
+	st.cmdMu.Lock()
+	session := st.cmdSession
+	st.cmdMu.Unlock()
+	if session != nil {
+		session.Stop()
+	}
+}
+
 func (st *agentState) executeProposal(ctx context.Context, prop *agent.Proposal, sink agent.Sink) string {
 	result, err := st.runProposal(ctx, prop, sink)
 	if err != nil {
@@ -1007,6 +1440,368 @@ func (st *agentState) closeAllMCP() {
 	for _, client := range clients {
 		_ = client.Close()
 	}
+}
+
+// --- composer attachments, mentions and context meter ---
+
+func (st *agentState) addAttachment(attachment agent.AgentAttachment) {
+	next := append(append([]agent.AgentAttachment(nil), st.attachments.Peek()...), attachment)
+	st.attachments.Set(next)
+}
+
+func (st *agentState) addTextAttachment(text string) {
+	if text == "" {
+		return
+	}
+	st.addAttachment(agent.NewTextAttachment("Pasted text", text))
+}
+
+func (st *agentState) removeAttachment(index int) {
+	list := st.attachments.Peek()
+	if index < 0 || index >= len(list) {
+		return
+	}
+	next := append(append([]agent.AgentAttachment(nil), list[:index]...), list[index+1:]...)
+	st.attachments.Set(next)
+}
+
+func (st *agentState) openAttachDialog() {
+	st.attachPath.Set("")
+	st.attachError.Set("")
+	st.attachOpen.Set(true)
+}
+
+func (st *agentState) cancelAttachDialog() {
+	st.attachOpen.Set(false)
+	st.attachError.Set("")
+}
+
+func (st *agentState) confirmAttachFile() {
+	path := strings.TrimSpace(st.attachPath.Peek())
+	if path == "" {
+		st.attachError.Set("Enter a file path.")
+		return
+	}
+	attachment := agent.ReadAttachment(filepath.Base(path), path, nil)
+	st.addAttachment(attachment)
+	st.attachOpen.Set(false)
+	st.attachPath.Set("")
+	st.attachError.Set("")
+}
+
+func (st *agentState) openEditAttachment(index int) {
+	list := st.attachments.Peek()
+	if index < 0 || index >= len(list) || list[index].IsImage {
+		return
+	}
+	st.editAttachIdx = index
+	st.editAttachName.Set(list[index].Name)
+	st.editAttachText.Set(list[index].Content)
+	st.editAttachOpen.Set(true)
+}
+
+func (st *agentState) cancelEditAttachment() {
+	st.editAttachOpen.Set(false)
+}
+
+func (st *agentState) saveEditAttachment() {
+	list := st.attachments.Peek()
+	index := st.editAttachIdx
+	if index >= 0 && index < len(list) && !list[index].IsImage {
+		next := append([]agent.AgentAttachment(nil), list...)
+		next[index] = next[index].CopyWith(st.editAttachText.Peek())
+		st.attachments.Set(next)
+	}
+	st.editAttachOpen.Set(false)
+}
+
+func containsMention(mentions []agent.AgentMention, target agent.AgentMention) bool {
+	for _, mention := range mentions {
+		if mention == target {
+			return true
+		}
+	}
+	return false
+}
+
+func (st *agentState) addMention(mention agent.AgentMention) {
+	if containsMention(st.mentions.Peek(), mention) {
+		return
+	}
+	next := append(append([]agent.AgentMention(nil), st.mentions.Peek()...), mention)
+	st.mentions.Set(next)
+}
+
+func (st *agentState) removeMention(index int) {
+	list := st.mentions.Peek()
+	if index < 0 || index >= len(list) {
+		return
+	}
+	next := append(append([]agent.AgentMention(nil), list[:index]...), list[index+1:]...)
+	st.mentions.Set(next)
+}
+
+// pruneMentions drops the chips whose @token was deleted from the draft.
+func (st *agentState) pruneMentions() {
+	list := st.mentions.Peek()
+	if len(list) == 0 {
+		return
+	}
+	text := st.draft.Peek()
+	var live []agent.AgentMention
+	changed := false
+	for _, mention := range list {
+		if agent.MentionPresent(text, mention) {
+			live = append(live, mention)
+		} else {
+			changed = true
+		}
+	}
+	if changed {
+		st.mentions.Set(live)
+	}
+}
+
+// handleDraftChange mirrors the Flutter composer's paste heuristic: one
+// contiguous insertion at least PasteTextAttachmentChars long leaves the field
+// and becomes a text attachment, while the message stays as written.
+func (st *agentState) handleDraftChange(area *ui.TextAreaElement) {
+	current := st.draft.Peek()
+	previous := st.draftLast
+	st.draftLast = current
+	if st.restoringDraft {
+		st.restoringDraft = false
+		st.pruneMentions()
+		return
+	}
+	if start, text, ok := insertedBlock(previous, current); ok &&
+		len([]rune(text)) >= agent.PasteTextAttachmentChars {
+		st.restoringDraft = true
+		st.setDraft(previous)
+		st.restoringDraft = false
+		if area != nil {
+			area.SetTextSelection(start, start)
+		}
+		st.addTextAttachment(text)
+		return
+	}
+	st.pruneMentions()
+}
+
+// insertedBlock returns the one contiguous block after gained over before,
+// with its rune start, or ok=false when the change was not a single insertion.
+func insertedBlock(before, after string) (int, string, bool) {
+	beforeRunes := []rune(before)
+	afterRunes := []rune(after)
+	if len(afterRunes) <= len(beforeRunes) {
+		return 0, "", false
+	}
+	start := 0
+	for start < len(beforeRunes) && beforeRunes[start] == afterRunes[start] {
+		start++
+	}
+	suffix := 0
+	for suffix < len(beforeRunes)-start &&
+		suffix < len(afterRunes)-start &&
+		beforeRunes[len(beforeRunes)-1-suffix] == afterRunes[len(afterRunes)-1-suffix] {
+		suffix++
+	}
+	inserted := afterRunes[start : len(afterRunes)-suffix]
+	if string(beforeRunes[:start])+string(inserted)+string(beforeRunes[start:]) != after {
+		return 0, "", false
+	}
+	rebuilt := append([]rune{}, afterRunes[:start]...)
+	rebuilt = append(rebuilt, afterRunes[start+len(inserted):]...)
+	if string(rebuilt) != before {
+		return 0, "", false
+	}
+	return start, string(inserted), true
+}
+
+func (st *agentState) mentionCandidates() []agent.AgentMention {
+	cfg := st.a.prefs.Snapshot()
+	return agent.MentionCandidates(
+		serverTargets(st.a.servers.Peek()),
+		snippetTargets(st.a.snippets.Peek()),
+		skillTargets(st.a.agentSkills.Peek()),
+		cfg.HideServerAddresses,
+	)
+}
+
+type mentionToken struct {
+	Start int
+	End   int
+	Query string
+}
+
+func mentionTokenKey(token mentionToken) string {
+	return strconv.Itoa(token.Start) + ":" + token.Query
+}
+
+// mentionTokenAt reads the @token under the caret. The caret has to sit at the
+// end of the token so moving back into an earlier word does not reopen a menu.
+func (st *agentState) mentionTokenAt(area *ui.TextAreaElement) (mentionToken, bool) {
+	if area == nil || area.Composing() {
+		return mentionToken{}, false
+	}
+	start, end := area.TextSelection()
+	if start < 0 || start != end {
+		return mentionToken{}, false
+	}
+	runes := []rune(st.draft.Peek())
+	caret := start
+	if caret > len(runes) {
+		caret = len(runes)
+	}
+	begin := caret
+	for begin > 0 && !agent.IsMentionSpace(runes[begin-1]) {
+		begin--
+	}
+	if begin >= caret || runes[begin] != '@' {
+		return mentionToken{}, false
+	}
+	query := string(runes[begin+1 : caret])
+	if strings.Contains(query, "@") {
+		return mentionToken{}, false
+	}
+	return mentionToken{Start: begin, End: caret, Query: query}, true
+}
+
+func (st *agentState) mentionMatches(token mentionToken) []agent.AgentMention {
+	if st.mentionDismissed.Peek() == mentionTokenKey(token) {
+		return nil
+	}
+	existing := st.mentions.Peek()
+	query := strings.ToLower(token.Query)
+	var matches []agent.AgentMention
+	for _, candidate := range st.mentionCandidates() {
+		if containsMention(existing, candidate) {
+			continue
+		}
+		if query != "" &&
+			!strings.Contains(strings.ToLower(candidate.Name), query) &&
+			!strings.Contains(strings.ToLower(candidate.Detail), query) {
+			continue
+		}
+		matches = append(matches, candidate)
+		if len(matches) >= 7 {
+			break
+		}
+	}
+	return matches
+}
+
+func (st *agentState) acceptMention(mention agent.AgentMention, token mentionToken, area *ui.TextAreaElement) {
+	replacement := mention.Token() + " "
+	if area != nil {
+		area.ReplaceText(token.Start, token.End, replacement)
+	}
+	st.addMention(mention)
+	st.mentionDismissed.Set("")
+	st.mentionHighlight.Set(0)
+}
+
+// handleComposerKey claims the keys the mention menu and Enter-to-send need.
+// OnTextKey is not called while an input method composes, so the IME keeps its
+// Enter, arrows, Tab and Escape.
+func (st *agentState) handleComposerKey(k ui.TextKey, area *ui.TextAreaElement) bool {
+	if area == nil {
+		return false
+	}
+	if token, ok := st.mentionTokenAt(area); ok {
+		matches := st.mentionMatches(token)
+		if len(matches) > 0 {
+			switch k.Key {
+			case ui.KeyUp, ui.KeyDown:
+				step := 1
+				if k.Key == ui.KeyUp {
+					step = -1
+				}
+				next := (st.mentionHighlight.Peek() + step) % len(matches)
+				if next < 0 {
+					next += len(matches)
+				}
+				st.mentionHighlight.Set(next)
+				return true
+			case ui.KeyEscape:
+				st.mentionDismissed.Set(mentionTokenKey(token))
+				return true
+			case ui.KeyEnter, ui.KeyTab:
+				highlight := st.mentionHighlight.Peek()
+				if highlight < 0 || highlight >= len(matches) {
+					highlight = 0
+				}
+				st.acceptMention(matches[highlight], token, area)
+				return true
+			}
+		}
+	}
+	if k.Key == ui.KeyEnter && k.Mods&ui.Shift == 0 {
+		st.submit()
+		return true
+	}
+	return false
+}
+
+// currentContextUsage folds the static system/tool count, the conversation
+// history and the draft into the meter's next-request count.
+func (st *agentState) currentContextUsage() agent.AgentContextMeter {
+	meter := st.meter.Get()
+	draft := st.draft.Get()
+	attachments := st.attachments.Get()
+	mentions := agent.LiveMentions(draft, st.mentions.Get())
+	content := agent.UserContent(draft, attachments, mentions)
+	tokens := st.staticTokens.Get() + st.historyTokens.Get() +
+		agent.EstimateMessageTokens(map[string]any{"role": "user", "content": content})
+	return meter.WithTokens(tokens)
+}
+
+func (st *agentState) selectedModelName() string {
+	name := strings.TrimSpace(st.model.Get())
+	if name != "" {
+		return name
+	}
+	if provider, ok := st.selectedProvider(); ok {
+		return provider.Model
+	}
+	return ""
+}
+
+// contextMeterLabel renders the compact footer meter, or "" when empty.
+func (st *agentState) contextMeterLabel() string {
+	usage := st.currentContextUsage()
+	if usage.IsEmpty() {
+		return ""
+	}
+	window, known := agent.ContextWindow(st.selectedModelName())
+	count := "~" + agent.FormatTokenCount(usage.Tokens)
+	var parts []string
+	if known && window > 0 {
+		percent := agent.FormatTokenPercent(float64(usage.Tokens) / float64(window))
+		parts = append(parts, count+" / "+agent.FormatTokenCount(window)+" ("+percent+")")
+	} else {
+		parts = append(parts, count+" tokens")
+	}
+	if usage.TotalTokens > 0 {
+		prefix := ""
+		if usage.EstimatedTotals {
+			prefix = "~"
+		}
+		parts = append(parts, prefix+agent.FormatTokenCount(usage.TotalTokens)+" spent")
+	}
+	if usage.Runs > 0 {
+		noun := "runs"
+		if usage.Runs == 1 {
+			noun = "run"
+		}
+		parts = append(parts, fmt.Sprintf("%d %s", usage.Runs, noun))
+	}
+	if usage.EstimatedTotals {
+		parts = append(parts, "estimated")
+	} else if usage.Runs > 0 {
+		parts = append(parts, "reported")
+	}
+	return strings.Join(parts, " · ")
 }
 
 // --- provider editor ---

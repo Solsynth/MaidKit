@@ -49,9 +49,85 @@ func SettleTerminalOutput(value string) string {
 	return strings.Join(lines, "\n")
 }
 
-// Sink receives streamed output while an action runs.
+// ExecutionSession is a live handle to a remote process an agent action
+// started. It is transport-blind: SendLine writes to the process's stdin and
+// Stop terminates it without cancelling the whole turn.
+type ExecutionSession struct {
+	mu        sync.Mutex
+	send      func(string)
+	terminate func()
+	stopped   bool
+	closed    bool
+}
+
+// NewExecutionSession builds a session handle over send and terminate
+// callbacks. It is exported so tests and other transports can supply their own
+// process side.
+func NewExecutionSession(sendLine func(string), terminate func()) *ExecutionSession {
+	return &ExecutionSession{send: sendLine, terminate: terminate}
+}
+
+// IsStopped reports whether Stop asked the remote process to terminate.
+func (s *ExecutionSession) IsStopped() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stopped
+}
+
+// SendLine writes line and a newline to the process's stdin. It is a no-op
+// once the process is gone or closed so a late keystroke cannot throw.
+func (s *ExecutionSession) SendLine(line string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.closed || s.send == nil {
+		s.mu.Unlock()
+		return
+	}
+	send := s.send
+	s.mu.Unlock()
+	send(line)
+}
+
+// Stop terminates the remote process. It is idempotent.
+func (s *ExecutionSession) Stop() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.stopped || s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.stopped = true
+	terminate := s.terminate
+	s.mu.Unlock()
+	if terminate != nil {
+		terminate()
+	}
+}
+
+// MarkClosed marks the process gone, so late input is dropped.
+func (s *ExecutionSession) MarkClosed() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+}
+
+// Sink receives streamed output while an action runs. OnSession receives the
+// live process once it starts, and Interactive allocates a pseudo terminal so
+// a command that prompts can ask for input.
 type Sink struct {
-	OnOutput func(string)
+	OnOutput    func(string)
+	OnSession   func(*ExecutionSession)
+	Interactive bool
 }
 
 // Executor runs remote and file actions over one SSH connection. The caller
@@ -149,7 +225,9 @@ func (e *Executor) withSFTP(action func(*sftp.Client) (string, error)) (string, 
 	return action(client)
 }
 
-// runSession runs one remote process, forwarding its output as it arrives.
+// runSession runs one remote process, forwarding its output as it arrives and
+// letting the sink's owner answer prompts or stop it. A snippet's stdin is its
+// own script, so it never takes interactive input.
 func (e *Executor) runSession(ctx context.Context, command, stdin string, pty bool, sink Sink) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -170,6 +248,16 @@ func (e *Executor) runSession(ctx context.Context, command, stdin string, pty bo
 			// plain channel.
 			pty = false
 		}
+	}
+	var stdinPipe io.WriteCloser
+	if stdin != "" {
+		session.Stdin = strings.NewReader(stdin)
+	} else if pty || sink.Interactive || sink.OnSession != nil {
+		pipe, err := session.StdinPipe()
+		if err != nil {
+			return "", fmt.Errorf("ssh: open stdin: %w", err)
+		}
+		stdinPipe = pipe
 	}
 	var output strings.Builder
 	var mu sync.Mutex
@@ -192,11 +280,26 @@ func (e *Executor) runSession(ctx context.Context, command, stdin string, pty bo
 	}
 	session.Stdout = writerFunc(collect)
 	session.Stderr = writerFunc(collect)
-	if stdin != "" {
-		session.Stdin = strings.NewReader(stdin)
-	}
 	if err := session.Start(command); err != nil {
 		return "", fmt.Errorf("ssh: run command: %w", err)
+	}
+	var handle *ExecutionSession
+	if sink.Interactive || sink.OnSession != nil {
+		handle = NewExecutionSession(
+			func(line string) {
+				if stdinPipe == nil {
+					return
+				}
+				_, _ = io.WriteString(stdinPipe, line+"\n")
+			},
+			func() {
+				_ = session.Signal(ssh.SIGTERM)
+				_ = session.Close()
+			},
+		)
+		if sink.OnSession != nil {
+			sink.OnSession(handle)
+		}
 	}
 	done := make(chan error, 1)
 	go func() { done <- session.Wait() }()
@@ -206,14 +309,22 @@ func (e *Executor) runSession(ctx context.Context, command, stdin string, pty bo
 	select {
 	case <-ctx.Done():
 		stopped = true
-		_ = session.Signal(ssh.SIGTERM)
-		_ = session.Close()
+		if handle != nil {
+			handle.Stop()
+		} else {
+			_ = session.Signal(ssh.SIGTERM)
+			_ = session.Close()
+		}
 		<-done
 	case waitErr = <-done:
 		var exitErr *ssh.ExitError
 		if errors.As(waitErr, &exitErr) {
 			exitCode = exitErr.ExitStatus()
 		}
+	}
+	if handle != nil {
+		stopped = stopped || handle.IsStopped()
+		handle.MarkClosed()
 	}
 	mu.Lock()
 	text := output.String()

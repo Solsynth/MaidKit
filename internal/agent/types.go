@@ -4,8 +4,10 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -99,11 +101,118 @@ type ToolFunction struct {
 	Arguments string `json:"arguments"`
 }
 
-// Usage is the token report a provider returns, when it returns one.
+// Usage is the token report a provider returns, when it returns one. It
+// accepts both the OpenAI (prompt/completion) and chat (input/output) key
+// spellings.
 type Usage struct {
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
 	TotalTokens      int `json:"total_tokens"`
+}
+
+// Empty reports whether the report carried no token counts at all.
+func (u *Usage) Empty() bool {
+	return u == nil || (u.PromptTokens == 0 && u.CompletionTokens == 0 && u.TotalTokens == 0)
+}
+
+// UnmarshalJSON reads prompt_tokens|input_tokens, completion_tokens|
+// output_tokens and total_tokens, filling total from the parts when absent.
+func (u *Usage) UnmarshalJSON(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var raw map[string]any
+	if err := decoder.Decode(&raw); err != nil {
+		return err
+	}
+	first := func(keys ...string) int {
+		for _, key := range keys {
+			if value, ok := raw[key]; ok {
+				if n := usageInt(value); n != 0 {
+					return n
+				}
+			}
+		}
+		return 0
+	}
+	u.PromptTokens = first("prompt_tokens", "input_tokens")
+	u.CompletionTokens = first("completion_tokens", "output_tokens")
+	u.TotalTokens = first("total_tokens")
+	if u.TotalTokens == 0 {
+		u.TotalTokens = u.PromptTokens + u.CompletionTokens
+	}
+	return nil
+}
+
+func usageInt(value any) int {
+	switch v := value.(type) {
+	case json.Number:
+		n, _ := strconv.Atoi(v.String())
+		return n
+	case float64:
+		return int(v)
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case string:
+		n, _ := strconv.Atoi(strings.TrimSpace(v))
+		return n
+	}
+	return 0
+}
+
+// UsageFromJSON reads a response usage bag, returning nil when it reports
+// nothing. It accepts decoded maps as well as raw JSON bytes.
+func UsageFromJSON(raw any) *Usage {
+	switch value := raw.(type) {
+	case nil:
+		return nil
+	case *Usage:
+		if value.Empty() {
+			return nil
+		}
+		return value
+	case Usage:
+		if value.Empty() {
+			return nil
+		}
+		return &value
+	case []byte:
+		var usage Usage
+		if err := json.Unmarshal(value, &usage); err != nil {
+			return nil
+		}
+		if usage.Empty() {
+			return nil
+		}
+		return &usage
+	case string:
+		return UsageFromJSON([]byte(value))
+	case map[string]any:
+		first := func(keys ...string) int {
+			for _, key := range keys {
+				if v, ok := value[key]; ok {
+					if n := usageInt(v); n != 0 {
+						return n
+					}
+				}
+			}
+			return 0
+		}
+		usage := &Usage{
+			PromptTokens:     first("prompt_tokens", "input_tokens"),
+			CompletionTokens: first("completion_tokens", "output_tokens"),
+			TotalTokens:      first("total_tokens"),
+		}
+		if usage.TotalTokens == 0 {
+			usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+		}
+		if usage.Empty() {
+			return nil
+		}
+		return usage
+	}
+	return nil
 }
 
 // Proposal is one tool call the model asked for.
@@ -215,6 +324,9 @@ type Turn struct {
 	Assistant map[string]any
 	Reasoning string
 	Usage     *Usage
+	// EstimatedPromptTokens counts the request this call sent, standing in
+	// for Usage on providers that report nothing.
+	EstimatedPromptTokens int
 }
 
 // ActionKindForTool maps a tool name to what it does.

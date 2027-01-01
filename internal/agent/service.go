@@ -34,15 +34,22 @@ func (s *Service) options(o ContextOptions) ContextOptions {
 func (s *Service) Request(
 	ctx context.Context,
 	o ContextOptions,
-	prompt string,
+	content any,
 	history []map[string]any,
 	onText func(string),
 ) (*Turn, error) {
 	messages := make([]map[string]any, 0, len(history)+2)
 	messages = append(messages, map[string]any{"role": "system", "content": SystemPrompt(s.options(o))})
 	messages = append(messages, history...)
-	messages = append(messages, map[string]any{"role": "user", "content": prompt})
+	messages = append(messages, map[string]any{"role": "user", "content": content})
 	return s.chat(ctx, o, messages, onText)
+}
+
+// EstimateStaticTokens estimates the parts of a request that do not move while
+// the prompt is written: the system prompt and every tool schema.
+func (s *Service) EstimateStaticTokens(o ContextOptions) int {
+	options := s.options(o)
+	return EstimateTokens(SystemPrompt(options)) + EstimateTools(ToolSchemas(o.MCPTools, o.Skills))
 }
 
 // ContinueAfterExecution sends the approved tool call with its result and
@@ -109,6 +116,9 @@ func (s *Service) chat(ctx context.Context, o ContextOptions, messages []map[str
 		client = NewClient()
 	}
 	result, err := client.StreamChat(ctx, s.Config, outbound, tools, s.ReasoningEffort, emit)
+	if err == nil && result != nil {
+		result.EstimatedPromptTokens = EstimateMessages(outbound) + EstimateTools(tools)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -138,10 +148,11 @@ func turnFromResult(result *ChatResult) (*Turn, error) {
 		assistant["reasoning_content"] = result.Reasoning
 	}
 	turn := &Turn{
-		Text:      text,
-		Assistant: assistant,
-		Reasoning: result.Reasoning,
-		Usage:     result.Usage,
+		Text:                  text,
+		Assistant:             assistant,
+		Reasoning:             result.Reasoning,
+		Usage:                 result.Usage,
+		EstimatedPromptTokens: result.EstimatedPromptTokens,
 	}
 	if len(result.ToolCalls) == 0 {
 		return turn, nil

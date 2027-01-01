@@ -39,11 +39,12 @@ func NewClient() *Client {
 
 // ChatResult is the accumulated reply of one streaming completion.
 type ChatResult struct {
-	Text         string
-	Reasoning    string
-	ToolCalls    []ToolCall
-	FinishReason string
-	Usage        *Usage
+	Text                  string
+	Reasoning             string
+	ToolCalls             []ToolCall
+	FinishReason          string
+	Usage                 *Usage
+	EstimatedPromptTokens int
 }
 
 // -------- message/config JSON shapes --------
@@ -247,7 +248,7 @@ func readStream(r io.Reader, onText func(string)) (*ChatResult, error) {
 		if chunk.Error != nil && chunk.Error.Message != "" {
 			return nil, fmt.Errorf("agent: %s", chunk.Error.Message)
 		}
-		if chunk.Usage != nil {
+		if chunk.Usage != nil && !chunk.Usage.Empty() {
 			result.Usage = chunk.Usage
 		}
 		if len(chunk.Choices) == 0 {
@@ -349,7 +350,10 @@ func readPlain(r io.Reader, onText func(string)) (*ChatResult, error) {
 	if decoded.Error != nil && decoded.Error.Message != "" {
 		return nil, fmt.Errorf("agent: %s", decoded.Error.Message)
 	}
-	result := &ChatResult{Usage: decoded.Usage}
+	result := &ChatResult{}
+	if decoded.Usage != nil && !decoded.Usage.Empty() {
+		result.Usage = decoded.Usage
+	}
 	if len(decoded.Choices) > 0 {
 		choice := decoded.Choices[0]
 		if choice.FinishReason != nil {

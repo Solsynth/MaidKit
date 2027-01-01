@@ -41,6 +41,12 @@ func fakeAgentServer(t *testing.T, toolCall string, finalText string) (*httptest
 		data, _ := io.ReadAll(r.Body)
 		var body map[string]any
 		_ = json.Unmarshal(data, &body)
+		if stream, ok := body["stream"].(bool); ok && !stream {
+			// Background conversation-title requests are not chat turns.
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"choices":[{"message":{"content":""}}]}`)
+			return
+		}
 		requests = append(requests, body)
 		w.Header().Set("Content-Type", "text/event-stream")
 		if len(requests) == 1 && toolCall != "" {
