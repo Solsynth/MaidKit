@@ -1,0 +1,9 @@
+{
+  "icon": "assets/icons/icon.png",
+  "name": "MaidKit",
+  "identifier": "dev.solsynth.maid",
+  "out": "build-native",
+  "version": "5.0.0",
+  "copyright": "© 2027 Solsynth",
+  "macos": { "minimumSystemVersion": "13.0" }
+}

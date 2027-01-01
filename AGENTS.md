@@ -49,3 +49,29 @@ A separate `publish-msstore` job uploads that MSIX to Partner Center on tag
 pushes (or a manual run with `msstore: draft`/`publish`); the five `MSSTORE_*`
 values are repository secrets and a missing one fails the job with a named
 error rather than skipping it.
+
+## Native Go port (`next` branch)
+
+The `next` branch adds a native Go implementation of MaidKit on IUF
+(`../../IUF`) and its IslandUI blueprint (`blueprints/iui`), alongside the
+Flutter app. It is the root Go module `maidkit`:
+
+```sh
+gofmt -w .
+go vet ./...
+go test ./...
+go build ./...
+```
+
+- `main.go` opens the native-UI window with the IslandUI shell; `iuf.json`
+  carries the app identity and icon.
+- `internal/vault` owns `.maidkit` SQLite files, PBKDF2/AES-GCM keys and the
+  portable archive format, wire-compatible with the Flutter vault; `internal/store`
+  persists servers, credentials, snippets, history and workspace snapshots.
+- `internal/importx` implements connection JSON/CSV and the FinalShell, XShell,
+  SecureCRT, MobaXterm, PuTTY and OpenSSH importers plus the `.mkb` backup.
+- `internal/settings` maps every preference key and default from the Flutter app.
+- `internal/sshx` dials SSH with passwords, private keys, ssh-agent, proxies and
+  jump hosts; `internal/app` builds the IUI pages and attaches sessions to IUF's
+  terminal plugin (not MaidTerm). The terminal plugin adds keyword highlights
+  and an `OnCommand` hook used for command history.

@@ -1,0 +1,500 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"maidkit/internal/model"
+	"maidkit/internal/settings"
+	"maidkit/internal/sshx"
+
+	"src.solsynth.dev/islandui/iuf/plugins/terminal"
+	s "src.solsynth.dev/islandui/iuf/style"
+	"src.solsynth.dev/islandui/iuf/ui"
+)
+
+// session is one mounted terminal: a local shell or an SSH shell.
+type session struct {
+	ID         string
+	title      *ui.Signal[string]
+	ServerID   *int64
+	ServerName string
+	Local      bool
+
+	status       *ui.Signal[string] // connecting | connected | closed | failed
+	detail       *ui.Signal[string]
+	ready        *ui.Signal[bool]
+	findOpen     *ui.Signal[bool]
+	findQuery    *ui.Signal[string]
+	searchStatus *ui.Signal[terminal.SearchStatus]
+
+	term    *terminal.Terminal
+	conn    *sshx.Conn
+	shell   *sshx.Shell
+	credPwd string // account password, for sudo autofill
+}
+
+func newSession(id, title string) *session {
+	return &session{
+		ID:           id,
+		title:        ui.NewSignal(title),
+		status:       ui.NewSignal("connecting"),
+		detail:       ui.NewSignal("Connecting…"),
+		ready:        ui.NewSignal(false),
+		findOpen:     ui.NewSignal(false),
+		findQuery:    ui.NewSignal(""),
+		searchStatus: ui.NewSignal(terminal.SearchStatus{}),
+	}
+}
+
+func sessionsEqual(a, b []*session) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) addSession(sess *session) {
+	next := append(slices.Clone(a.sessions.Peek()), sess)
+	a.sessions.Set(next)
+	a.activeSession.Set(sess.ID)
+	a.saveWorkspace()
+}
+
+func (a *App) sessionByID(id string) *session {
+	for _, sess := range a.sessions.Peek() {
+		if sess.ID == id {
+			return sess
+		}
+	}
+	return nil
+}
+
+func (a *App) closeSession(id string) {
+	sessions := a.sessions.Peek()
+	idx := -1
+	for i, sess := range sessions {
+		if sess.ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	sess := sessions[idx]
+	if sess.term != nil {
+		_ = sess.term.Close()
+	}
+	if sess.shell != nil {
+		_ = sess.shell.Close()
+	}
+	if sess.conn != nil {
+		_ = sess.conn.Close()
+	}
+	next := append(slices.Clone(sessions[:idx]), sessions[idx+1:]...)
+	a.sessions.Set(next)
+	if a.activeSession.Peek() == id {
+		switch {
+		case len(next) == 0:
+			a.activeSession.Set("")
+		case idx < len(next):
+			a.activeSession.Set(next[idx].ID)
+		default:
+			a.activeSession.Set(next[len(next)-1].ID)
+		}
+	}
+	a.saveWorkspace()
+}
+
+func (a *App) closeAllSessions() {
+	for _, sess := range a.sessions.Peek() {
+		if sess.term != nil {
+			_ = sess.term.Close()
+		}
+		if sess.shell != nil {
+			_ = sess.shell.Close()
+		}
+		if sess.conn != nil {
+			_ = sess.conn.Close()
+		}
+	}
+	a.sessions.Set(nil)
+	a.activeSession.Set("")
+}
+
+// openLocalTerminal opens a local shell tab.
+func (a *App) openLocalTerminal() {
+	sess := newSession(a.newSessionID(), "Local shell")
+	sess.Local = true
+	sess.ServerName = "Local"
+	a.addSession(sess)
+	a.startLocal(sess)
+}
+
+func (a *App) startLocal(sess *session) {
+	opts := a.terminalOptions(sess, nil)
+	opts.ShellIntegration = true
+	term, err := terminal.New(opts)
+	if err != nil {
+		a.failSession(sess, err)
+		return
+	}
+	a.finishSessionSetup(sess, term, nil, nil)
+}
+
+// connectServer opens a terminal tab and dials the server off the main thread.
+func (a *App) connectServer(server model.Server) {
+	a.closeFindForServer(server.ID)
+	sess := newSession(a.newSessionID(), server.Name)
+	id := server.ID
+	sess.ServerID = &id
+	sess.ServerName = server.Name
+	a.addSession(sess)
+	a.page.Set("terminal")
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		conn, err := a.dialer().connect(ctx, server)
+		if err != nil {
+			a.post(func() {
+				a.failSession(sess, err)
+				_, _ = a.store.AddHistory(a.ctx, model.HistoryEntry{
+					Kind: model.HistoryConnection, ServerID: &server.ID,
+					ServerName: server.Name, Title: "Connection failed",
+					Detail: err.Error(), Success: false,
+				})
+				a.post(func() { a.refreshHistory() })
+			})
+			return
+		}
+		env := map[string]string{}
+		for k, v := range server.Environment {
+			env[k] = v
+		}
+		if a.prefs.Snapshot().BrandingEnvironment {
+			env["TERM_PROGRAM"] = "MaidKit"
+		}
+		shell, err := conn.OpenShell(ctx, 120, 36, env)
+		if err != nil {
+			conn.Close()
+			a.post(func() {
+				a.failSession(sess, err)
+				_, _ = a.store.AddHistory(a.ctx, model.HistoryEntry{
+					Kind: model.HistoryConnection, ServerID: &server.ID,
+					ServerName: server.Name, Title: "Connection failed",
+					Detail: err.Error(), Success: false,
+				})
+				a.post(func() { a.refreshHistory() })
+			})
+			return
+		}
+		cred, _ := a.store.CredentialForServer(a.ctx, server)
+		password := ""
+		if cred.Type == model.CredentialPassword && cred.Password != nil {
+			password = *cred.Password
+		}
+		a.post(func() {
+			if a.sessionByID(sess.ID) == nil {
+				// Closed while connecting.
+				shell.Close()
+				conn.Close()
+				return
+			}
+			sess.credPwd = password
+			opts := a.terminalOptions(sess, shell)
+			term, err := terminal.New(opts)
+			if err != nil {
+				shell.Close()
+				conn.Close()
+				a.failSession(sess, err)
+				return
+			}
+			a.finishSessionSetup(sess, term, shell, conn)
+			_ = a.store.MarkConnected(a.ctx, server.ID)
+			_, _ = a.store.AddHistory(a.ctx, model.HistoryEntry{
+				Kind: model.HistoryConnection, ServerID: &server.ID,
+				ServerName: server.Name, Title: "Connected",
+				Detail: server.AddressLabel(false), Success: true,
+			})
+			a.post(func() { a.refreshHistory() })
+		})
+	}()
+}
+
+func (a *App) closeFindForServer(id int64) {}
+
+func (a *App) finishSessionSetup(sess *session, term *terminal.Terminal, shell *sshx.Shell, conn *sshx.Conn) {
+	sess.term = term
+	sess.shell = shell
+	sess.conn = conn
+	sess.status.Set("connected")
+	sess.detail.Set("Connected")
+	sess.ready.Set(true)
+	sess.findOpen.Set(false)
+	a.applyTerminalTheme(sess)
+}
+
+func (a *App) failSession(sess *session, err error) {
+	sess.status.Set("failed")
+	sess.detail.Set(err.Error())
+	sess.ready.Set(false)
+}
+
+func (a *App) refreshHistory() {
+	if a.store == nil {
+		return
+	}
+	if history, err := a.store.ListHistory(a.ctx, "", 200); err == nil {
+		a.history.Set(history)
+	}
+	if commands, err := a.store.ListCommands(a.ctx, nil, 200); err == nil {
+		a.commands.Set(commands)
+	}
+	if imports, err := a.store.Vault().ImportHistory(a.ctx); err == nil {
+		a.imports.Set(imports)
+	}
+}
+
+// terminalOptions builds IUF terminal options from settings and callbacks.
+func (a *App) terminalOptions(sess *session, conn io.ReadWriteCloser) terminal.Options {
+	cfg := a.prefs.Snapshot()
+	opts := terminal.Options{
+		Scrollback: 10 * 1024 * 1024,
+		NoBlink:    !cfg.CursorAnimationEnabled,
+		Font: terminal.Font{
+			Family: cfg.TerminalFontFamily,
+			Size:   13,
+		},
+		Theme:     themeFromSettings(cfg.TerminalLightTheme),
+		DarkTheme: themeFromSettings(cfg.TerminalDarkTheme),
+		Keybinds:  a.terminalKeybinds(cfg),
+		OnTitle: func(title string) {
+			title = strings.TrimSpace(title)
+			if title == "" {
+				return
+			}
+			a.post(func() {
+				if sess.title.Peek() == title {
+					return
+				}
+				sess.title.Set(title)
+				sess.detail.Set(title)
+			})
+		},
+		OnExit: func(code int) {
+			a.post(func() {
+				if sess.status.Peek() == "failed" {
+					return
+				}
+				sess.status.Set("closed")
+				if code == 0 {
+					sess.detail.Set("Session ended")
+				} else {
+					sess.detail.Set(fmt.Sprintf("Exited with code %d", code))
+				}
+			})
+		},
+		OnBell: func() {},
+		OnSearch: func(st terminal.SearchStatus) {
+			sess.searchStatus.Set(st)
+		},
+		// OnCommand runs on the main thread, as the key is handled.
+		OnCommand: func(command string) {
+			command = strings.TrimSpace(command)
+			if a.store == nil || command == "" || !a.unlocked.Peek() {
+				return
+			}
+			if err := a.store.AddCommand(a.ctx, sess.ServerID, command); err != nil {
+				return
+			}
+			if commands, err := a.store.ListCommands(a.ctx, nil, 200); err == nil {
+				a.commands.Set(commands)
+			}
+		},
+	}
+	if conn != nil {
+		opts.Conn = conn
+	}
+	if cfg.SelectToCopy {
+		opts.CopyOnSelect = terminal.CopyOnSelectClipboard
+	}
+	if cfg.KeywordHighlight {
+		opts.Highlights = keywordHighlights()
+	}
+	if cfg.BrandingEnvironment {
+		opts.Env = append(opts.Env, "TERM_PROGRAM=MaidKit")
+	}
+	if cfg.SudoAutofill && sess.credPwd != "" {
+		password := sess.credPwd
+		opts.OnKey = func(mods ui.Modifiers, key ui.Key) bool {
+			if key != ui.KeyEnter || mods != 0 {
+				return false
+			}
+			if term := sess.term; term != nil && sudoPromptArmed(term.Text()) {
+				term.Send([]byte(password + "\r"))
+				return true
+			}
+			return false
+		}
+	}
+	return opts
+}
+
+// terminalKeybinds moves copy/paste/select-all to Ctrl+Shift chords when the
+// shortcut mode asks for it.
+func (a *App) terminalKeybinds(cfg settings.Settings) []terminal.Keybind {
+	var binds []terminal.Keybind
+	if cfg.ShortcutMode == settings.ShortcutShifted {
+		shift := ui.Ctrl | ui.Shift
+		binds = append(binds,
+			terminal.Keybind{Mods: shift, Key: ui.KeyC, Action: terminal.ActionCopy},
+			terminal.Keybind{Mods: shift, Key: ui.KeyV, Action: terminal.ActionPaste},
+			terminal.Keybind{Mods: shift, Key: ui.KeyA, Action: terminal.ActionSelectAll},
+		)
+	}
+	if !cfg.ShiftInsertPaste {
+		binds = append(binds, terminal.Keybind{Mods: ui.Shift, Key: ui.KeyInsert, Action: terminal.ActionNone})
+	}
+	return binds
+}
+
+// applyTerminalTheme pushes the current palette to a live terminal.
+func (a *App) applyTerminalTheme(sess *session) {
+	if sess.term == nil {
+		return
+	}
+	cfg := a.prefs.Snapshot()
+	sess.term.SetTheme(themeFromSettings(cfg.TerminalLightTheme), themeFromSettings(cfg.TerminalDarkTheme))
+	if cfg.KeywordHighlight {
+		sess.term.SetHighlights(keywordHighlights())
+	} else {
+		sess.term.SetHighlights(nil)
+	}
+	sess.term.SetCopyOnSelect(func() terminal.CopyOnSelect {
+		if cfg.SelectToCopy {
+			return terminal.CopyOnSelectClipboard
+		}
+		return terminal.CopyOnSelectNone
+	}())
+	sess.term.SetFont(terminal.Font{Family: cfg.TerminalFontFamily, Size: 13})
+	sess.term.SetKeybinds(a.terminalKeybinds(cfg))
+}
+
+// themeFromSettings converts a stored ARGB scheme to a terminal.Theme.
+func themeFromSettings(sc settings.TerminalColorScheme) *terminal.Theme {
+	t := &terminal.Theme{
+		Foreground: argb(sc.Foreground),
+		Background: argb(sc.Background),
+		Cursor:     argb(sc.Cursor),
+		Selection:  argb(sc.Selection),
+	}
+	for i := 0; i < 16; i++ {
+		t.Palette[i] = argb(sc.ANSI[i])
+	}
+	return t
+}
+
+func argb(v uint32) s.Color {
+	a := uint8(v >> 24)
+	r := uint8(v >> 16)
+	g := uint8(v >> 8)
+	b := uint8(v)
+	if a == 0xFF {
+		return s.RGB(r, g, b)
+	}
+	return s.RGBA(r, g, b, float32(a)/255)
+}
+
+var keywordRules = []struct {
+	pattern *regexp.Regexp
+	color   uint32
+}{
+	{regexp.MustCompile(`(?i)\b(error|fatal|panic|exception|failed|failure)\b`), 0x44FF5252},
+	{regexp.MustCompile(`(?i)\b(warn|warning)\b`), 0x44FFD740},
+	{regexp.MustCompile(`(?i)\b(ok|success|successfully|done|passed)\b`), 0x4425C26E},
+	{regexp.MustCompile(`(?i)\bhttps?://[^\s"'<>]+`), 0x444DFFFF},
+	{regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`), 0x44E040FB},
+}
+
+func keywordHighlights() []terminal.HighlightRule {
+	rules := make([]terminal.HighlightRule, 0, len(keywordRules))
+	for _, rule := range keywordRules {
+		rules = append(rules, terminal.HighlightRule{Pattern: rule.pattern, Color: argb(rule.color)})
+	}
+	return rules
+}
+
+// sudoPromptArmed reports whether the terminal's visible text ends in a
+// password prompt for sudo.
+func sudoPromptArmed(text string) bool {
+	lines := strings.Split(text, "\n")
+	if len(lines) == 0 {
+		return false
+	}
+	last := strings.TrimRight(lines[len(lines)-1], " \t")
+	if i := strings.LastIndex(last, "\r"); i >= 0 {
+		last = last[i+1:]
+	}
+	last = strings.TrimSpace(last)
+	if !strings.HasSuffix(last, ":") && !strings.HasSuffix(last, "：") {
+		return false
+	}
+	if last == "" || strings.Contains(last, "sudo …") {
+		return false
+	}
+	lower := strings.ToLower(last)
+	return strings.Contains(lower, "password for") || strings.Contains(lower, "sudo: authenticate") ||
+		strings.Contains(last, "的密码") || strings.Contains(last, "密码") || strings.Contains(last, "密碼")
+}
+
+func (a *App) bumpSessions() {
+	// Re-set the slice to wake rows reading titles while keeping identities.
+	list := a.sessions.Peek()
+	a.sessions.Set(slices.Clone(list))
+}
+
+// setSessionFind toggles the find bar for the active session.
+func (a *App) setSessionFind(id string, open bool) {
+	sess := a.sessionByID(id)
+	if sess == nil {
+		return
+	}
+	sess.findOpen.Set(open)
+	if !open {
+		sess.findQuery.Set("")
+		if sess.term != nil {
+			sess.term.EndSearch()
+		}
+		sess.searchStatus.Set(terminal.SearchStatus{})
+	}
+}
+
+func (a *App) runSessionSearch(sess *session) {
+	if sess == nil || sess.term == nil {
+		return
+	}
+	sess.term.Search(sess.findQuery.Peek())
+}
+
+func (a *App) nextSessionSearch(sess *session, back bool) {
+	if sess == nil || sess.term == nil {
+		return
+	}
+	if back {
+		sess.term.SearchPrevious()
+	} else {
+		sess.term.SearchNext()
+	}
+}

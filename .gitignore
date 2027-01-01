@@ -48,3 +48,8 @@ app.*.map.json
 /android/app/release
 # Widget Preview related
 .widget_preview/
+
+# Native Go port
+/maidkit
+/build-native/
+/.iuf/
