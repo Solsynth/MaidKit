@@ -19,10 +19,10 @@ const MaxConversations = 20
 // ConversationMessage is one saved chat message: the rendered text and any
 // attachments or mentions that rode with it.
 type ConversationMessage struct {
-	Role        string `json:"role"`
-	Text        string `json:"text"`
-	Attachments []any  `json:"attachments,omitempty"`
-	Mentions    []any  `json:"mentions,omitempty"`
+	Role        string            `json:"role"`
+	Text        string            `json:"text"`
+	Attachments []AgentAttachment `json:"attachments,omitempty"`
+	Mentions    []AgentMention    `json:"mentions,omitempty"`
 }
 
 // Conversation is a saved chat with its messages.

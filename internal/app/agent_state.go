@@ -30,12 +30,18 @@ const (
 // agentMessage is one rendered chat entry. Its text lives in a signal so
 // streaming tokens only redraw that message.
 type agentMessage struct {
-	ID           int
-	Kind         agentMessageKind
-	text         *ui.Signal[string]
-	live         *ui.Signal[bool]
-	preview      string
-	autoApproved bool
+	ID               int
+	Kind             agentMessageKind
+	text             *ui.Signal[string]
+	live             *ui.Signal[bool]
+	prompting        *ui.Signal[bool]
+	input            *ui.Signal[string]
+	preview          string
+	autoApproved     bool
+	attachments      []agent.AgentAttachment
+	mentions         []agent.AgentMention
+	interactive      bool
+	hasSavedPassword bool
 }
 
 // queuedPrompt is one message waiting behind the running turn.
@@ -98,13 +104,19 @@ type agentState struct {
 
 	conversations *agent.ConversationStore
 
-	messages *ui.Signal[[]*agentMessage]
-	draft    *ui.Signal[string]
-	working  *ui.Signal[bool]
-	thinking *ui.Signal[bool]
-	pending  *ui.Signal[*pendingProposal]
-	history  *ui.Signal[[]agent.ConversationSummary]
-	status   *ui.Signal[string]
+	messages      *ui.Signal[[]*agentMessage]
+	draft         *ui.Signal[string]
+	working       *ui.Signal[bool]
+	thinking      *ui.Signal[bool]
+	pending       *ui.Signal[*pendingProposal]
+	history       *ui.Signal[[]agent.ConversationSummary]
+	status        *ui.Signal[string]
+	attachments   *ui.Signal[[]agent.AgentAttachment]
+	mentions      *ui.Signal[[]agent.AgentMention]
+	queue         *ui.Signal[[]*queuedPrompt]
+	meter         *ui.Signal[agent.AgentContextMeter]
+	staticTokens  *ui.Signal[int]
+	historyTokens *ui.Signal[int]
 
 	mentionHighlight *ui.Signal[int]
 	mentionDismissed *ui.Signal[string]
@@ -165,13 +177,28 @@ func newAgentState(a *App) *agentState {
 		a:             a,
 		conversations: agent.NewConversationStore(agentConversationsDir(a.opts.DataDir)),
 
-		messages: ui.NewSignalFunc[[]*agentMessage](nil, nil),
-		draft:    ui.NewSignal(""),
-		working:  ui.NewSignal(false),
-		thinking: ui.NewSignal(false),
-		pending:  ui.NewSignal[*pendingProposal](nil),
-		history:  ui.NewSignalFunc[[]agent.ConversationSummary](nil, nil),
-		status:   ui.NewSignal(""),
+		messages:      ui.NewSignalFunc[[]*agentMessage](nil, nil),
+		draft:         ui.NewSignal(""),
+		working:       ui.NewSignal(false),
+		thinking:      ui.NewSignal(false),
+		pending:       ui.NewSignal[*pendingProposal](nil),
+		history:       ui.NewSignalFunc[[]agent.ConversationSummary](nil, nil),
+		status:        ui.NewSignal(""),
+		attachments:   ui.NewSignalFunc[[]agent.AgentAttachment](nil, nil),
+		mentions:      ui.NewSignalFunc[[]agent.AgentMention](nil, nil),
+		queue:         ui.NewSignalFunc[[]*queuedPrompt](nil, nil),
+		meter:         ui.NewSignal(agent.AgentContextMeter{}),
+		staticTokens:  ui.NewSignal(0),
+		historyTokens: ui.NewSignal(0),
+
+		mentionHighlight: ui.NewSignal(0),
+		mentionDismissed: ui.NewSignal(""),
+		attachOpen:       ui.NewSignal(false),
+		attachPath:       ui.NewSignal(""),
+		attachError:      ui.NewSignal(""),
+		editAttachOpen:   ui.NewSignal(false),
+		editAttachName:   ui.NewSignal(""),
+		editAttachText:   ui.NewSignal(""),
 
 		historyOpen: ui.NewSignal(false),
 		panel:       ui.NewSignal(""),
