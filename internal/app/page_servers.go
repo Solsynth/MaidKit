@@ -2,6 +2,8 @@ package app
 
 import (
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -13,160 +15,799 @@ import (
 	"src.solsynth.dev/islandui/iuf/ui"
 )
 
-// pageScroll centers content in a scrolling page.
+// pageScroll centers a page's content in a scrolling column.
 func pageScroll(body func()) ui.Element {
 	return iui.ScrollView(iui.ScrollOptions{}, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
 			ui.Column().Style(s.Of(
-				s.Width(s.Fill), s.MaxWidth(1040), s.Padding(iui.SpacePage, iui.SpacePageWide),
+				s.Width(s.Fill), s.MaxWidth(1040), s.Padding(24, 24),
 				s.Gap(16), s.MinWidth(0),
 			)).Children(body)
 		})
 	})
 }
 
-func (a *App) serversPage() {
-	pageScroll(func() {
-		iui.PageHeader(iui.PageHeaderOptions{
-			Title:       "Servers",
-			Eyebrow:     "DASHBOARD",
-			Description: "Encrypted connections stored in this vault. Connect with the terminal, or edit credentials and routes.",
-			Actions: func() {
-				iui.ButtonPrimary("Add server", iui.ButtonOptions{OnClick: func() { a.openServerEditor(nil) }})
-				iui.Button("Import", iui.ButtonOptions{Kind: iui.KindNeutral, OnClick: a.importConnections})
-				iui.Button("Export", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: a.openExportDialog})
-			},
+// dashboardPage is the Flutter server dashboard: the restore-workspace
+// banner, reconnect-all, the tag/search/arrange toolbar, and the server card
+// grid.
+func (a *App) dashboardPage() {
+	p := a.colors
+	iui.ScrollView(iui.ScrollOptions{Color: p.ContainerLow}, func() {
+		ui.Column().Style(s.Of(
+			s.Width(s.Fill), s.MinWidth(0), s.PaddingBottom(24),
+		)).Children(func() {
+			a.restoreWorkspaceCard()
+			a.reconnectAllCard()
+			a.dashboardToolbar()
+			a.dashboardSearch()
+			a.dashboardGrid()
 		})
-		iui.SearchField(a.serverQuery, iui.SearchOptions{Placeholder: "Search by name, host, user or tag"})
-		ui.Dynamic(func() {
-			query := strings.ToLower(strings.TrimSpace(a.serverQuery.Get()))
-			list := a.servers.Get()
-			count := 0
-			for _, srv := range list {
-				if matchesServer(srv, query) {
-					count++
-				}
-			}
-			if len(list) == 0 {
-				iui.EmptyState(iui.EmptyStateOptions{
-					Icon:  iui.DnsIcon,
-					Title: "No servers yet",
-					Body:  "Add a server or import connections from another SSH client. Connection exports from MaidKit JSON/CSV and OpenSSH, FinalShell, XShell, SecureCRT, MobaXterm and PuTTY work too.",
-					Action: func() {
-						iui.ButtonPrimary("Add server", iui.ButtonOptions{OnClick: func() { a.openServerEditor(nil) }})
-						iui.Button("Import connections", iui.ButtonOptions{Kind: iui.KindNeutral, OnClick: a.importConnections})
-					},
-				})
-			} else if count == 0 {
-				iui.EmptyState(iui.EmptyStateOptions{
-					Icon:  iui.SearchIcon,
-					Title: "No servers match",
-					Body:  fmt.Sprintf("Nothing matches \"%s\".", query),
-				})
-			}
-		})
-		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-			ui.For(a.servers, func(srv model.Server) int64 { return srv.ID }, func(srv model.Server) {
-				ui.Show(func() bool {
-					return matchesServer(srv, strings.ToLower(strings.TrimSpace(a.serverQuery.Get())))
-				}, func() {
-					a.serverRow(srv)
+	})
+}
+
+// restoreWorkspaceCard offers to reopen the previous session's tabs.
+func (a *App) restoreWorkspaceCard() {
+	p := a.colors
+	ui.Show(func() bool { return a.restoreOffer.Get() > 0 }, func() {
+		ui.Box().Style(s.Of(s.Width(s.Fill), s.PaddingTop(16), s.PaddingX(24))).Children(func() {
+			card := ui.Row().Style(s.Of(
+				s.Width(s.Fill), s.Gap(12), s.Align(s.Center),
+				s.Padding(10, 16), s.Radius(iui.RadiusCard), s.Background(p.Container),
+			))
+			card.Children(func() {
+				iui.RestoreIcon.Element(20).Style(s.TextColor(p.OnSurfaceVariant), s.NoShrink(true))
+				ui.Text("Reopen your panes, tabs, and terminal history from the previous session.").Style(
+					s.Grow(1), s.MinWidth(0), s.Font(uiFontSans), s.FontSize(14),
+					s.FontWeight(s.Medium), s.TextColor(p.OnSurface), s.LineHeight(1.35),
+				)
+				a.tonalButton("Restore last workspace", iui.RestoreIcon, a.restoreFromOffer)
+				iui.IconButton("Dismiss", iui.CloseIcon, iui.ButtonOptions{
+					Kind: iui.KindQuiet, Size: iui.SizeSmall, OnClick: a.dismissRestoreOffer,
 				})
 			})
 		})
 	})
 }
 
-func matchesServer(srv model.Server, query string) bool {
+// reconnectAllCard offers to reconnect the visible servers that are down.
+func (a *App) reconnectAllCard() {
+	p := a.colors
+	ui.Dynamic(func() {
+		if a.arranging.Get() {
+			return
+		}
+		servers := a.servers.Get()
+		visible := a.visibleServers(servers, a.serverQuery.Get(), a.selectedTags.Get())
+		var down []model.Server
+		for _, srv := range visible {
+			if srv.ConnectionType != model.ConnectionSSH {
+				continue
+			}
+			st := a.metricFor(srv.ID).status.Get()
+			if st == "" || st == "disconnected" || st == "failed" {
+				down = append(down, srv)
+			}
+		}
+		if len(down) < 2 || !a.settingsBool(settings.KeyServerMetricsEnabled) {
+			return
+		}
+		ui.Box().Style(s.Of(s.Width(s.Fill), s.PaddingTop(12), s.PaddingX(24))).Children(func() {
+			card := ui.Row().Style(s.Of(
+				s.Width(s.Fill), s.Gap(12), s.Align(s.Center),
+				s.Padding(10, 16), s.Radius(iui.RadiusCard), s.Background(p.Container),
+			))
+			card.Children(func() {
+				iui.CloudOffIcon.Element(20).Style(s.TextColor(p.OnSurfaceVariant), s.NoShrink(true))
+				text := fmt.Sprintf("%d servers disconnected", len(down))
+				if len(down) == 1 {
+					text = "1 server disconnected"
+				}
+				ui.Text(text).Style(
+					s.Grow(1), s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Medium),
+					s.TextColor(p.OnSurface), s.NoWrap(true), s.Overflow(s.Clip),
+				)
+				list := append([]model.Server(nil), down...)
+				a.tonalButton("Reconnect all", iui.SyncIcon, func() {
+					for _, srv := range list {
+						a.connectMetrics(srv)
+					}
+				})
+			})
+		})
+	})
+}
+
+// settingsBool reads a boolean setting without tracking a binding.
+func (a *App) settingsBool(key string) bool {
+	return a.boolSignal(key).Peek()
+}
+
+// tonalButton is Material 3's filled tonal button: secondary container fill,
+// on-secondary-container ink, capsule shape.
+func (a *App) tonalButton(label string, icon iui.Icon, onClick func()) ui.Element {
+	p := a.colors
+	btn := ui.ButtonBase().Label(label).Style(s.Of(
+		s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.Gap(8),
+		s.Height(40), s.Padding(10, 16), s.Radius(iui.RadiusCapsule), s.NoShrink(true),
+		s.Background(p.SecondaryContainer), s.TextColor(p.OnSecondaryContainer),
+		s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Medium), s.LineHeight(1.2),
+		s.Hover(s.Background(blend(p.OnSecondaryContainer, p.SecondaryContainer, 0.08))),
+		s.Pressed(s.Background(blend(p.OnSecondaryContainer, p.SecondaryContainer, 0.14)), s.Y(1)),
+	))
+	btn.OnClick(onClick)
+	btn.Children(func() {
+		if !icon.Empty() {
+			icon.Element(18).Style(s.NoShrink(true))
+		}
+		ui.Text(label)
+	})
+	return btn
+}
+
+// dashboardTagChip is a filter chip; selected chips take the secondary
+// container and a check mark.
+func (a *App) dashboardTagChip(label string, selected bool, onClick func()) ui.Element {
+	p := a.colors
+	btn := ui.ButtonBase().Label(label).Style(s.Of(
+		s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.Gap(6),
+		s.Height(32), s.Padding(7, 12), s.Radius(iui.RadiusChip), s.NoShrink(true),
+		s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Medium), s.LineHeight(1.2),
+		s.Dynamic(func() s.Attr {
+			if selected {
+				return s.Of(
+					s.Background(p.SecondaryContainer), s.TextColor(p.OnSecondaryContainer),
+				)
+			}
+			return s.Of(
+				s.Background(p.ContainerHigh), s.TextColor(p.OnSurface),
+				s.Hover(s.Background(p.ContainerHighest)),
+			)
+		}),
+	))
+	btn.OnClick(onClick)
+	btn.Children(func() {
+		if selected {
+			iui.CheckIcon.Element(16).Style(s.NoShrink(true))
+		}
+		ui.Text(label)
+	})
+	return btn
+}
+
+func allTags(servers []model.Server) []string {
+	seen := map[string]bool{}
+	var tags []string
+	for _, srv := range servers {
+		for _, tag := range srv.Tags {
+			if tag == "" || seen[tag] {
+				continue
+			}
+			seen[tag] = true
+			tags = append(tags, tag)
+		}
+	}
+	sort.Strings(tags)
+	return tags
+}
+
+func matchesServer(srv model.Server, query string, selectedTags []string) bool {
+	if len(selectedTags) > 0 {
+		for _, want := range selectedTags {
+			if !slices.Contains(srv.Tags, want) {
+				return false
+			}
+		}
+	}
 	if query == "" {
 		return true
 	}
 	haystack := strings.ToLower(strings.Join([]string{
 		srv.Name, srv.Host, srv.Username, srv.AddressLabel(false), strings.Join(srv.Tags, " "),
 	}, " "))
-	return strings.Contains(haystack, query)
+	return strings.Contains(haystack, strings.ToLower(query))
 }
 
-func (a *App) serverRow(srv model.Server) {
-	hide := a.boolSignal(settings.KeyHideServerAddresses)
-	compact := a.boolSignal(settings.KeyCompactDashboard)
-	row := ui.Row().Style(s.Of(
-		s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Padding(14, 16),
-		s.Radius(iui.RadiusCard), s.Background(iui.Raised),
-		s.BorderWidth(1), s.BorderColor(iui.LineSoft),
-		s.Dynamic(func() s.Attr {
-			if compact.Get() {
-				return s.Padding(10, 12)
+// visibleServers filters the catalog by tag chips and the search query.
+func (a *App) visibleServers(servers []model.Server, query string, selectedTags []string) []model.Server {
+	query = strings.TrimSpace(query)
+	out := make([]model.Server, 0, len(servers))
+	for _, srv := range servers {
+		if matchesServer(srv, query, selectedTags) {
+			out = append(out, srv)
+		}
+	}
+	return out
+}
+
+// dashboardToolbar is the row of tag filters and the search, arrange and
+// add-server controls.
+func (a *App) dashboardToolbar() {
+	p := a.colors
+	ui.Dynamic(func() {
+		servers := a.servers.Get()
+		if len(servers) == 0 {
+			return
+		}
+		selected := a.selectedTags.Get()
+		row := ui.Row().Style(s.Of(
+			s.Width(s.Fill), s.Padding(16, 24, 0, 24), s.Gap(8), s.Align(s.Center),
+		))
+		row.Children(func() {
+			filters := ui.Row().Style(s.Of(
+				s.Grow(1), s.MinWidth(0), s.Gap(8), s.Align(s.Center), s.Overflow(s.Clip),
+			))
+			filters.Children(func() {
+				a.dashboardTagChip("All", len(selected) == 0, func() { a.selectedTags.Set(nil) })
+				for _, tag := range allTags(servers) {
+					tag := tag
+					a.dashboardTagChip(tag, slices.Contains(selected, tag), func() {
+						a.toggleTag(tag)
+					})
+				}
+			})
+			searchOpen := a.searchOpen.Get()
+			label := "Search"
+			icon := iui.SearchIcon
+			if searchOpen {
+				label = "Hide search"
+				icon = iui.FilterIcon
 			}
-			return s.Padding(14, 16)
+			sb := iui.IconButton(label, icon, iui.ButtonOptions{
+				Kind: iui.KindQuiet, Size: iui.SizeSmall,
+				OnClick: func() {
+					a.searchOpen.Set(!a.searchOpen.Peek())
+					if !a.searchOpen.Peek() {
+						a.serverQuery.Set("")
+					}
+				},
+			})
+			sb.Style(s.Of(s.TextColor(func() s.Color {
+				if searchOpen {
+					return p.Primary
+				}
+				return p.OnSurfaceVariant
+			}())))
+			if len(servers) > 1 {
+				arranging := a.arranging.Get()
+				alabel := "Arrange servers"
+				aicon := iui.DragIndicatorIcon
+				if arranging {
+					alabel = "Done"
+					aicon = iui.CheckIcon
+				}
+				ab := iui.IconButton(alabel, aicon, iui.ButtonOptions{
+					Kind: iui.KindQuiet, Size: iui.SizeSmall,
+					OnClick: func() { a.arranging.Set(!a.arranging.Peek()) },
+				})
+				ab.Style(s.Of(s.TextColor(func() s.Color {
+					if arranging {
+						return p.Primary
+					}
+					return p.OnSurfaceVariant
+				}())))
+			}
+			btn := a.tonalButton("Add server", iui.AddIcon, func() { a.openServerEditor(nil) })
+			btn.Style(s.Of(s.Height(40)))
+		})
+	})
+}
+
+func (a *App) toggleTag(tag string) {
+	current := a.selectedTags.Peek()
+	if i := slices.Index(current, tag); i >= 0 {
+		next := append(append([]string(nil), current[:i]...), current[i+1:]...)
+		a.selectedTags.Set(next)
+		return
+	}
+	next := append(append([]string(nil), current...), tag)
+	a.selectedTags.Set(next)
+}
+
+func (a *App) dashboardSearch() {
+	ui.Show(a.searchOpen, func() {
+		ui.Box().Style(s.Of(s.Width(s.Fill), s.Padding(12, 24, 0, 24))).Children(func() {
+			iui.SearchField(a.serverQuery, iui.SearchOptions{
+				Placeholder: "Search servers by name, address, or tag",
+				Size:        iui.SizeSmall,
+			}).Style(s.Width(s.Fill))
+		})
+	})
+}
+
+func (a *App) dashboardGrid() {
+	p := a.colors
+	ui.Dynamic(func() {
+		servers := a.servers.Get()
+		if len(servers) == 0 {
+			ui.Column().Style(s.Of(
+				s.Width(s.Fill), s.PaddingTop(72), s.PaddingX(24),
+			)).Children(func() {
+				iui.EmptyState(iui.EmptyStateOptions{
+					Icon:  iui.DnsIcon,
+					Title: "No servers yet",
+					Body:  "Add an SSH host to start managing it from MaidKit.",
+					Action: func() {
+						a.tonalButton("Add server", iui.AddIcon, func() { a.openServerEditor(nil) })
+					},
+				})
+			})
+			return
+		}
+		visible := a.visibleServers(servers, a.serverQuery.Get(), a.selectedTags.Get())
+		if len(visible) == 0 {
+			ui.Box().Style(s.Of(
+				s.Width(s.Fill), s.PaddingTop(72), s.PaddingX(24), s.Align(s.Center),
+			)).Children(func() {
+				ui.Text("No servers match the current filter.").Style(
+					s.Font(uiFontSans), s.FontSize(14), s.TextColor(p.OnSurfaceVariant),
+				)
+			})
+			return
+		}
+		compact := a.boolSignal(settings.KeyCompactDashboard).Get()
+		cardH := float32(220)
+		if compact {
+			cardH = 160
+		}
+		grid := ui.Box().Style(s.Of(
+			s.Width(s.Fill), s.Padding(16, 24, 24, 24),
+			s.Columns(s.RepeatAutoFill(s.Fr(1).Min(360))),
+			s.AutoRows(s.Tracks(s.Fixed(cardH))),
+			s.GapX(16), s.GapY(16), s.Align(s.Stretch),
+		))
+		grid.Children(func() {
+			for _, srv := range visible {
+				a.serverCard(srv, compact)
+			}
+		})
+	})
+}
+
+// serverCard is one dashboard server card.
+func (a *App) serverCard(srv model.Server, compact bool) {
+	p := a.colors
+	m := a.metricFor(srv.ID)
+	card := ui.Box().Style(s.Of(
+		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
+		s.Radius(iui.RadiusCard), s.Overflow(s.Clip), s.Background(p.Container),
+		s.Font(uiFontSans), s.TextColor(p.OnSurface),
+	))
+	card.OnClick(func() {
+		if a.arranging.Peek() {
+			return
+		}
+		copy := srv
+		a.openServerEditor(&copy)
+	})
+	card.DragFrom(func() any {
+		if a.arranging.Peek() {
+			return srv.ID
+		}
+		return nil
+	})
+	card.OnDrop(func(id int64, _ ui.Point) {
+		if id == srv.ID {
+			return
+		}
+		a.moveServerBefore(id, srv.ID)
+	})
+	card.ContextMenu(func(menu *ui.Menu) {
+		menu.Item("Edit server").OnClick(func() {
+			copy := srv
+			a.openServerEditor(&copy)
+		})
+		menu.Item("Refresh statistics").OnClick(func() { a.refreshMetrics(srv) })
+		menu.Item("New terminal").OnClick(func() { a.connectServer(srv) })
+		menu.Separator()
+		menu.Item("Delete server").OnClick(func() { a.deleteServer(srv) })
+	})
+	card.Children(func() {
+		col := ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)))
+		col.Children(func() {
+			a.serverCardHeader(srv, m, compact)
+			body := ui.Column().Style(s.Of(
+				s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.MinWidth(0),
+				s.PaddingX(12), s.Overflow(s.Clip),
+			))
+			body.Children(func() {
+				ui.Dynamic(func() { a.serverCardBody(srv, m, compact) })
+			})
+			a.serverCardFooter(srv, m, compact)
+		})
+	})
+}
+
+func (a *App) serverCardHeader(srv model.Server, m *serverMetric, compact bool) {
+	p := a.colors
+	pad := float32(16)
+	padTop := float32(12)
+	if compact {
+		pad = 12
+		padTop = 8
+	}
+	ui.Dynamic(func() {
+		hide := a.boolSignal(settings.KeyHideServerAddresses).Get()
+		arranging := a.arranging.Get()
+		connected := m.status.Get() == "connected"
+		info := m.info.Get()
+		ui.Box().Style(s.Of(s.Width(s.Fill), s.Padding(padTop, pad, 0, pad))).Children(func() {
+			row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(12), s.Align(s.Start)))
+			row.Children(func() {
+				icon := iui.DnsIcon
+				if connected {
+					icon = iui.DnsFillIcon
+				}
+				size := float32(22)
+				if compact {
+					size = 20
+				}
+				icon.Element(size).Style(s.Of(
+					s.NoShrink(true), s.MarginTop(1),
+					s.TextColor(func() s.Color {
+						if connected {
+							return p.Primary
+						}
+						return p.OnSurfaceVariant
+					}()),
+				))
+				col := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2)))
+				col.Children(func() {
+					titleRow := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)))
+					titleRow.Children(func() {
+						ui.Text(srv.Name).Style(s.Of(
+							s.Font(uiFontSans), s.FontSize(16), s.FontWeight(s.Semibold),
+							s.LineHeight(1.3), s.TextColor(p.OnSurface),
+							s.NoWrap(true), s.Overflow(s.Clip), s.MinWidth(0),
+						)).Style(s.Grow(1))
+						if info != nil && info.System != "" {
+							infoIcon := ui.Row().Style(s.Of(s.NoShrink(true), s.Align(s.Center)))
+							infoIcon.Children(func() {
+								iui.InfoIcon.Element(14).Style(s.TextColor(blend(p.OnSurfaceVariant, p.Container, 0.25)))
+							})
+							infoIcon.Tooltip(info.System)
+						}
+						if arranging {
+							iui.DragIndicatorIcon.Element(18).Style(s.Of(
+								s.NoShrink(true), s.TextColor(p.OnSurfaceVariant),
+							))
+						}
+					})
+					if compact {
+						return
+					}
+					ui.Text(srv.AddressLabel(hide)).Style(s.Of(
+						s.Font(uiFontMono), s.FontSize(11.5), s.LineHeight(1.4),
+						s.TextColor(p.OnSurfaceVariant), s.NoWrap(true), s.Overflow(s.Clip),
+					))
+					if len(srv.Tags) > 0 {
+						tags := ui.Row().Style(s.Of(s.Gap(4), s.Wrap(true), s.Align(s.Center), s.MarginTop(4)))
+						tags.Children(func() {
+							for i, tag := range srv.Tags {
+								if i >= 3 {
+									break
+								}
+								tagChip := ui.Box().Style(s.Of(
+									s.Padding(2, 6), s.Radius(iui.RadiusMark), s.Background(p.ContainerHigh),
+								))
+								tagChip.Children(func() {
+									ui.Text(tag).Style(s.Of(
+										s.Font(uiFontSans), s.FontSize(11), s.LineHeight(1.3),
+										s.TextColor(p.OnSurfaceVariant), s.NoWrap(true),
+									))
+								})
+							}
+							if len(srv.Tags) > 3 {
+								extra := ui.Box().Style(s.Of(s.Padding(2, 6), s.Radius(iui.RadiusMark), s.Background(p.ContainerHigh)))
+								extra.Children(func() {
+									ui.Text(fmt.Sprintf("+%d", len(srv.Tags)-3)).Style(s.Of(
+										s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
+									))
+								})
+							}
+						})
+					}
+				})
+			})
+		})
+	})
+}
+
+func (a *App) serverCardBody(srv model.Server, m *serverMetric, compact bool) {
+	p := a.colors
+	status := m.status.Get()
+	detail := m.detail.Get()
+	info := m.info.Get()
+	metricsEnabled := a.boolSignal(settings.KeyServerMetricsEnabled).Get()
+	isSSH := srv.ConnectionType == model.ConnectionSSH
+	connected := status == "connected"
+	connecting := status == "connecting"
+	failed := status == "failed"
+
+	message := func(icon iui.Icon, text string) {
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Start), s.Padding(4, 0))).Children(func() {
+			icon.Element(18).Style(s.TextColor(p.OnSurfaceVariant), s.NoShrink(true))
+			ui.Text(text).Style(s.Of(
+				s.Font(uiFontSans), s.FontSize(12), s.LineHeight(1.4),
+				s.TextColor(p.OnSurfaceVariant), s.MaxLines(2), s.Overflow(s.Clip),
+			)).Style(s.Grow(1))
+		})
+	}
+
+	switch {
+	case !metricsEnabled:
+		message(iui.VisibilityOffIcon, "Metrics are turned off in Settings › Connections, so nothing is collected from this server.")
+		return
+	case !isSSH:
+		if srv.ConnectionType == model.ConnectionSerial {
+			message(iui.InsightsIcon, "Serial console")
+		} else {
+			message(iui.CloudIcon, "MaidCafe daemon terminal")
+		}
+		return
+	case !srv.CollectStats && !srv.CollectSystemInfo:
+		message(iui.VisibilityOffIcon, "Information collection is disabled for this server.")
+		return
+	case connecting:
+		message(iui.HourglassTopIcon, "Establishing SSH session…")
+		return
+	case failed:
+		if detail == "" {
+			detail = "Connect to view load, memory, and uptime."
+		}
+		message(iui.InsightsIcon, detail)
+		return
+	case !connected:
+		message(iui.InsightsIcon, "Connect to view load, memory, and uptime.")
+		return
+	}
+	var stats *serverStats
+	var system string
+	if info != nil {
+		stats = info.Stats
+		system = info.System
+	}
+	if stats == nil && (system == "" || !srv.CollectSystemInfo) {
+		if srv.CollectStats {
+			message(iui.SyncIcon, "Fetching server information…")
+		} else {
+			message(iui.InsightsIcon, "Performance statistics are unavailable on this host.")
+		}
+		return
+	}
+	if stats == nil {
+		message(iui.InsightsIcon, "Performance statistics are unavailable on this host.")
+		return
+	}
+	// Three stat tiles: load, memory, uptime.
+	row := ui.Row().Style(s.Of(
+		s.Width(s.Fill), s.Gap(8), s.Align(s.Start),
+		s.Dynamic(func() s.Attr {
+			if compact {
+				return s.Padding(2, 0)
+			}
+			return s.Padding(4, 0)
 		}),
 	))
 	row.Children(func() {
-		// Leading status tile.
-		tile := ui.Box().Style(s.Of(
-			s.Width(40), s.Height(40), s.NoShrink(true), s.Radius(iui.RadiusMark),
-			s.Background(iui.PrimarySoft), s.Align(s.Center), s.Justify(s.Center),
-			s.TextColor(iui.Primary),
-		))
-		tile.Children(func() {
-			if srv.ConnectionType == model.ConnectionSerial {
-				iui.ToolsIcon.Element(20)
-			} else {
-				iui.DnsIcon.Element(20)
+		usedKB := stats.MemTotalKB - stats.MemAvailableKB
+		var memRatio float64
+		if stats.MemTotalKB > 0 {
+			memRatio = float64(usedKB) / float64(stats.MemTotalKB)
+			if memRatio < 0 {
+				memRatio = 0
 			}
-		})
-		info := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
-			ui.Row().Style(s.Gap(8), s.Wrap(true), s.Align(s.Center)).Children(func() {
-				ui.Text(srv.Name).Style(
-					s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent),
-					s.NoWrap(true), s.Overflow(s.Clip),
-				)
-				if srv.ConnectionType != model.ConnectionSSH && srv.ConnectionType != "" {
-					iui.Chip(string(srv.ConnectionType))
-				}
-				for _, tag := range srv.Tags {
-					iui.Chip(tag)
-				}
-			})
-			ui.Dynamic(func() {
-				ui.Text(srv.AddressLabel(hide.Get())).Style(
-					iui.MonoStyle, s.FontSize(iui.FontMachine), s.TextColor(iui.Dim),
-					s.NoWrap(true), s.Overflow(s.Clip),
-				)
-			})
-			ui.Dynamic(func() {
-				meta := "Never connected"
-				if srv.LastConnectedAt != nil {
-					meta = "Last connected " + humanTime(*srv.LastConnectedAt)
-				}
-				if strings.Contains(srv.Host, " ") {
-					meta += " · " + srv.Host
-				}
-				ui.Text(meta).Style(s.FontSize(iui.FontLabelSize), s.TextColor(iui.Faint))
-			})
-		})
-		_ = info
-		actions := ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-			enabled := srv.ConnectionType != model.ConnectionSerial && srv.ConnectionType != model.ConnectionMaidCafe
-			opts := iui.ButtonOptions{Kind: iui.KindPrimary, Size: iui.SizeXSmall, Disabled: !enabled}
-			if enabled {
-				opts.OnClick = func() { a.connectServer(srv) }
+			if memRatio > 1 {
+				memRatio = 1
 			}
-			iui.Button("Connect", opts)
-			iui.IconButton("Edit server", iui.EditIcon, iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeXSmall,
-				OnClick: func() {
-					copy := srv
-					a.openServerEditor(&copy)
-				},
+		}
+		tile := func(value, detail string, valueColor s.Color, progress *float64, progressColor s.Color) {
+			col := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Padding(0, 2)))
+			col.Children(func() {
+				ui.Text(value).Style(s.Of(
+					s.Font(uiFontSans), s.FontSize(func() float32 {
+						if compact {
+							return 16
+						}
+						return 22
+					}()), s.FontWeight(s.Semibold), s.LineHeight(1.2),
+					s.TextColor(valueColor), s.NoWrap(true), s.Overflow(s.Clip),
+				))
+				if progress != nil {
+					bar := ui.Box().Style(s.Of(
+						s.Width(s.Fill), s.Height(3), s.Radius(iui.RadiusCapsule), s.MarginTop(4), s.MarginBottom(4),
+						s.Background(blend(p.OnSurface, p.Container, 0.08)),
+					))
+					bar.Children(func() {
+						width := s.Percent(float32(*progress * 100))
+						ui.Box().Style(s.Of(
+							s.Width(width), s.Height(3), s.Radius(iui.RadiusCapsule), s.Background(progressColor),
+						))
+					})
+				} else {
+					ui.Box().Style(s.Of(s.Height(6)))
+				}
+				ui.Text(detail).Style(s.Of(
+					s.Font(uiFontSans), s.FontSize(11), s.LineHeight(1.3),
+					s.TextColor(p.OnSurfaceVariant), s.NoWrap(true), s.Overflow(s.Clip),
+				))
 			})
-			iui.IconButton("Delete server", iui.DeleteIcon, iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeXSmall,
-				OnClick: func() { a.deleteServer(srv) },
-			})
-		})
-		_ = actions
+		}
+		loadColor := p.OnSurface
+		switch loadTone(stats.Load1) {
+		case 1:
+			loadColor = p.Tertiary
+		case 2:
+			loadColor = p.Error
+		}
+		tile(fmt.Sprintf("%.2f", stats.Load1), "Load average", loadColor, nil, p.Primary)
+		memColor := p.OnSurface
+		progressColor := p.Primary
+		switch memoryTone(memRatio) {
+		case 1:
+			memColor, progressColor = p.Tertiary, p.Tertiary
+		case 2:
+			memColor, progressColor = p.Error, p.Error
+		}
+		memPct := fmt.Sprintf("%d%%", int(memRatio*100+0.5))
+		tile(memPct, fmt.Sprintf("%s / %s", formatBytes(usedKB), formatBytes(stats.MemTotalKB)),
+			memColor, &memRatio, progressColor)
+		tile(formatUptime(stats.Uptime), "Uptime", p.OnSurface, nil, p.Primary)
 	})
+}
+
+func (a *App) serverCardFooter(srv model.Server, m *serverMetric, compact bool) {
+	p := a.colors
+	padX := float32(16)
+	padY := float32(10)
+	if compact {
+		padX, padY = 12, 6
+	}
+	footer := ui.Row().Style(s.Of(
+		s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(6),
+		s.Padding(padY, padX),
+		s.Background(blend(p.ContainerHigh, p.Container, 0.45)),
+	))
+	footer.Children(func() {
+		ui.Dynamic(func() {
+			status := m.status.Get()
+			info := m.info.Get()
+			connected := status == "connected"
+			connecting := status == "connecting"
+			failed := status == "failed"
+			metricsEnabled := a.boolSignal(settings.KeyServerMetricsEnabled).Get()
+			isSSH := srv.ConnectionType == model.ConnectionSSH
+
+			// Status line, grown to push the actions to the trailing edge.
+			line := ui.Row().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(6), s.Align(s.Center)))
+			line.Children(func() {
+				dx := func() float32 { return 7 }
+				switch {
+				case connected:
+					ui.Box().Style(s.Of(s.Width(dx()), s.Height(dx()), s.Radius(iui.RadiusCapsule), s.Background(p.Primary)))
+					latencyText := ""
+					upText := ""
+					if info != nil {
+						if info.Latency > 0 {
+							ms := info.Latency.Milliseconds()
+							if ms < 1 {
+								ms = 1
+							}
+							tone := latencyTone(ms)
+							c := p.OnSurfaceVariant
+							if tone == 1 {
+								c = p.Tertiary
+							} else if tone == 2 {
+								c = p.Error
+							}
+							latencyText = fmt.Sprintf("%d ms", ms)
+							ui.Text(latencyText).Style(s.Of(
+								s.Font(uiFontSans), s.FontSize(12), s.FontWeight(s.Medium),
+								s.TextColor(c), s.NoWrap(true),
+							))
+						}
+						if info.Stats != nil && info.Stats.Uptime > 0 {
+							upText = formatUptime(info.Stats.Uptime) + " up"
+						}
+					}
+					if upText != "" {
+						text := upText
+						if latencyText != "" {
+							text = " · " + upText
+						}
+						ui.Text(text).Style(s.Of(
+							s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant),
+							s.NoWrap(true), s.Overflow(s.Clip), s.MinWidth(0),
+						))
+					} else if latencyText == "" {
+						ui.Text("Connected").Style(s.Of(
+							s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant), s.NoWrap(true),
+						))
+					}
+				case connecting:
+					ui.Box().Style(s.Of(s.Width(7), s.Height(7), s.Radius(iui.RadiusCapsule), s.Background(p.Tertiary)))
+					ui.Text("Connecting").Style(s.Of(
+						s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant), s.NoWrap(true),
+					))
+				case failed:
+					ui.Box().Style(s.Of(s.Width(7), s.Height(7), s.Radius(iui.RadiusCapsule), s.Background(p.Error)))
+					ui.Text("Failed").Style(s.Of(
+						s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant), s.NoWrap(true),
+					))
+				default:
+					ui.Box().Style(s.Of(s.Width(7), s.Height(7), s.Radius(iui.RadiusCapsule), s.Background(p.Outline)))
+					ui.Text("Not connected").Style(s.Of(
+						s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant), s.NoWrap(true),
+					))
+				}
+				if connecting {
+					spinner := ui.Spinner().Label("Connecting")
+					spinner.Style(s.Of(
+						s.Width(16), s.Height(16), s.NoShrink(true),
+						s.TextColor(p.Primary),
+					))
+				}
+			})
+			offersConnect := isSSH && metricsEnabled && !connected && !connecting
+			if offersConnect {
+				connect := ui.ButtonBase().Label("Connect").Style(s.Of(
+					s.Padding(6, 10), s.Radius(iui.RadiusCapsule),
+					s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Semibold),
+					s.TextColor(p.Primary), s.Background(s.Transparent),
+					s.Hover(s.Background(p.ContainerHigh)),
+					s.Pressed(s.Background(p.ContainerHighest)),
+				))
+				connect.OnClick(func() { a.connectMetrics(srv) })
+				connect.Children(func() { ui.Text("Connect") })
+			}
+			if isSSH {
+				openTerminal := true
+				a.quickActionButton("New terminal", iui.TerminalIcon, openTerminal, func() { a.connectServer(srv) })
+			}
+		})
+	})
+}
+
+// quickActionButton is the small outlined icon button in a card's footer.
+func (a *App) quickActionButton(label string, icon iui.Icon, enabled bool, onClick func()) {
+	p := a.colors
+	btn := ui.ButtonBase().Label(label).Tooltip(label).Style(s.Of(
+		s.Width(30), s.Height(30), s.NoShrink(true), s.Radius(iui.RadiusMark),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.Background(p.Container), s.TextColor(p.OnSurfaceVariant),
+		s.BorderWidth(1), s.BorderColor(p.OutlineVariant.Alpha(0.55)),
+		s.Hover(s.Background(p.ContainerHigh), s.TextColor(p.OnSurface)),
+	))
+	if !enabled {
+		btn.Disabled(true)
+	} else {
+		btn.OnClick(onClick)
+	}
+	btn.Children(func() { icon.Element(16) })
+}
+
+// moveServerBefore persists a drag reorder: move dragged id before targetID.
+func (a *App) moveServerBefore(dragged, target int64) {
+	if dragged == target || a.store == nil {
+		return
+	}
+	servers := a.servers.Peek()
+	ids := make([]int64, 0, len(servers))
+	for _, srv := range servers {
+		if srv.ID != dragged {
+			ids = append(ids, srv.ID)
+		}
+	}
+	idx := slices.Index(ids, target)
+	if idx < 0 {
+		ids = append(ids, dragged)
+	} else {
+		ids = append(ids[:idx], append([]int64{dragged}, ids[idx:]...)...)
+	}
+	if err := a.store.ReorderServers(a.ctx, ids); err != nil {
+		a.notify(iui.ToneDanger, "Could not save server order: "+err.Error())
+		return
+	}
+	a.refreshData()
 }
 
 func humanTime(t time.Time) string {

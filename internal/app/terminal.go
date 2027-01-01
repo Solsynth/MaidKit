@@ -68,7 +68,9 @@ func (a *App) addSession(sess *session) {
 	next := append(slices.Clone(a.sessions.Peek()), sess)
 	a.sessions.Set(next)
 	a.activeSession.Set(sess.ID)
+	a.page.Set("terminal")
 	a.saveWorkspace()
+	a.refreshRestoreOffer()
 }
 
 func (a *App) sessionByID(id string) *session {
@@ -104,7 +106,8 @@ func (a *App) closeSession(id string) {
 	}
 	next := append(slices.Clone(sessions[:idx]), sessions[idx+1:]...)
 	a.sessions.Set(next)
-	if a.activeSession.Peek() == id {
+	wasActive := a.activeSession.Peek() == id
+	if wasActive {
 		switch {
 		case len(next) == 0:
 			a.activeSession.Set("")
@@ -114,7 +117,11 @@ func (a *App) closeSession(id string) {
 			a.activeSession.Set(next[len(next)-1].ID)
 		}
 	}
+	if len(next) == 0 && a.page.Peek() == "terminal" {
+		a.page.Set("dashboard")
+	}
 	a.saveWorkspace()
+	a.refreshRestoreOffer()
 }
 
 func (a *App) closeAllSessions() {
@@ -131,6 +138,10 @@ func (a *App) closeAllSessions() {
 	}
 	a.sessions.Set(nil)
 	a.activeSession.Set("")
+	if a.page.Peek() == "terminal" {
+		a.page.Set("dashboard")
+	}
+	a.refreshRestoreOffer()
 }
 
 // openLocalTerminal opens a local shell tab.

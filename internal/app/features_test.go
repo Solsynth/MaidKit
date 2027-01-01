@@ -122,6 +122,10 @@ func TestProtectedJSONImportPassphraseFlow(t *testing.T) {
 
 func TestSettingsTabsRenderAndPersist(t *testing.T) {
 	application, tt := unlockedApp(t)
+	if err := tt.Click("Session actions"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if err := tt.Click("Settings"); err != nil {
 		t.Fatal(err)
 	}

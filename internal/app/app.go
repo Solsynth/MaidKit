@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"maidkit/assets"
 	"maidkit/internal/importx"
 	"maidkit/internal/model"
 	"maidkit/internal/settings"
@@ -57,9 +58,10 @@ type App struct {
 	// Navigation and shell.
 	uiCtx           *ui.Context
 	page            *ui.Signal[string]
-	collapsed       *ui.Signal[bool]
 	dark            *ui.Signal[bool]
+	themeVersion    *ui.Signal[int]
 	settingsVersion *ui.Signal[int]
+	colors          appColors
 
 	// Vault gate state.
 	hasVault     *ui.Signal[bool]
@@ -88,10 +90,16 @@ type App struct {
 	themeSigs  map[string]*ui.Signal[string]
 
 	// Page-local UI state.
-	serverQuery *ui.Signal[string]
-	historyTab  *ui.Signal[string]
-	settingsTab *ui.Signal[string]
-	vaultTab    *ui.Signal[string]
+	serverQuery  *ui.Signal[string]
+	historyTab   *ui.Signal[string]
+	settingsTab  *ui.Signal[string]
+	vaultTab     *ui.Signal[string]
+	auxTabs      *ui.Signal[[]string]
+	actionsOpen  *ui.Signal[bool]
+	searchOpen   *ui.Signal[bool]
+	selectedTags *ui.Signal[[]string]
+	arranging    *ui.Signal[bool]
+	restoreOffer *ui.Signal[int64]
 
 	// Dialogs.
 	serverFormOpen *ui.Signal[bool]
@@ -128,10 +136,14 @@ type App struct {
 	sessions      *ui.Signal[[]*session]
 	activeSession *ui.Signal[string]
 	sessionSeq    int
+
+	// Server card metrics connections.
+	metrics map[int64]*serverMetric
 }
 
 // New constructs the app and boots its vault if one is remembered.
 func New(opts Options) *App {
+	assets.RegisterFonts()
 	if opts.DataDir == "" {
 		opts.DataDir = defaultDataDir()
 	}
@@ -150,9 +162,9 @@ func New(opts Options) *App {
 		prefs: settings.Load(opts.Store),
 		now:   opts.Now,
 
-		page:            ui.NewSignal("servers"),
-		collapsed:       ui.NewSignal(false),
+		page:            ui.NewSignal("dashboard"),
 		dark:            ui.NewSignal(false),
+		themeVersion:    ui.NewSignal(0),
 		settingsVersion: ui.NewSignal(0),
 
 		hasVault:     ui.NewSignal(false),
@@ -177,10 +189,16 @@ func New(opts Options) *App {
 		floatSigs:  map[string]*ui.Signal[string]{},
 		themeSigs:  map[string]*ui.Signal[string]{},
 
-		serverQuery: ui.NewSignal(""),
-		historyTab:  ui.NewSignal("activity"),
-		settingsTab: ui.NewSignal("appearance"),
-		vaultTab:    ui.NewSignal("vault"),
+		serverQuery:  ui.NewSignal(""),
+		historyTab:   ui.NewSignal("activity"),
+		settingsTab:  ui.NewSignal("appearance"),
+		vaultTab:     ui.NewSignal("vault"),
+		auxTabs:      ui.NewSignalFunc[[]string](nil, slices.Equal),
+		actionsOpen:  ui.NewSignal(false),
+		searchOpen:   ui.NewSignal(false),
+		selectedTags: ui.NewSignalFunc[[]string](nil, slices.Equal),
+		arranging:    ui.NewSignal(false),
+		restoreOffer: ui.NewSignal(int64(0)),
 
 		serverFormOpen: ui.NewSignal(false),
 		serverForm:     ui.NewSignal[*serverForm](nil),
@@ -212,6 +230,8 @@ func New(opts Options) *App {
 
 		sessions:      ui.NewSignalFunc[[]*session](nil, sessionsEqual),
 		activeSession: ui.NewSignal(""),
+
+		metrics: map[int64]*serverMetric{},
 	}
 	// Start in the saved theme mode.
 	if a.prefs.Snapshot().ThemeMode == settings.ThemeDark {
@@ -263,6 +283,7 @@ func (a *App) bootVault() {
 func (a *App) openVault(path string, tryBlank bool) error {
 	if a.vault != nil {
 		a.closeAllSessions()
+		a.closeAllMetrics()
 		_ = a.vault.Close()
 		a.vault = nil
 	}
@@ -379,6 +400,7 @@ func (a *App) afterUnlock() {
 		})
 		a.refreshData()
 	}
+	a.refreshRestoreOffer()
 }
 
 // Unlock tries the gate password.
@@ -460,6 +482,7 @@ func (a *App) createVault(name, password string) error {
 // Lock closes sessions and forgets the vault data key.
 func (a *App) Lock() {
 	a.closeAllSessions()
+	a.closeAllMetrics()
 	if a.vault != nil {
 		a.vault.Lock()
 	}
@@ -468,8 +491,12 @@ func (a *App) Lock() {
 	a.importOpen.Set(false)
 	a.exportOpen.Set(false)
 	a.backupOpen.Set(false)
+	a.actionsOpen.Set(false)
 	a.gatePassword.Set("")
 	a.gateError.Set("")
+	a.page.Set("dashboard")
+	a.auxTabs.Set(nil)
+	a.restoreOffer.Set(0)
 	a.clearData()
 }
 
@@ -503,6 +530,7 @@ func (a *App) refreshData() {
 	a.commands.Set(commands)
 	a.imports.Set(imports)
 	a.snippets.Set(snippets)
+	a.refreshRestoreOffer()
 }
 
 // post runs fn on the main thread, or directly when no window context exists.
@@ -606,6 +634,9 @@ func (a *App) setBoolSetting(key string, value bool) {
 	if s, ok := a.boolSigs[key]; ok && s.Peek() != value {
 		s.Set(value)
 	}
+	if key == settings.KeyServerMetricsEnabled && !value {
+		a.closeAllMetrics()
+	}
 	if isTerminalSetting(key) {
 		a.post(func() {
 			for _, sess := range a.sessions.Peek() {
@@ -690,6 +721,13 @@ func (a *App) applyThemeMode(mode string) {
 	case settings.ThemeSystem:
 		a.dark.Set(false)
 	}
+	a.bumpTheme()
+}
+
+// bumpTheme asks the view to rebuild with the current seed colour and
+// appearance.
+func (a *App) bumpTheme() {
+	a.themeVersion.Set(a.themeVersion.Peek() + 1)
 }
 
 func (a *App) toggleTheme() {

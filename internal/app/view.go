@@ -6,43 +6,64 @@ import (
 	"src.solsynth.dev/islandui/iuf/ui"
 )
 
-// View is the window's root view. It runs once and binds the signals.
+// View is the window's root view. It runs once and binds the signals; the
+// theme appearance rebuilds the tree so styles made from the concrete
+// Material 3 palette follow the seed colour.
 func (a *App) View() {
 	c := ui.Current()
 	a.uiCtx = c
-	c.SetThemes(iui.LightTheme(), iui.DarkTheme())
+	a.applyLook()
+	c.SetThemes(a.makeUITheme(false), a.makeUITheme(true))
+	if a.dark.Peek() {
+		c.SetTheme(a.makeUITheme(true))
+	} else {
+		c.SetTheme(a.makeUITheme(false))
+	}
 	ui.Effect(func() {
+		_ = a.dark.Get()
+		_ = a.themeVersion.Get()
 		if a.dark.Get() {
-			c.SetTheme(iui.DarkTheme())
+			c.SetTheme(a.makeUITheme(true))
 		} else {
-			c.SetTheme(iui.LightTheme())
+			c.SetTheme(a.makeUITheme(false))
 		}
 	})
-	ui.Show(a.unlocked, func() { a.shell() }, func() { a.gate() })
-	a.statusNotices()
-	a.confirmDialog()
-	a.serverEditorDialog()
-	a.importDialog()
-	a.exportDialog()
-	a.backupDialog()
-	a.createVaultDialog()
-	a.changePasswordDialog()
+	ui.Dynamic(func() {
+		_ = a.dark.Get()
+		_ = a.themeVersion.Get()
+		a.applyLook()
+		ui.Show(a.unlocked, func() { a.workspace() }, func() { a.gate() })
+		a.statusNotices()
+		a.confirmDialog()
+		a.serverEditorDialog()
+		a.importDialog()
+		a.exportDialog()
+		a.backupDialog()
+		a.createVaultDialog()
+		a.changePasswordDialog()
+		a.sessionActionsDialog()
+	})
 }
 
 func (a *App) statusNotices() {
 	iui.StatusNotice(a.notices, a.dismissNotice)
 }
 
-func (a *App) shell() {
-	iui.AppShell(iui.ShellOptions{
-		Collapsed: a.collapsed,
-		TitleBar:  func() { a.titleBar() },
-		Sidebar: func() {
-			ui.DynamicOn(a.page.Get, func(page string) { a.sidebar(page) })
-		},
-		SidebarFooter: func() { a.sidebarFooter() },
-		Flush:         true,
-		Content: func() {
+// workspace is the unlocked shell: the window title bar, one workspace tab
+// bar over the dashboard and open terminal/auxiliary tabs, then the page.
+func (a *App) workspace() {
+	p := a.colors
+	ui.Column().Style(s.Of(
+		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
+		s.Background(p.ContainerLow), s.TextColor(p.OnSurface), s.Font(uiFontSans),
+	)).Children(func() {
+		a.titleBar()
+		a.workspaceTabBar()
+		content := ui.Column().Style(s.Of(
+			s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0),
+			s.Background(p.ContainerLow),
+		))
+		content.Children(func() {
 			ui.DynamicOn(a.page.Get, func(page string) {
 				switch page {
 				case "terminal":
@@ -54,98 +75,234 @@ func (a *App) shell() {
 				case "settings":
 					a.settingsPage()
 				default:
-					a.serversPage()
+					a.dashboardPage()
 				}
 			})
-		},
+		})
 	})
 }
 
+// titleBar is the 40 DIP window drag band: the traffic-light room on macOS,
+// then the app title. The workspace tab bar sits below it.
 func (a *App) titleBar() {
-	iui.AppBar(iui.AppBarOptions{
-		Claimed: true,
-		Start: func() {
-			iui.IconButton("Toggle sidebar", iui.MenuIcon, iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeXSmall,
-				OnClick: func() { a.collapsed.Set(!a.collapsed.Peek()) },
-			})
-			iui.BrandLockup(iui.BrandLockupOptions{Name: "MaidKit", Tagline: "SSH workspace"})
-		},
-		Actions: func() {
-			ui.DynamicOn(a.dark.Get, func(dark bool) {
-				icon := iui.MoonIcon
-				label := "Switch to dark theme"
-				if dark {
-					icon = iui.SunIcon
-					label = "Switch to light theme"
-				}
-				iui.IconButton(label, icon, iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall, OnClick: a.toggleTheme,
-				})
-			})
-			iui.IconButton("Lock vault", iui.LockIcon, iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, OnClick: a.Lock,
-			})
-		},
-	}, func() {})
-}
-
-func (a *App) sidebar(page string) {
-	items := []iui.SideNavItem{
-		{Key: "servers", Label: "Servers", Icon: iui.DnsIcon, Active: page == "servers"},
-		{Key: "terminal", Label: "Terminal", Icon: iui.CodeIcon, Active: page == "terminal"},
-		{Key: "history", Label: "History", Icon: iui.HistoryIcon, Active: page == "history"},
-		{Key: "vault", Label: "Vault", Icon: iui.LockIcon, Active: page == "vault"},
-		{Key: "settings", Label: "Settings", Icon: iui.SettingsIcon, Active: page == "settings"},
-	}
-	iui.SideNav(items, func(item iui.SideNavItem) { a.page.Set(item.Key) }, iui.SideNavOptions{
-		Collapsed: a.collapsed,
+	p := a.colors
+	bar := ui.Current().TitleBar()
+	row := ui.Row().DragWindow().Style(s.Of(
+		s.Width(s.Fill), s.Height(40), s.NoShrink(true),
+		s.Background(p.ContainerLowest), s.Align(s.Center),
+		s.Dynamic(func() s.Attr {
+			b := bar.Get()
+			left := float32(12)
+			if b.Left > 0 {
+				left = b.Left + 10
+			}
+			return s.Of(s.PaddingStart(left))
+		}),
+	))
+	row.Children(func() {
+		ui.Text("MaidKit").Style(
+			s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Semibold),
+			s.TextColor(p.OnSurface), s.NoWrap(true),
+		)
 	})
 }
 
-func (a *App) sidebarFooter() {
-	ui.Column().Style(s.Gap(6), s.Align(s.Center), s.Width(s.Fill), s.MinWidth(0), s.Padding(4)).Children(func() {
-		ui.DynamicOn(a.collapsed.Get, func(collapsed bool) {
-			if collapsed {
-				iui.IconButton("Vault", iui.LockIcon, iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeXSmall,
-					OnClick: func() { a.page.Set("vault") },
-				})
-				return
+func (a *App) workspaceTabBar() {
+	p := a.colors
+	row := ui.Row().Style(s.Of(
+		s.Width(s.Fill), s.Height(40), s.NoShrink(true),
+		s.Background(p.ContainerLowest), s.Padding(0, 12), s.Gap(8),
+		s.Align(s.Center),
+	))
+	row.Children(func() {
+		strip := ui.Row().Style(s.Of(
+			s.Grow(1), s.MinWidth(0), s.Gap(6), s.Align(s.Center), s.Overflow(s.Clip),
+		))
+		strip.Children(func() {
+			dashboardActive := func() bool {
+				page := a.page.Get()
+				return page == "dashboard" || page == "servers"
 			}
-			ui.Column().Style(s.Gap(2), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
-				ui.Text("Current vault").Style(
-					s.FontSize(iui.FontLabelSize), s.TextColor(iui.Faint), s.NoWrap(true),
-				)
-				ui.DynamicOn(a.vaultLabel.Get, func(label string) {
-					name := label
-					if name == "" {
-						name = "Vault"
-					}
-					ui.Text(name).Style(
-						s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent),
-						s.NoWrap(true), s.Overflow(s.Clip), s.MaxWidth(180),
-					)
-				})
-				ui.Text("unlocked").Style(
-					s.FontSize(10.5), s.TextColor(iui.Success), s.NoWrap(true),
-				)
+			a.tabChip("Dashboard", iui.DashboardCustomizeIcon, dashboardActive, nil, func() {
+				a.page.Set("dashboard")
+			}, nil)
+			ui.For(a.sessions, func(sess *session) string { return sess.ID }, func(sess *session) {
+				s := sess
+				active := func() bool {
+					return a.page.Get() == "terminal" && a.activeSession.Get() == s.ID
+				}
+				a.tabChip(s.title.Peek(), iui.TerminalIcon, active, s.title, func() {
+					a.activeSession.Set(s.ID)
+					a.page.Set("terminal")
+				}, func() { a.closeSession(s.ID) })
 			})
+			ui.For(a.auxTabs, func(key string) string { return key }, func(key string) {
+				auxKey := key
+				label, icon := auxTabInfo(auxKey)
+				active := func() bool { return a.page.Get() == auxKey }
+				a.tabChip(label, icon, active, nil, func() {
+					a.page.Set(auxKey)
+				}, func() { a.closeAuxTab(auxKey) })
+			})
+		})
+		// Right rail: appearance switch and session actions.
+		ui.Dynamic(func() {
+			dark := a.dark.Get()
+			icon := iui.MoonIcon
+			label := "Switch to dark theme"
+			if dark {
+				icon = iui.SunIcon
+				label = "Switch to light theme"
+			}
+			iui.IconButton(label, icon, iui.ButtonOptions{
+				Kind: iui.KindQuiet, Size: iui.SizeSmall, OnClick: a.toggleTheme,
+			})
+		})
+		iui.IconButton("Session actions", iui.AddIcon, iui.ButtonOptions{
+			Kind: iui.KindQuiet, Size: iui.SizeSmall,
+			OnClick: func() { a.actionsOpen.Set(true) },
+		})
+	})
+}
+
+func auxTabInfo(key string) (string, iui.Icon) {
+	switch key {
+	case "history":
+		return "History", iui.HistoryIcon
+	case "vault":
+		return "Vault", iui.LockIcon
+	default:
+		return "Settings", iui.SlidersIcon
+	}
+}
+
+// tabChip renders one entry of the workspace tab bar. labelSig, when set,
+// supplies a live title. onClose adds the trailing close button.
+func (a *App) tabChip(label string, icon iui.Icon, active func() bool, labelSig *ui.Signal[string], onClick, onClose func()) {
+	p := a.colors
+	tab := ui.ButtonBase().Label(label).Style(s.Of(
+		s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6),
+		s.Height(32), s.NoShrink(true), s.Padding(0, 12), s.Radius(iui.RadiusControl),
+		s.Font(uiFontSans), s.FontSize(13), s.LineHeight(1.2),
+		s.Dynamic(func() s.Attr {
+			if active() {
+				return s.Of(
+					s.Background(p.Container), s.TextColor(p.OnSurface),
+					s.FontWeight(s.Semibold),
+				)
+			}
+			return s.Of(
+				s.Background(s.Transparent), s.TextColor(p.OnSurfaceVariant),
+				s.FontWeight(s.Medium),
+				s.Hover(s.Background(p.ContainerLow), s.TextColor(p.OnSurface)),
+			)
+		}),
+	))
+	tab.OnClick(onClick)
+	tab.Children(func() {
+		icon.Element(16).Style(s.Dynamic(func() s.Attr {
+			if active() {
+				return s.Of(s.TextColor(p.Primary))
+			}
+			return s.Of(s.TextColor(p.OnSurfaceVariant))
+		}))
+		if labelSig != nil {
+			ui.DynamicOn(labelSig.Get, func(title string) {
+				ui.Text(title).Style(s.NoWrap(true), s.MaxLines(1), s.Overflow(s.Clip))
+			})
+		} else {
+			ui.Text(label).Style(s.NoWrap(true), s.MaxLines(1))
+		}
+		if onClose != nil {
+			iui.IconButton("Close "+label, iui.CloseIcon, iui.ButtonOptions{
+				Kind: iui.KindQuiet, Size: iui.SizeXSmall, OnClick: onClose,
+			})
+		}
+	})
+}
+
+// openAuxPage opens one of the auxiliary pages in a workspace tab.
+func (a *App) openAuxPage(key string) {
+	tabs := a.auxTabs.Peek()
+	found := false
+	for _, k := range tabs {
+		if k == key {
+			found = true
+			break
+		}
+	}
+	if !found {
+		next := append(append([]string(nil), tabs...), key)
+		a.auxTabs.Set(next)
+	}
+	a.page.Set(key)
+}
+
+func (a *App) closeAuxTab(key string) {
+	tabs := a.auxTabs.Peek()
+	idx := -1
+	for i, k := range tabs {
+		if k == key {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	next := append(append([]string(nil), tabs[:idx]...), tabs[idx+1:]...)
+	a.auxTabs.Set(next)
+	if a.page.Peek() == key {
+		switch {
+		case idx < len(next):
+			a.page.Set(next[idx])
+		case len(next) > 0:
+			a.page.Set(next[len(next)-1])
+		default:
+			a.page.Set("dashboard")
+		}
+	}
+}
+
+// sessionActionsDialog is the "+" menu: destinations that are not workspace
+// tabs of their own until opened, plus connection actions.
+func (a *App) sessionActionsDialog() {
+	iui.Dialog(a.actionsOpen, iui.DialogOptions{
+		Title:    "Session actions",
+		MaxWidth: 440,
+	}, func() {
+		closeThen := func(fn func()) func() {
+			return func() {
+				a.actionsOpen.Set(false)
+				fn()
+			}
+		}
+		iui.SegmentedList([]iui.SegmentedListItem{
+			{Icon: iui.AddIcon, Title: "Add server", OnClick: closeThen(func() { a.openServerEditor(nil) })},
+			{Icon: iui.TerminalIcon, Title: "Local shell", OnClick: closeThen(a.openLocalTerminal)},
+			{Icon: iui.UploadIcon, Title: "Import connections", OnClick: closeThen(a.importConnections)},
+			{Icon: iui.DownloadIcon, Title: "Export connections", OnClick: closeThen(a.openExportDialog)},
+			{Icon: iui.HistoryIcon, Title: "History", OnClick: closeThen(func() { a.openAuxPage("history") })},
+			{Icon: iui.LockIcon, Title: "Vault", OnClick: closeThen(func() { a.openAuxPage("vault") })},
+			{Icon: iui.SlidersIcon, Title: "Settings", OnClick: closeThen(func() { a.openAuxPage("settings") })},
+			{Icon: iui.SunIcon, Title: "Toggle theme", OnClick: closeThen(a.toggleTheme)},
+			{Icon: iui.LogoutIcon, Title: "Lock vault", OnClick: closeThen(a.Lock)},
 		})
 	})
 }
 
 // gate is the locked vault screen: create a vault or unlock the open one.
 func (a *App) gate() {
+	p := a.colors
 	ui.Column().Style(s.Of(
-		s.Width(s.Fill), s.Height(s.Fill), s.Background(iui.Base100),
-		s.TextColor(iui.BaseContent), s.Font(iui.FontSans),
+		s.Width(s.Fill), s.Height(s.Fill), s.Background(p.ContainerLow),
+		s.TextColor(p.OnSurface), s.Font(uiFontSans),
 		s.Align(s.Center), s.Justify(s.Center), s.Padding(24),
 	)).Children(func() {
 		ui.Column().Style(s.Of(
 			s.Width(420), s.MaxWidth(s.Fill), s.Gap(16), s.Padding(28),
-			s.Radius(iui.RadiusSheet), s.Background(iui.Raised),
-			s.BorderWidth(1), s.BorderColor(iui.LineSoft),
+			s.Radius(iui.RadiusCard), s.Background(p.Container),
+			s.BorderWidth(1), s.BorderColor(p.OutlineVariant),
 		)).Children(func() {
 			iui.BrandLockup(iui.BrandLockupOptions{Name: "MaidKit", Tagline: "Encrypted SSH workspace"})
 			ui.Show(a.hasVault, func() { a.unlockGateBody() }, func() { a.createGateBody() })
@@ -159,10 +316,10 @@ func (a *App) gate() {
 func (a *App) unlockGateBody() {
 	ui.Column().Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
 		ui.DynamicOn(a.vaultLabel.Get, func(label string) {
-			ui.Text(label).Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(iui.BaseContent))
+			ui.Text(label).Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(a.colors.OnSurface))
 		})
 		ui.Text("Enter the vault password to unlock your servers and credentials.").Style(
-			s.FontSize(iui.FontBodySize), s.TextColor(iui.Dim), s.LineHeight(1.5),
+			s.FontSize(14), s.TextColor(a.colors.OnSurfaceVariant), s.LineHeight(1.5),
 		)
 		pw := iui.TextField(a.gatePassword, iui.FieldOptions{Label: "Password", Password: true, Placeholder: "Vault password"})
 		pw.Input.OnSubmit(func() { a.Unlock() })
@@ -172,16 +329,16 @@ func (a *App) unlockGateBody() {
 			iui.Button("Import vault file…", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: a.importVaultFile})
 		})
 		ui.Text("Your servers, credentials and history stay encrypted in the vault file.").Style(
-			s.FontSize(iui.FontLabelSize), s.TextColor(iui.Faint),
+			s.FontSize(11), s.TextColor(a.colors.Outline),
 		)
 	})
 }
 
 func (a *App) createGateBody() {
 	ui.Column().Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
-		ui.Text("Create your vault").Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(iui.BaseContent))
+		ui.Text("Create your vault").Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(a.colors.OnSurface))
 		ui.Text("MaidKit stores every connection and credential encrypted with a key derived from this password. It cannot be recovered if you forget it.").Style(
-			s.FontSize(iui.FontBodySize), s.TextColor(iui.Dim), s.LineHeight(1.5),
+			s.FontSize(14), s.TextColor(a.colors.OnSurfaceVariant), s.LineHeight(1.5),
 		)
 		iui.TextField(a.gateName, iui.FieldOptions{Label: "Vault name", Placeholder: "Primary Vault"})
 		pw := iui.TextField(a.gatePassword, iui.FieldOptions{Label: "Password", Password: true})

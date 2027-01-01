@@ -26,13 +26,15 @@ func main() {
 		}
 		application := app.New(app.Options{DataDir: dataDir})
 		iuf.NewWindow(iuf.WindowOptions{
-			Title:     "MaidKit",
-			Width:     1240,
-			Height:    800,
-			MinWidth:  860,
-			MinHeight: 560,
-			StateKey:  "maidkit-next-main",
-			Content:   ui.View(application.View),
+			Title:          "MaidKit",
+			Width:          1240,
+			Height:         800,
+			MinWidth:       860,
+			MinHeight:      560,
+			TitleBarStyle:  iuf.TitleBarHiddenInset,
+			TitleBarHeight: 40,
+			StateKey:       "maidkit-next-main",
+			Content:        ui.View(application.View),
 		})
 	})
 	if err := iuf.App.Run(); err != nil {

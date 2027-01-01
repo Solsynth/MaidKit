@@ -14,7 +14,6 @@ func (a *App) terminalPage() {
 		s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.MinWidth(0),
 		s.Padding(12), s.Gap(10),
 	)).Children(func() {
-		a.terminalTabBar()
 		box := ui.Column().Style(s.Of(
 			s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.MinWidth(0),
 			s.Radius(iui.RadiusCard), s.Overflow(s.Clip),
@@ -29,69 +28,6 @@ func (a *App) terminalPage() {
 				}
 				a.sessionPane(sess)
 			})
-		})
-	})
-}
-
-func (a *App) terminalTabBar() {
-	row := ui.Row().Style(s.Of(
-		s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true),
-		s.Padding(6, 8), s.Background(iui.Raised), s.Radius(iui.RadiusCard),
-		s.BorderWidth(1), s.BorderColor(iui.LineSoft),
-	))
-	row.Children(func() {
-		ui.For(a.sessions, func(sess *session) string { return sess.ID }, func(sess *session) {
-			tab := ui.Row().Style(s.Of(
-				s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4),
-				s.Padding(8, 4), s.MinHeight(30), s.Radius(iui.RadiusMark),
-				s.Dynamic(func() s.Attr {
-					if a.activeSession.Get() == sess.ID {
-						return s.Of(s.Background(iui.Tint), s.TextColor(iui.BaseContent))
-					}
-					return s.Of(s.Background(iui.Raised), s.TextColor(iui.Dim), s.Hover(s.Background(iui.RaisedHover)))
-				}),
-			))
-			tab.Children(func() {
-				label := ui.ButtonBase().Label(sess.title).Style(s.Of(
-					s.Padding(6, 4), s.Gap(6), s.Align(s.Center), s.Radius(iui.RadiusMark),
-					s.Font(iui.FontSans), s.FontSize(12.5), s.TextColor(iui.BaseContent),
-					s.MaxWidth(220),
-				))
-				label.OnClick(func() { a.activeSession.Set(sess.ID) })
-				label.Children(func() {
-					ui.Dynamic(func() {
-						color := iui.Success
-						switch sess.status.Get() {
-						case "connecting":
-							color = iui.Warning
-						case "failed":
-							color = iui.Error
-						case "closed":
-							color = iui.Faint
-						}
-						ui.Box().Style(s.Of(s.Width(7), s.Height(7), s.Radius(4), s.Background(color)))
-					})
-					ui.Text(sess.title).Style(s.NoWrap(true), s.Overflow(s.Clip))
-				})
-				iui.IconButton("Close "+sess.title.Peek(), iui.CloseIcon, iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeXSmall,
-					OnClick: func() { a.closeSession(sess.ID) },
-				})
-			})
-		})
-		ui.Dynamic(func() {
-			if len(a.sessions.Get()) == 0 {
-				ui.Text("No open terminals").Style(s.FontSize(iui.FontLabelSize), s.TextColor(iui.Faint), s.PaddingStart(6), s.Grow(1))
-			} else {
-				ui.Box().Style(s.Grow(1))
-			}
-		})
-		ui.Box().Style(s.Grow(1))
-		iui.Button("Local shell", iui.ButtonOptions{
-			Kind: iui.KindNeutral, Size: iui.SizeXSmall, OnClick: a.openLocalTerminal,
-		})
-		iui.Button("Servers", iui.ButtonOptions{
-			Kind: iui.KindQuiet, Size: iui.SizeXSmall, OnClick: func() { a.page.Set("servers") },
 		})
 	})
 }
@@ -134,7 +70,7 @@ func (a *App) sessionPane(sess *session) {
 					color = iui.Faint
 					label = "Closed"
 				}
-				ui.Box().Style(s.Of(s.Width(8), s.Height(8), s.Radius(4), s.Background(color), s.NoShrink(true)))
+				ui.Box().Style(s.Of(s.Width(8), s.Height(8), s.Radius(iui.RadiusCapsule), s.Background(color), s.NoShrink(true)))
 				ui.Text(sess.title).Style(s.FontSize(13.5), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent), s.NoWrap(true))
 				ui.Text("· "+label).Style(s.FontSize(iui.FontLabelSize), s.TextColor(iui.Faint), s.NoShrink(true))
 			})

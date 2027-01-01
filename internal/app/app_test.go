@@ -68,8 +68,8 @@ func TestGateCreateVaultAndNavigate(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("Servers") || !tt.HasText("No servers yet") {
-		t.Fatalf("expected empty servers page, got %q", tt.Texts())
+	if !tt.HasText("Dashboard") || !tt.HasText("No servers yet") {
+		t.Fatalf("expected empty dashboard, got %q", tt.Texts())
 	}
 	if !application.unlocked.Peek() {
 		t.Fatal("vault should be unlocked after creation")
@@ -86,16 +86,18 @@ func TestGateCreateVaultAndNavigate(t *testing.T) {
 	}
 	noUntracked(t, tt)
 
-	// Navigate every page and make sure it renders.
+	// Navigate every page through the session-actions dialog.
 	for _, page := range []struct {
 		nav, want string
 	}{
 		{"Settings", "Appearance"},
 		{"History", "Created vault"},
 		{"Vault", "Current vault"},
-		{"Terminal", "No terminal sessions"},
-		{"Servers", "No servers yet"},
 	} {
+		if err := tt.Click("Session actions"); err != nil {
+			t.Fatalf("open session actions: %v", err)
+		}
+		tt.Frame()
 		if err := tt.Click(page.nav); err != nil {
 			t.Fatalf("click %s: %v", page.nav, err)
 		}
@@ -104,6 +106,13 @@ func TestGateCreateVaultAndNavigate(t *testing.T) {
 			t.Fatalf("page %s missing %q: %q", page.nav, page.want, tt.Texts())
 		}
 		noUntracked(t, tt)
+	}
+	if err := tt.Click("Dashboard"); err != nil {
+		t.Fatalf("click Dashboard tab: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("No servers yet") {
+		t.Fatalf("dashboard missing after tab switch: %q", tt.Texts())
 	}
 }
 

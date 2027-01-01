@@ -195,6 +195,7 @@ func (a *App) seedColorRow() ui.Element {
 		if err := a.prefs.SetSeedColor(uint32(0xFF000000) | uint32(n)); err != nil {
 			a.notify(iui.ToneDanger, err.Error())
 		}
+		a.bumpTheme()
 		a.settingChanged()
 	}
 	field.Input.OnChange(apply)
