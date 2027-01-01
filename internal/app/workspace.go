@@ -294,7 +294,7 @@ func (a *App) resolveRestoredContent(tabID, paneID string, spec *workspaceConten
 			ServerID: cloneInt64Ptr(spec.ServerID),
 			Path:     spec.Path,
 		}, nil
-	case contentProjects, contentAgent, contentSettings, contentHistory, contentVault, contentSnippets, contentCredentials:
+	case contentProjects, contentAgent, contentSettings, contentHistory, contentVault, contentSnippets, contentCredentials, contentMaidCafeCloud:
 		return &workspaceContent{Kind: kind}, nil
 	case contentFileEditor:
 		// The native file editor is a dialog rather than a pane destination;

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"maidkit/internal/cloud"
 	"maidkit/internal/maidcafe"
 	"maidkit/internal/model"
 
@@ -17,14 +18,47 @@ const (
 	maidcafeTerminalInitialRows    = 36
 )
 
-// maidcafeTargetFor builds the direct terminal target for a MaidCafe row.
+// maidcafeTargetFor builds the direct or cloud-relayed terminal target for a
+// MaidCafe row.
 func (a *App) maidcafeTargetFor(server model.Server) (maidcafe.TerminalTarget, string, error) {
+	if server.MaidCafeTerminalViaCloud {
+		daemonID := ""
+		if server.MaidCafeDaemonID != nil {
+			daemonID = strings.TrimSpace(*server.MaidCafeDaemonID)
+		}
+		if daemonID == "" {
+			return maidcafe.TerminalTarget{}, "", fmt.Errorf("cloud-relayed terminals need a MaidCafe daemon ID for this server")
+		}
+		if a.cloud == nil || !a.cloud.auth.SignedIn() {
+			return maidcafe.TerminalTarget{}, "", fmt.Errorf("cloud-relayed terminals need a Solarpass sign-in; sign in from the MaidCafe Cloud page or configure a direct daemon endpoint")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		client, err := a.cloudClient(ctx)
+		if err != nil {
+			return maidcafe.TerminalTarget{}, "", fmt.Errorf("cloud-relayed terminal: %w", err)
+		}
+		user := ""
+		if server.MaidCafeTerminalUser != nil {
+			user = strings.TrimSpace(*server.MaidCafeTerminalUser)
+		}
+		ticket, err := client.CreateTerminalTicket(ctx, daemonID, cloud.TerminalTicketRequest{
+			User: user, Cols: maidcafeTerminalInitialColumns, Rows: maidcafeTerminalInitialRows,
+		})
+		if err != nil {
+			return maidcafe.TerminalTarget{}, "", fmt.Errorf("cloud-relayed terminal ticket: %w", err)
+		}
+		if strings.TrimSpace(ticket.SessionID) == "" || strings.TrimSpace(ticket.Ticket) == "" {
+			return maidcafe.TerminalTarget{}, "", fmt.Errorf("cloud returned an incomplete terminal ticket for this daemon")
+		}
+		return maidcafe.TerminalTarget{
+			BaseURL: client.BaseURL, DaemonID: daemonID,
+			SessionID: ticket.SessionID, Ticket: ticket.Ticket, User: user,
+		}, "", nil
+	}
 	endpoint := server.MaidCafeDirectEndpoint()
 	if endpoint == "" {
 		return maidcafe.TerminalTarget{}, "", fmt.Errorf("no MaidCafe daemon endpoint is configured for this server")
-	}
-	if server.MaidCafeTerminalViaCloud && server.MaidCafeDaemonID != nil && strings.TrimSpace(*server.MaidCafeDaemonID) != "" {
-		return maidcafe.TerminalTarget{}, "", fmt.Errorf("cloud-relayed terminals need a Solarpass sign-in; configure a direct daemon endpoint or sign in from the MaidCafe cloud page")
 	}
 	secret, _ := a.store.MaidCafeSecretFor(a.ctx, server)
 	if strings.TrimSpace(secret) == "" {

@@ -17,16 +17,22 @@ func (a *App) settingsPage() {
 		iui.PageHeader(iui.PageHeaderOptions{
 			Title:       "Settings",
 			Eyebrow:     "PREFERENCES",
-			Description: "Appearance, terminal, connections, agent policy, and storage.",
+			Description: "Appearance, terminal, connections, Tailscale, agent policy, and storage.",
 		})
 		iui.SegmentedTabs(a.settingsTab, []iui.Tab{
 			{Key: "appearance", Label: "Appearance"},
 			{Key: "terminal", Label: "Terminal"},
 			{Key: "connections", Label: "Connections"},
+			{Key: "tailscale", Label: "Tailscale"},
 			{Key: "agent", Label: "Agent"},
 			{Key: "storage", Label: "Storage"},
 			{Key: "solar", Label: "Solar Network"},
 			{Key: "about", Label: "About"},
+		})
+		ui.Watch(func() string { return a.settingsTab.Get() }, func(tab, _ string) {
+			if tab == "tailscale" && a.tailscale != nil {
+				a.tailscale.refreshStatus()
+			}
 		})
 		ui.DynamicOn(a.settingsTab.Get, func(tab string) {
 			ui.Column().Style(s.Of(
@@ -38,6 +44,8 @@ func (a *App) settingsPage() {
 					a.settingsTerminal()
 				case "connections":
 					a.settingsConnections()
+				case "tailscale":
+					a.settingsTailscale()
 				case "agent":
 					a.settingsAgent()
 				case "storage":
@@ -418,13 +426,11 @@ func (a *App) settingsStorage() {
 			iui.Button("Import vault file", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: a.importVaultFile})
 		})
 	})
+	a.cloudSyncCard()
 }
 
 func (a *App) settingsSolar() {
-	settingsRowsPanel(iui.CloudIcon, "Solar Network", "Cloud endpoints used by the optional MaidCafe daemon and Metoer feed.",
-		a.textRow(settings.KeyMaidCafeCloudURL, "MaidCafe cloud URL", "Absolute HTTPS URL of the cloud service (HTTPS required except loopback).", "https://...", false),
-		a.textRow(settings.KeyMaidCafeWorkspaceID, "Workspace ID", "Cloud workspace this vault belongs to (optional).", "Optional", false),
-	)
+	a.cloudSettingsSolar()
 }
 
 func (a *App) settingsAbout() {

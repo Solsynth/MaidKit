@@ -85,6 +85,19 @@ type filesState struct {
 	promptValue   *ui.Signal[string]
 	promptError   *ui.Signal[string]
 	promptAction  func(name string)
+
+	transferOpen     *ui.Signal[bool]
+	transferKind     *ui.Signal[string] // upload | download
+	transferSource   *ui.Signal[string]
+	transferDest     *ui.Signal[string]
+	transferConflict *ui.Signal[string]
+	transferRemote   *ui.Signal[string]
+	transferDir      *ui.Signal[string]
+	transferBusy     *ui.Signal[bool]
+	transferDone     *ui.Signal[int64]
+	transferTotal    *ui.Signal[int64]
+	transferError    *ui.Signal[string]
+	transferCancel   context.CancelFunc
 }
 
 func newFilesState(a *App) *filesState {
@@ -107,6 +120,18 @@ func newFilesState(a *App) *filesState {
 		promptConfirm: ui.NewSignal("OK"),
 		promptValue:   ui.NewSignal(""),
 		promptError:   ui.NewSignal(""),
+
+		transferOpen:     ui.NewSignal(false),
+		transferKind:     ui.NewSignal("upload"),
+		transferSource:   ui.NewSignal(""),
+		transferDest:     ui.NewSignal(""),
+		transferConflict: ui.NewSignal("rename"),
+		transferRemote:   ui.NewSignal(""),
+		transferDir:      ui.NewSignal(""),
+		transferBusy:     ui.NewSignal(false),
+		transferDone:     ui.NewSignal(int64(0)),
+		transferTotal:    ui.NewSignal(int64(0)),
+		transferError:    ui.NewSignal(""),
 	}
 }
 
@@ -140,6 +165,15 @@ func (a *App) resetFiles() {
 	st.promptValue.Set("")
 	st.promptError.Set("")
 	st.promptAction = nil
+	if st.transferCancel != nil {
+		st.transferCancel()
+		st.transferCancel = nil
+	}
+	st.transferOpen.Set(false)
+	st.transferBusy.Set(false)
+	st.transferError.Set("")
+	st.transferDone.Set(int64(0))
+	st.transferTotal.Set(int64(0))
 }
 
 // filesServers returns the servers the SFTP file manager can browse.

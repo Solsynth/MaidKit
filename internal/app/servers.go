@@ -8,7 +8,9 @@ import (
 	"strings"
 
 	"maidkit/internal/model"
+	"maidkit/internal/sshx"
 	"maidkit/internal/store"
+	"maidkit/internal/tailscale"
 
 	"src.solsynth.dev/islandui/iuf/blueprints/iui"
 	"src.solsynth.dev/islandui/iuf/ui"
@@ -32,6 +34,11 @@ type serverForm struct {
 	passphrase     *ui.Signal[string]
 	agentPublicKey *ui.Signal[string]
 	agentComment   *ui.Signal[string]
+	agentKeysOpen  *ui.Signal[bool]
+	agentKeyList   *ui.Signal[[]sshx.AgentKey]
+	agentKeyError  *ui.Signal[string]
+	agentKeyBusy   *ui.Signal[bool]
+	agentKeyLoaded *ui.Signal[bool]
 
 	proxyType     *ui.Signal[string]
 	proxyHost     *ui.Signal[string]
@@ -59,6 +66,11 @@ type serverForm struct {
 	maidCafeUser     *ui.Signal[string]
 	maidCafeViaCloud *ui.Signal[bool]
 
+	tailscalePickerOpen  *ui.Signal[bool]
+	tailscalePickerBusy  *ui.Signal[bool]
+	tailscalePickerError *ui.Signal[string]
+	tailscalePickerNodes *ui.Signal[[]tailscale.Node]
+
 	formError *ui.Signal[string]
 }
 
@@ -75,6 +87,11 @@ func newServerForm(server *model.Server) *serverForm {
 		passphrase:       ui.NewSignal(""),
 		agentPublicKey:   ui.NewSignal(""),
 		agentComment:     ui.NewSignal(""),
+		agentKeysOpen:    ui.NewSignal(false),
+		agentKeyList:     ui.NewSignalFunc[[]sshx.AgentKey](nil, nil),
+		agentKeyError:    ui.NewSignal(""),
+		agentKeyBusy:     ui.NewSignal(false),
+		agentKeyLoaded:   ui.NewSignal(false),
 		proxyType:        ui.NewSignal("none"),
 		proxyHost:        ui.NewSignal(""),
 		proxyPort:        ui.NewSignal("1080"),
@@ -97,7 +114,13 @@ func newServerForm(server *model.Server) *serverForm {
 		maidCafeDaemonID: ui.NewSignal(""),
 		maidCafeUser:     ui.NewSignal(""),
 		maidCafeViaCloud: ui.NewSignal(false),
-		formError:        ui.NewSignal(""),
+
+		tailscalePickerOpen:  ui.NewSignal(false),
+		tailscalePickerBusy:  ui.NewSignal(false),
+		tailscalePickerError: ui.NewSignal(""),
+		tailscalePickerNodes: ui.NewSignalFunc[[]tailscale.Node](nil, nil),
+
+		formError: ui.NewSignal(""),
 	}
 	if server != nil {
 		f.id = server.ID

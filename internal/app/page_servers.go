@@ -9,6 +9,7 @@ import (
 
 	"maidkit/internal/model"
 	"maidkit/internal/settings"
+	"maidkit/internal/tailscale"
 
 	"src.solsynth.dev/islandui/iuf/blueprints/iui"
 	s "src.solsynth.dev/islandui/iuf/style"
@@ -478,6 +479,19 @@ func (a *App) serverCardHeader(srv model.Server, m *serverMetric, compact bool) 
 								iui.InfoIcon.Element(14).Style(s.TextColor(blend(p.OnSurfaceVariant, p.Container, 0.25)))
 							})
 							infoIcon.Tooltip(info.System)
+						}
+						if srv.ConnectionType == model.ConnectionSSH && tailscale.IsTailnetAddress(srv.Host) {
+							badge := ui.Box().Style(s.Of(
+								s.NoShrink(true), s.Padding(2, 7), s.Radius(iui.RadiusCapsule),
+								s.Background(p.SecondaryContainer),
+							))
+							badge.Children(func() {
+								ui.Text("tailnet").Style(s.Of(
+									s.Font(uiFontSans), s.FontSize(10.5), s.LineHeight(1.25),
+									s.TextColor(p.OnSecondaryContainer), s.NoWrap(true),
+								))
+							})
+							badge.Tooltip("Reachable through embedded Tailscale")
 						}
 						if arranging {
 							ui.Box().Style(s.Grow(1))

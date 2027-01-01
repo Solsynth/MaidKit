@@ -72,6 +72,8 @@ func (a *App) serverEditorDialog() {
 				return
 			}
 			a.serverFormBody(form)
+			a.agentKeyPickerDialog(form)
+			a.tailscalePickerDialog(form)
 		})
 	})
 }
@@ -98,7 +100,15 @@ func (a *App) serverFormBody(form *serverForm) {
 		ui.Show(func() bool { return form.connectionType.Get() != string(model.ConnectionSerial) }, func() {
 			ui.Row().Style(s.Gap(12)).Children(func() {
 				ui.Column().Style(s.Grow(1)).Children(func() {
-					iui.TextField(form.host, iui.FieldOptions{Label: "Host", Placeholder: "10.0.0.1"}).Style(s.Width(s.Fill))
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						iui.TextField(form.host, iui.FieldOptions{Label: "Host", Placeholder: "10.0.0.1"}).Style(s.Width(s.Fill))
+						ui.Show(func() bool { return form.connectionType.Get() == string(model.ConnectionSSH) }, func() {
+							iui.IconButton("Pick tailnet machine", iui.PublicIcon, iui.ButtonOptions{
+								Kind: iui.KindQuiet, Size: iui.SizeSmall,
+								OnClick: func() { a.openTailscalePicker(form) },
+							})
+						})
+					})
 				})
 				ui.Column().Style(s.Grow(1)).Children(func() {
 					iui.TextField(form.username, iui.FieldOptions{Label: "Username", Placeholder: "root"}).Style(s.Width(s.Fill))
@@ -166,6 +176,15 @@ func (a *App) serverFormBody(form *serverForm) {
 			iui.TextField(form.passphrase, iui.FieldOptions{Label: "Key passphrase", Password: true}).Style(s.Width(s.Fill))
 		})
 		ui.Show(func() bool { return form.authType.Get() == string(model.CredentialAgent) }, func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Text("SSH agent identity").Style(s.FontSize(iui.FontBodySize), s.TextColor(iui.Dim), s.Grow(1))
+				iui.Button("Pick from agent", iui.ButtonOptions{Kind: iui.KindNeutral, OnClick: func() { a.openAgentKeyPicker(form) }})
+			})
+			ui.DynamicOn(form.agentComment.Get, func(comment string) {
+				if strings.TrimSpace(comment) != "" {
+					iui.Note(iui.ToneInfo, "Using "+comment)
+				}
+			})
 			iui.TextField(form.agentPublicKey, iui.FieldOptions{Label: "Agent public key (base64 wire blob)"}).Style(s.Width(s.Fill))
 			iui.TextField(form.agentComment, iui.FieldOptions{Label: "Agent comment"}).Style(s.Width(s.Fill))
 		})

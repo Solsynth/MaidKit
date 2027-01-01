@@ -47,6 +47,9 @@ func (a *App) View() {
 		a.credentialDialog()
 		a.filesDialogs()
 		a.projectsDialogs()
+		a.cloudDialogs()
+		a.notificationsDialog()
+		a.authChallengeDialog()
 	})
 }
 
@@ -128,7 +131,8 @@ func (a *App) workspaceTabBar() {
 				a.workspaceTabChip(tab)
 			})
 		})
-		// Right rail: appearance switch and session actions.
+		// Right rail: notifications, appearance switch and session actions.
+		a.notificationBell()
 		ui.Dynamic(func() {
 			dark := a.dark.Get()
 			icon := iui.MoonIcon
@@ -164,6 +168,8 @@ func auxTabInfo(key string) (string, iui.Icon) {
 		return "File manager", iui.FolderIcon
 	case "projects":
 		return "Projects", iui.RocketLaunchIcon
+	case "maidcafe-cloud":
+		return "MaidCafe Cloud", iui.CloudIcon
 	default:
 		return "Settings", iui.SlidersIcon
 	}
@@ -212,6 +218,7 @@ func (a *App) sessionActionsDialog() {
 			{Icon: iui.KeyIcon, Title: "Credentials", OnClick: closeThen(func() { a.openAuxPage("credentials") })},
 			{Icon: iui.RocketLaunchIcon, Title: "Projects", OnClick: closeThen(a.openProjects)},
 			{Icon: iui.FolderIcon, Title: "File manager", OnClick: closeThen(a.openFilesTab)},
+			{Icon: iui.CloudIcon, Title: "MaidCafe Cloud", OnClick: closeThen(func() { a.openAuxPage("maidcafe-cloud") })},
 			{Icon: iui.HistoryIcon, Title: "History", OnClick: closeThen(func() { a.openAuxPage("history") })},
 			{Icon: iui.LockIcon, Title: "Vault", OnClick: closeThen(func() { a.openAuxPage("vault") })},
 			{Icon: iui.SlidersIcon, Title: "Settings", OnClick: closeThen(func() { a.openAuxPage("settings") })},

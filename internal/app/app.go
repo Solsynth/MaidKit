@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +19,7 @@ import (
 
 	"maidkit/assets"
 	"maidkit/internal/agent"
+	"maidkit/internal/cloud"
 	"maidkit/internal/importx"
 	"maidkit/internal/model"
 	"maidkit/internal/serial"
@@ -37,6 +39,17 @@ type Options struct {
 	Store settings.Store
 	// Now is the clock (tests inject one).
 	Now func() time.Time
+	// Secrets overrides the system credential store (tests inject one).
+	Secrets cloud.SecretStore
+	// SolarpassAPI overrides the Solarpass API base URL (tests inject one).
+	SolarpassAPI string
+	// MetoerAPI overrides the Metoer API base URL (tests inject one).
+	MetoerAPI string
+	// CloudHTTP overrides the HTTP client used by cloud requests (tests).
+	CloudHTTP *http.Client
+	// Tailscale opens the embedded Tailscale service; nil uses tsnet
+	// (tests inject an in-memory fake).
+	Tailscale func() (TailscaleService, error)
 }
 
 // App is the window's model: vault session, data lists, navigation and UI
@@ -103,6 +116,9 @@ type App struct {
 
 	// serialOpener opens a serial device for a terminal; tests inject a pipe.
 	serialOpener func(model.SerialConfig) (io.ReadWriteCloser, error)
+
+	// authChallenge holds a pending keyboard-interactive SSH prompt.
+	authChallenge *authChallengeState
 
 	// Settings control signals, lazily created.
 	boolSigs   map[string]*ui.Signal[bool]
@@ -180,6 +196,12 @@ type App struct {
 
 	// Server card metrics connections.
 	metrics map[int64]*serverMetric
+
+	// Solarpass session, MaidCafe Cloud console, Metoer feed and cloud sync.
+	cloud *cloudState
+
+	// Embedded Tailscale node lifecycle, settings state and SSH transport.
+	tailscale *tailscaleState
 }
 
 // New constructs the app and boots its vault if one is remembered.
@@ -298,6 +320,9 @@ func New(opts Options) *App {
 	a.localMCP = newLocalMCP(a)
 	a.agent = newAgentState(a)
 	a.fileManager = newFilesState(a)
+	a.cloud = newCloudState(a, opts)
+	a.authChallenge = newAuthChallengeState()
+	a.tailscale = newTailscaleState(a, opts)
 	a.serialOpener = func(cfg model.SerialConfig) (io.ReadWriteCloser, error) {
 		return serial.Open(cfg)
 	}
@@ -352,9 +377,13 @@ func (a *App) openVault(path string, tryBlank bool) error {
 	if a.vault != nil {
 		a.resetAgent()
 		a.resetFiles()
+		a.authChallengeCancel()
 		a.closeAllSessions()
 		a.resetWorkspace()
 		a.closeAllMetrics()
+		if a.tailscale != nil {
+			a.tailscale.onLock()
+		}
 		_ = a.vault.Close()
 		a.vault = nil
 	}
@@ -456,6 +485,12 @@ func (a *App) afterUnlock() {
 		a.reconnectPreviouslyConnected(a.servers.Peek())
 	}
 	a.startDirectMaidCafePolls(a.servers.Peek())
+	if a.cloud != nil {
+		a.cloud.onUnlock()
+	}
+	if a.tailscale != nil {
+		a.tailscale.onUnlock()
+	}
 	if source := a.pendingImport; source != "" {
 		a.pendingImport = ""
 		servers, _ := a.store.ListServers(a.ctx)
@@ -555,8 +590,15 @@ func (a *App) createVault(name, password string) error {
 
 // Lock closes sessions and forgets the vault data key.
 func (a *App) Lock() {
+	if a.cloud != nil {
+		a.cloud.onLock()
+	}
+	if a.tailscale != nil {
+		a.tailscale.onLock()
+	}
 	a.resetAgent()
 	a.resetFiles()
+	a.authChallengeCancel()
 	a.closeAllSessions()
 	a.resetWorkspace()
 	a.closeAllMetrics()

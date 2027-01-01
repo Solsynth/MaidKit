@@ -33,6 +33,7 @@ const (
 	contentVault          workspaceContentKind = "vault"
 	contentSnippets       workspaceContentKind = "snippets"
 	contentCredentials    workspaceContentKind = "credentials"
+	contentMaidCafeCloud  workspaceContentKind = "maidcafe-cloud"
 )
 
 // workspaceContent is what a pane shows. A terminal keeps its live session
@@ -652,6 +653,8 @@ func auxKeyForKind(kind workspaceContentKind) (string, bool) {
 		return "snippets", true
 	case contentCredentials:
 		return "credentials", true
+	case contentMaidCafeCloud:
+		return "maidcafe-cloud", true
 	}
 	return "", false
 }
@@ -674,6 +677,8 @@ func kindForAuxKey(key string) (workspaceContentKind, bool) {
 		return contentSnippets, true
 	case "credentials":
 		return contentCredentials, true
+	case "maidcafe-cloud":
+		return contentMaidCafeCloud, true
 	}
 	return "", false
 }
@@ -1468,6 +1473,8 @@ func (a *App) workspacePaneContent(tab *workspaceTab, paneID string, content *wo
 		a.snippetsPage()
 	case contentCredentials:
 		a.credentialsPage()
+	case contentMaidCafeCloud:
+		a.maidcafeCloudPage()
 	default:
 		a.paneLauncher(tab, paneID)
 	}
@@ -1611,6 +1618,8 @@ func (a *App) workspaceTabDisplay(tab *workspaceTab) (string, iui.Icon) {
 		return "Snippets", iui.MenuBookIcon
 	case contentCredentials:
 		return "Credentials", iui.KeyIcon
+	case contentMaidCafeCloud:
+		return "MaidCafe Cloud", iui.CloudIcon
 	default:
 		label, icon := auxTabInfo(string(content.Kind))
 		return label, icon
@@ -1724,10 +1733,11 @@ func (e workspaceAction) matches(query string) bool {
 }
 
 type paneLauncherState struct {
-	query     *ui.Signal[string]
-	highlight *ui.Signal[int]
-	lastQuery string
-	entries   []workspaceAction
+	query         *ui.Signal[string]
+	highlight     *ui.Signal[int]
+	lastQuery     string
+	entries       []workspaceAction
+	pointerActive bool
 }
 
 func (a *App) paneLauncherFor(tabID, paneID string) *paneLauncherState {
@@ -1827,6 +1837,9 @@ func (a *App) paneLauncherEntries(tab *workspaceTab, paneID, query string) []wor
 		{"Agent chat", "Assistant", iui.SmartToyIcon, []string{"agent", "chat", "ai"}, func() {
 			a.workspaceMountKind(tab.ID, paneID, contentAgent)
 		}},
+		{"MaidCafe Cloud", "Cloud console", iui.CloudIcon, []string{"cloud", "daemons", "relay"}, func() {
+			a.workspaceMountKind(tab.ID, paneID, contentMaidCafeCloud)
+		}},
 		{"History", "Activity", iui.HistoryIcon, []string{"activity"}, func() {
 			a.workspaceMountKind(tab.ID, paneID, contentHistory)
 		}},
@@ -1882,7 +1895,7 @@ func (a *App) paneLauncher(tab *workspaceTab, paneID string) {
 		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
 		s.Background(p.ContainerLowest), s.Padding(24), s.Gap(16),
 		s.Align(s.Stretch), s.Justify(s.Center),
-	))
+	)).OnPointer(func(ui.PointerEvent) { st.pointerActive = true })
 	outer.Children(func() {
 		inner := ui.Column().Style(s.Of(
 			s.Width(560), s.MaxWidth(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.MinWidth(0), s.Gap(8),
@@ -1968,7 +1981,7 @@ func (a *App) paneLauncher(tab *workspaceTab, paneID string) {
 							}
 						})
 						row.OnHover(func(in bool) {
-							if in && st.highlight.Peek() != i {
+							if in && st.pointerActive && st.highlight.Peek() != i {
 								st.highlight.Set(i)
 							}
 						})

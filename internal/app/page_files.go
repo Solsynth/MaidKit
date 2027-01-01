@@ -26,6 +26,7 @@ func (a *App) filesPage() {
 			Eyebrow:     "FILES",
 			Description: "Browse and edit files on your servers over SFTP. Folders open in place, files open in the text editor, and edits save back to the server.",
 			Actions: func() {
+				iui.Button("Upload", iui.ButtonOptions{Kind: iui.KindNeutral, OnClick: a.filesPromptUpload})
 				iui.Button("New file", iui.ButtonOptions{Kind: iui.KindNeutral, OnClick: a.filesPromptNewFile})
 				iui.Button("New folder", iui.ButtonOptions{Kind: iui.KindNeutral, OnClick: a.filesPromptNewFolder})
 			},
@@ -167,6 +168,12 @@ func (a *App) filesListing(st *filesState) {
 					ui.Text(formatFileModified(entry.Modified)).Style(
 						s.Width(140), s.FontSize(11.5), s.TextColor(iui.Faint), s.NoShrink(true),
 					)
+					if !entry.IsDir {
+						iui.IconButton("Download "+entry.Name, iui.DownloadIcon, iui.ButtonOptions{
+							Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+							OnClick: func() { a.filesPromptDownload(entry) },
+						})
+					}
 					iui.IconButton("Rename "+entry.Name, iui.EditIcon, iui.ButtonOptions{
 						Kind: iui.KindQuiet, Size: iui.SizeXSmall,
 						OnClick: func() { a.filesPromptRename(entry) },
@@ -275,4 +282,5 @@ func (a *App) filesDialogs() {
 			})
 		})
 	})
+	a.filesTransferDialog(st)
 }
