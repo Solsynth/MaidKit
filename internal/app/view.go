@@ -43,6 +43,9 @@ func (a *App) View() {
 		a.createVaultDialog()
 		a.changePasswordDialog()
 		a.sessionActionsDialog()
+		a.agentDialogs()
+		a.snippetDialog()
+		a.credentialDialog()
 	})
 }
 
@@ -83,6 +86,12 @@ func (a *App) workspace() {
 						a.vaultPage()
 					case "settings":
 						a.settingsPage()
+					case "agent":
+						a.agentPage()
+					case "snippets":
+						a.snippetsPage()
+					case "credentials":
+						a.credentialsPage()
 					default:
 						a.dashboardPage()
 					}
@@ -195,6 +204,12 @@ func auxTabInfo(key string) (string, iui.Icon) {
 		return "History", iui.HistoryIcon
 	case "vault":
 		return "Vault", iui.LockIcon
+	case "agent":
+		return "Agent", iui.SmartToyIcon
+	case "snippets":
+		return "Snippets", iui.MenuBookIcon
+	case "credentials":
+		return "Credentials", iui.KeyIcon
 	default:
 		return "Settings", iui.SlidersIcon
 	}
@@ -309,6 +324,9 @@ func (a *App) sessionActionsDialog() {
 			{Icon: iui.TerminalIcon, Title: "Local shell", OnClick: closeThen(a.openLocalTerminal)},
 			{Icon: iui.UploadIcon, Title: "Import connections", OnClick: closeThen(a.importConnections)},
 			{Icon: iui.DownloadIcon, Title: "Export connections", OnClick: closeThen(a.openExportDialog)},
+			{Icon: iui.SmartToyIcon, Title: "Agent chat", OnClick: closeThen(a.openAgentTab)},
+			{Icon: iui.MenuBookIcon, Title: "Snippets", OnClick: closeThen(func() { a.openAuxPage("snippets") })},
+			{Icon: iui.KeyIcon, Title: "Credentials", OnClick: closeThen(func() { a.openAuxPage("credentials") })},
 			{Icon: iui.HistoryIcon, Title: "History", OnClick: closeThen(func() { a.openAuxPage("history") })},
 			{Icon: iui.LockIcon, Title: "Vault", OnClick: closeThen(func() { a.openAuxPage("vault") })},
 			{Icon: iui.SlidersIcon, Title: "Settings", OnClick: closeThen(func() { a.openAuxPage("settings") })},

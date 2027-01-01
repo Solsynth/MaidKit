@@ -6,6 +6,7 @@ replace src.solsynth.dev/islandui/iuf => ../../IUF
 
 require (
 	github.com/google/uuid v1.6.0
+	github.com/pkg/sftp v1.13.10
 	golang.org/x/crypto v0.62.0
 	golang.org/x/net v0.65.0
 	modernc.org/sqlite v1.64.0
@@ -17,6 +18,7 @@ require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/ebitengine/purego v0.11.1 // indirect
 	github.com/go-text/typesetting v0.3.5 // indirect
+	github.com/kr/fs v0.1.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect

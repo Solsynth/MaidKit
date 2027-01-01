@@ -1,0 +1,271 @@
+package app
+
+import (
+	"fmt"
+	"strings"
+
+	"maidkit/internal/model"
+
+	"src.solsynth.dev/islandui/iuf/blueprints/iui"
+	s "src.solsynth.dev/islandui/iuf/style"
+	"src.solsynth.dev/islandui/iuf/ui"
+)
+
+// credentialForm holds the editable fields of the credential dialog.
+type credentialForm struct {
+	id         int64
+	existing   model.CredentialType
+	name       *ui.Signal[string]
+	kind       *ui.Signal[string]
+	password   *ui.Signal[string]
+	privateKey *ui.Signal[string]
+	passphrase *ui.Signal[string]
+	publicKey  *ui.Signal[string]
+	comment    *ui.Signal[string]
+	errorMsg   *ui.Signal[string]
+}
+
+func newCredentialForm(credential *model.Credential) *credentialForm {
+	form := &credentialForm{
+		name:       ui.NewSignal(""),
+		kind:       ui.NewSignal(string(model.CredentialPassword)),
+		password:   ui.NewSignal(""),
+		privateKey: ui.NewSignal(""),
+		passphrase: ui.NewSignal(""),
+		publicKey:  ui.NewSignal(""),
+		comment:    ui.NewSignal(""),
+		errorMsg:   ui.NewSignal(""),
+	}
+	if credential != nil {
+		form.id = credential.ID
+		form.existing = credential.Type
+		form.name.Set(credential.Name)
+		form.kind.Set(string(credential.Type))
+	}
+	return form
+}
+
+func (a *App) credentialsPage() {
+	pageScroll(func() {
+		iui.PageHeader(iui.PageHeaderOptions{
+			Title:       "Credentials",
+			Eyebrow:     "SECURITY",
+			Description: "Named passwords, private keys and SSH-agent identities encrypted inside the vault. Servers can share one credential.",
+			Actions: func() {
+				iui.ButtonPrimary("Add credential", iui.ButtonOptions{OnClick: func() { a.openCredentialEditor(nil) }})
+			},
+		})
+		ui.Dynamic(func() {
+			items := a.credentials.Get()
+			if len(items) == 0 {
+				iui.EmptyState(iui.EmptyStateOptions{
+					Icon:  iui.KeyIcon,
+					Title: "No saved credentials",
+					Body:  "Saving credentials here lets several servers share the same password or key, and lets you rotate it in one place.",
+					Action: func() {
+						iui.ButtonPrimary("Add credential", iui.ButtonOptions{OnClick: func() { a.openCredentialEditor(nil) }})
+					},
+				})
+				return
+			}
+			counts := map[int64]int{}
+			for _, srv := range a.servers.Peek() {
+				if srv.CredentialID != nil {
+					counts[*srv.CredentialID]++
+				}
+			}
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				ui.For(a.credentials, func(c model.Credential) int64 { return c.ID }, func(c model.Credential) {
+					cred := c
+					card := ui.Row().Style(s.Of(
+						pageMotion, s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0)),
+						s.Width(s.Fill), s.Padding(12, 14), s.Gap(12), s.Align(s.Center),
+						s.Radius(iui.RadiusCard), s.Background(iui.CardBg),
+						s.BorderWidth(1), s.BorderColor(iui.LineSoft),
+					))
+					card.Children(func() {
+						iui.KeyIcon.Element(18).Style(s.TextColor(iui.Primary), s.NoShrink(true))
+						col := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3))
+						col.Children(func() {
+							ui.Text(cred.Name).Style(
+								s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent),
+							)
+							ui.Text(credentialTypeLabel(cred.Type)).Style(
+								s.FontSize(11.5), s.TextColor(iui.Faint),
+							)
+						})
+						used := counts[cred.ID]
+						if used > 0 {
+							iui.Chip(formatCount(used, "server"))
+						} else {
+							iui.Chip("unused")
+						}
+						iui.Button("Edit", iui.ButtonOptions{Kind: iui.KindQuiet, Size: iui.SizeXSmall, OnClick: func() { a.openCredentialEditor(&cred) }})
+						iui.Button("Delete", iui.ButtonOptions{Kind: iui.KindQuiet, Size: iui.SizeXSmall, OnClick: func() { a.deleteCredential(cred) }})
+					})
+				})
+			})
+		})
+	})
+}
+
+func credentialTypeLabel(kind model.CredentialType) string {
+	switch kind {
+	case model.CredentialPassword:
+		return "Password"
+	case model.CredentialPrivateKey:
+		return "Private key"
+	case model.CredentialAgent:
+		return "SSH agent"
+	case model.CredentialNone:
+		return "None"
+	default:
+		return string(kind)
+	}
+}
+
+func formatCount(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+func (a *App) openCredentialEditor(credential *model.Credential) {
+	a.credentialForm.Set(newCredentialForm(credential))
+	a.credentialFormOpen.Set(true)
+}
+
+func (a *App) credentialDialog() {
+	iui.Dialog(a.credentialFormOpen, iui.DialogOptions{
+		Title: "Credential", MaxWidth: 560,
+		OnClose: func() {
+			a.credentialFormOpen.Set(false)
+			a.credentialForm.Set(nil)
+		},
+	}, func() {
+		ui.DynamicOn(a.credentialForm.Get, func(form *credentialForm) {
+			if form == nil {
+				return
+			}
+			heading := "New credential"
+			if form.id != 0 {
+				heading = "Edit credential"
+			}
+			ui.Column().Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
+				ui.Text(heading).Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(iui.BaseContent))
+				iui.TextField(form.name, iui.FieldOptions{Label: "Name", Placeholder: "prod-root"}).Style(s.Width(s.Fill))
+				ui.Dynamic(func() {
+					options := []string{"password", "privateKey", "sshAgent"}
+					if form.id != 0 {
+						options = []string{string(form.existing)}
+					}
+					sel := iui.Select(form.kind, options, iui.SelectOptions{Label: "Type"})
+					sel.Style(s.Width(s.Fill))
+					if form.id != 0 {
+						sel.Disabled(true)
+					}
+				})
+				keepHint := ""
+				if form.id != 0 {
+					keepHint = "Leave blank to keep the saved secret"
+				}
+				ui.DynamicOn(form.kind.Get, func(kind string) {
+					switch model.CredentialType(kind) {
+					case model.CredentialPrivateKey:
+						iui.TextArea(form.privateKey, iui.FieldOptions{
+							Label: "Private key", Placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----",
+						}).Style(s.Of(s.Width(s.Fill), s.MinHeight(110)))
+						iui.TextField(form.passphrase, iui.FieldOptions{Label: "Key passphrase", Password: true, Placeholder: keepHint}).Style(s.Width(s.Fill))
+					case model.CredentialAgent:
+						iui.TextField(form.publicKey, iui.FieldOptions{Label: "Agent public key (base64 wire blob)", Placeholder: keepHint}).Style(s.Width(s.Fill))
+						iui.TextField(form.comment, iui.FieldOptions{Label: "Agent comment"}).Style(s.Width(s.Fill))
+					default:
+						iui.TextField(form.password, iui.FieldOptions{Label: "Password", Password: true, Placeholder: keepHint}).Style(s.Width(s.Fill))
+					}
+				})
+				ui.DynamicOn(form.errorMsg.Get, func(message string) {
+					if message != "" {
+						iui.Note(iui.ToneDanger, message)
+					}
+				})
+				dialogActions("Cancel", func() {
+					a.credentialFormOpen.Set(false)
+					a.credentialForm.Set(nil)
+				}, "Save credential", iui.ToneNeutral, a.saveCredential, nil)
+			})
+		})
+	})
+}
+
+func (a *App) saveCredential() {
+	form := a.credentialForm.Peek()
+	if form == nil {
+		return
+	}
+	form.errorMsg.Set("")
+	name := strings.TrimSpace(form.name.Peek())
+	if name == "" {
+		form.errorMsg.Set("A credential needs a name.")
+		return
+	}
+	kind := model.CredentialType(form.kind.Peek())
+	keepSecret := form.id != 0 && kind == form.existing
+	var cred *model.ServerCredential
+	switch kind {
+	case model.CredentialPassword:
+		if pw := form.password.Peek(); pw != "" {
+			c := model.NewPasswordCredential(pw)
+			cred = &c
+		}
+	case model.CredentialPrivateKey:
+		if key := strings.TrimSpace(form.privateKey.Peek()); key != "" {
+			c := model.NewKeyCredential(key, form.passphrase.Peek())
+			cred = &c
+		}
+	case model.CredentialAgent:
+		if pub := strings.TrimSpace(form.publicKey.Peek()); pub != "" {
+			c := model.AgentCredential(pub, strings.TrimSpace(form.comment.Peek()))
+			cred = &c
+		}
+	default:
+		form.errorMsg.Set("Unsupported authentication type.")
+		return
+	}
+	if cred == nil && !keepSecret {
+		form.errorMsg.Set("Enter the credential secret.")
+		return
+	}
+	var err error
+	var saved model.Credential
+	if form.id == 0 {
+		if cred == nil {
+			form.errorMsg.Set("Enter the credential secret.")
+			return
+		}
+		saved, err = a.store.CreateCredential(a.ctx, name, *cred)
+	} else {
+		saved, err = a.store.UpdateCredential(a.ctx, form.id, name, cred)
+	}
+	if err != nil {
+		form.errorMsg.Set(friendlyError(err))
+		return
+	}
+	a.credentialFormOpen.Set(false)
+	a.credentialForm.Set(nil)
+	a.refreshData()
+	a.notify(iui.ToneSuccess, "Saved credential \""+saved.Name+"\"")
+}
+
+func (a *App) deleteCredential(credential model.Credential) {
+	target := credential
+	a.openConfirm("Delete credential?", "\""+target.Name+"\" will be deleted. Servers using it keep working with their own connection details, but lose the shared credential until edited.", "Delete credential", iui.ToneDanger, func() {
+		if err := a.store.DeleteCredential(a.ctx, target.ID); err != nil {
+			a.notify(iui.ToneDanger, friendlyError(err))
+			return
+		}
+		a.confirmOpen.Set(false)
+		a.refreshData()
+		a.notify(iui.ToneSuccess, "Credential \""+target.Name+"\" deleted")
+	})
+}

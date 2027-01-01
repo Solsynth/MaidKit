@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"maidkit/assets"
+	"maidkit/internal/agent"
 	"maidkit/internal/importx"
 	"maidkit/internal/model"
 	"maidkit/internal/settings"
@@ -82,6 +83,13 @@ type App struct {
 	notices     *ui.Signal[[]iui.Notice]
 	noticeSeq   int
 
+	// Agent workspace data and state.
+	agentProviders  *ui.Signal[[]model.AgentProvider]
+	agentSkills     *ui.Signal[[]model.AgentSkill]
+	agentMCPServers *ui.Signal[[]model.MCPServer]
+	agent           *agentState
+	agentClient     *agent.Client
+
 	// Settings control signals, lazily created.
 	boolSigs   map[string]*ui.Signal[bool]
 	stringSigs map[string]*ui.Signal[string]
@@ -131,6 +139,11 @@ type App struct {
 
 	backupOpen  *ui.Signal[bool]
 	backupState *ui.Signal[*backupDialogState]
+
+	snippetFormOpen    *ui.Signal[bool]
+	snippetForm        *ui.Signal[*snippetForm]
+	credentialFormOpen *ui.Signal[bool]
+	credentialForm     *ui.Signal[*credentialForm]
 
 	// Terminal workspace.
 	sessions      *ui.Signal[[]*session]
@@ -189,6 +202,11 @@ func New(opts Options) *App {
 		snippets:    ui.NewSignalFunc[[]model.Snippet](nil, nil),
 		notices:     ui.NewSignalFunc[[]iui.Notice](nil, slices.Equal),
 
+		agentProviders:  ui.NewSignalFunc[[]model.AgentProvider](nil, nil),
+		agentSkills:     ui.NewSignalFunc[[]model.AgentSkill](nil, nil),
+		agentMCPServers: ui.NewSignalFunc[[]model.MCPServer](nil, nil),
+		agentClient:     agent.NewClient(),
+
 		boolSigs:   map[string]*ui.Signal[bool]{},
 		stringSigs: map[string]*ui.Signal[string]{},
 		intSigs:    map[string]*ui.Signal[string]{},
@@ -234,6 +252,11 @@ func New(opts Options) *App {
 		backupOpen:  ui.NewSignal(false),
 		backupState: ui.NewSignal[*backupDialogState](nil),
 
+		snippetFormOpen:    ui.NewSignal(false),
+		snippetForm:        ui.NewSignal[*snippetForm](nil),
+		credentialFormOpen: ui.NewSignal(false),
+		credentialForm:     ui.NewSignal[*credentialForm](nil),
+
 		sessions:      ui.NewSignalFunc[[]*session](nil, sessionsEqual),
 		activeSession: ui.NewSignal(""),
 
@@ -244,6 +267,7 @@ func New(opts Options) *App {
 
 		metrics: map[int64]*serverMetric{},
 	}
+	a.agent = newAgentState(a)
 	// Start in the saved theme mode.
 	if a.prefs.Snapshot().ThemeMode == settings.ThemeDark {
 		a.dark.Set(true)
@@ -293,6 +317,7 @@ func (a *App) bootVault() {
 // openVault opens path, marks it active, and optionally tries a blank password.
 func (a *App) openVault(path string, tryBlank bool) error {
 	if a.vault != nil {
+		a.resetAgent()
 		a.closeAllSessions()
 		a.closeAllMetrics()
 		_ = a.vault.Close()
@@ -493,6 +518,7 @@ func (a *App) createVault(name, password string) error {
 
 // Lock closes sessions and forgets the vault data key.
 func (a *App) Lock() {
+	a.resetAgent()
 	a.closeAllSessions()
 	a.closeAllMetrics()
 	if a.vault != nil {
@@ -544,6 +570,7 @@ func (a *App) refreshData() {
 	a.commands.Set(commands)
 	a.imports.Set(imports)
 	a.snippets.Set(snippets)
+	a.refreshAgent()
 	a.refreshRestoreOffer()
 }
 
