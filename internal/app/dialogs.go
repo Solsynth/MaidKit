@@ -131,6 +131,29 @@ func (a *App) serverFormBody(form *serverForm) {
 				})
 			})
 		})
+		ui.Show(func() bool { return form.connectionType.Get() == string(model.ConnectionMaidCafe) }, func() {
+			ui.Text("MaidCafe daemon").Style(iui.EyebrowStyle)
+			iui.TextField(form.maidCafeURL, iui.FieldOptions{
+				Label: "Daemon endpoint", Placeholder: "http://127.0.0.1:8747 or https://host.example",
+			}).Style(s.Width(s.Fill))
+			ui.Row().Style(s.Gap(12)).Children(func() {
+				ui.Column().Style(s.Grow(1)).Children(func() {
+					iui.TextField(form.maidCafeSecret, iui.FieldOptions{
+						Label: "Terminal secret", Password: true,
+						Placeholder: "Leave blank to keep the stored secret",
+					}).Style(s.Width(s.Fill))
+				})
+				ui.Column().Style(s.Grow(1)).Children(func() {
+					iui.TextField(form.maidCafeDaemonID, iui.FieldOptions{Label: "Cloud daemon ID", Placeholder: "UUID for relayed sessions"}).Style(s.Width(s.Fill))
+				})
+			})
+			ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+				ui.Column().Style(s.Grow(1)).Children(func() {
+					iui.TextField(form.maidCafeUser, iui.FieldOptions{Label: "Run as user", Placeholder: "Daemon account"}).Style(s.Width(s.Fill))
+				})
+				ui.Switch(form.maidCafeViaCloud, "Relay through MaidCafe cloud")
+			})
+		})
 
 		ui.Text("Authentication").Style(iui.EyebrowStyle)
 		iui.Select(form.authType, []string{"password", "privateKey", "sshAgent", "none"},

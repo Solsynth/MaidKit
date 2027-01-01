@@ -300,6 +300,15 @@ type ServerDraft struct {
 	FileManagementInitialPath *string
 	FileManagementFavorites   []string
 	SortOrder                 *int64
+
+	// MaidCafe daemon connection fields. TerminalSecret is only present on
+	// drafts; storage keeps it encrypted.
+	MaidCafeTerminalURL         string
+	MaidCafeDaemonID            string
+	MaidCafeTerminalViaCloud    bool
+	MaidCafeTerminalUser        string
+	MaidCafeTerminalSecret      string
+	ClearMaidCafeTerminalSecret bool
 }
 
 // DraftFromServer converts a stored server into a draft for editing.
@@ -322,7 +331,18 @@ func DraftFromServer(s Server, credentialID *int64) ServerDraft {
 		FileManagementInitialPath: s.FileManagementInitialPath,
 		FileManagementFavorites:   append([]string(nil), s.FileManagementFavorites...),
 		SortOrder:                 s.SortOrder,
+		MaidCafeTerminalURL:       stringValuePtr(s.MaidCafeTerminalURL),
+		MaidCafeDaemonID:          stringValuePtr(s.MaidCafeDaemonID),
+		MaidCafeTerminalViaCloud:  s.MaidCafeTerminalViaCloud,
+		MaidCafeTerminalUser:      stringValuePtr(s.MaidCafeTerminalUser),
 	}
+}
+
+func stringValuePtr(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
 }
 
 // Normalize trims and validates a draft with the same rules as the Flutter
@@ -346,9 +366,13 @@ func (d *ServerDraft) Normalize() error {
 			return errors.New("username is required")
 		}
 	case ConnectionMaidCafe:
-		if d.Host == "" && (d.MaidCafeURL() == "") {
+		d.MaidCafeTerminalURL = strings.TrimSpace(d.MaidCafeTerminalURL)
+		if d.Host == "" && d.MaidCafeTerminalURL == "" {
 			return errors.New("host or MaidCafe URL is required")
 		}
+		d.MaidCafeDaemonID = strings.TrimSpace(d.MaidCafeDaemonID)
+		d.MaidCafeTerminalUser = strings.TrimSpace(d.MaidCafeTerminalUser)
+		d.MaidCafeTerminalSecret = strings.TrimSpace(d.MaidCafeTerminalSecret)
 	case ConnectionSerial:
 		if d.Serial == nil {
 			return errors.New("serial configuration is required")

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"maidkit/internal/agent"
 	"maidkit/internal/importx"
 	"maidkit/internal/model"
+	"maidkit/internal/serial"
 	"maidkit/internal/settings"
 	"maidkit/internal/store"
 	"maidkit/internal/vault"
@@ -98,6 +100,9 @@ type App struct {
 
 	// Deployment projects workspace state and catalog.
 	projects *projectsState
+
+	// serialOpener opens a serial device for a terminal; tests inject a pipe.
+	serialOpener func(model.SerialConfig) (io.ReadWriteCloser, error)
 
 	// Settings control signals, lazily created.
 	boolSigs   map[string]*ui.Signal[bool]
@@ -281,6 +286,9 @@ func New(opts Options) *App {
 	a.localMCP = newLocalMCP(a)
 	a.agent = newAgentState(a)
 	a.fileManager = newFilesState(a)
+	a.serialOpener = func(cfg model.SerialConfig) (io.ReadWriteCloser, error) {
+		return serial.Open(cfg)
+	}
 	// Start in the saved theme mode.
 	if a.prefs.Snapshot().ThemeMode == settings.ThemeDark {
 		a.dark.Set(true)

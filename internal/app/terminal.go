@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"maidkit/internal/maidcafe"
 	"maidkit/internal/model"
 	"maidkit/internal/settings"
 	"maidkit/internal/sshx"
@@ -33,11 +34,13 @@ type session struct {
 	findQuery    *ui.Signal[string]
 	searchStatus *ui.Signal[terminal.SearchStatus]
 
-	term     *terminal.Terminal
-	conn     *sshx.Conn
-	shell    *sshx.Shell
-	credPwd  string // account password, for sudo autofill
-	tmuxName string // tmux session backing this SSH terminal, when enabled
+	term       *terminal.Terminal
+	conn       *sshx.Conn
+	shell      *sshx.Shell
+	serial     io.ReadWriteCloser
+	daemonConn *maidcafe.TerminalConn
+	credPwd    string // account password, for sudo autofill
+	tmuxName   string // tmux session backing this SSH terminal, when enabled
 }
 
 func newSession(id, title string) *session {
@@ -107,6 +110,12 @@ func (a *App) closeSession(id string) {
 	if sess.shell != nil {
 		_ = sess.shell.Close()
 	}
+	if sess.serial != nil {
+		_ = sess.serial.Close()
+	}
+	if sess.daemonConn != nil {
+		_ = sess.daemonConn.Close()
+	}
 	if sess.conn != nil {
 		_ = sess.conn.Close()
 	}
@@ -137,6 +146,12 @@ func (a *App) closeAllSessions() {
 		}
 		if sess.shell != nil {
 			_ = sess.shell.Close()
+		}
+		if sess.serial != nil {
+			_ = sess.serial.Close()
+		}
+		if sess.daemonConn != nil {
+			_ = sess.daemonConn.Close()
 		}
 		if sess.conn != nil {
 			_ = sess.conn.Close()
@@ -178,6 +193,14 @@ func (a *App) connectServer(server model.Server) {
 // connectServerWithTmux opens a server terminal, reattaching the named tmux
 // session when both tmux and the session are active.
 func (a *App) connectServerWithTmux(server model.Server, tmuxName string) {
+	if server.ConnectionType == model.ConnectionSerial {
+		a.connectSerial(server)
+		return
+	}
+	if server.ConnectionType == model.ConnectionMaidCafe {
+		a.connectMaidCafeTerminal(server)
+		return
+	}
 	a.closeFindForServer(server.ID)
 	sess := newSession(a.newSessionID(), server.Name)
 	id := server.ID
@@ -215,9 +238,6 @@ func (a *App) connectServerWithTmux(server model.Server, tmuxName string) {
 		for k, v := range server.Environment {
 			env[k] = v
 		}
-		if a.prefs.Snapshot().BrandingEnvironment {
-			env["TERM_PROGRAM"] = "MaidKit"
-		}
 		var shell *sshx.Shell
 		if sess.tmuxName != "" {
 			shell, err = conn.OpenShellCommand(ctx, 120, 36, env,
@@ -243,6 +263,13 @@ func (a *App) connectServerWithTmux(server model.Server, tmuxName string) {
 		if cred.Type == model.CredentialPassword && cred.Password != nil {
 			password = *cred.Password
 		}
+		brandCommand := ""
+		if a.prefs.Snapshot().BrandingEnvironment && sess.tmuxName == "" {
+			probeCtx, probeCancel := context.WithTimeout(ctx, 2*time.Second)
+			probeOut, _ := conn.Run(probeCtx, remoteShellProbe)
+			probeCancel()
+			brandCommand = terminalBrandingCommand(parseRemoteShellProbe(probeOut))
+		}
 		a.post(func() {
 			if a.sessionByID(sess.ID) == nil {
 				// Closed while connecting.
@@ -260,6 +287,7 @@ func (a *App) connectServerWithTmux(server model.Server, tmuxName string) {
 				return
 			}
 			a.finishSessionSetup(sess, term, shell, conn)
+			a.writeSessionStartup(sess, server, brandCommand)
 			_ = a.store.MarkConnected(a.ctx, server.ID)
 			_, _ = a.store.AddHistory(a.ctx, model.HistoryEntry{
 				Kind: model.HistoryConnection, ServerID: &server.ID,
@@ -272,6 +300,53 @@ func (a *App) connectServerWithTmux(server model.Server, tmuxName string) {
 }
 
 func (a *App) closeFindForServer(id int64) {}
+
+// connectSerial opens a serial console terminal for a serial server row.
+func (a *App) connectSerial(server model.Server) {
+	sess := newSession(a.newSessionID(), server.Name)
+	id := server.ID
+	sess.ServerID = &id
+	sess.ServerName = server.Name
+	a.addSession(sess)
+	cfg := model.DefaultSerialConfig()
+	if server.Serial != nil {
+		cfg = *server.Serial
+	}
+	go func() {
+		opener := a.serialOpener
+		if opener == nil {
+			a.post(func() { a.failSession(sess, fmt.Errorf("serial support is unavailable")) })
+			return
+		}
+		port, err := opener(cfg)
+		if err != nil {
+			a.post(func() { a.failSession(sess, err) })
+			return
+		}
+		a.post(func() {
+			if a.sessionByID(sess.ID) == nil {
+				_ = port.Close()
+				return
+			}
+			sess.serial = port
+			opts := a.terminalOptions(sess, port)
+			term, err := terminal.New(opts)
+			if err != nil {
+				_ = port.Close()
+				a.failSession(sess, err)
+				return
+			}
+			a.finishSessionSetup(sess, term, nil, nil)
+			_ = a.store.MarkConnected(a.ctx, server.ID)
+			_, _ = a.store.AddHistory(a.ctx, model.HistoryEntry{
+				Kind: model.HistoryConnection, ServerID: &server.ID,
+				ServerName: server.Name, Title: "Connected",
+				Detail: cfg.Device, Success: true,
+			})
+			a.post(func() { a.refreshHistory() })
+		})
+	}()
+}
 
 func (a *App) finishSessionSetup(sess *session, term *terminal.Terminal, shell *sshx.Shell, conn *sshx.Conn) {
 	sess.term = term
@@ -374,9 +449,6 @@ func (a *App) terminalOptions(sess *session, conn io.ReadWriteCloser) terminal.O
 	if cfg.KeywordHighlight {
 		opts.Highlights = keywordHighlights()
 	}
-	if cfg.BrandingEnvironment {
-		opts.Env = append(opts.Env, "TERM_PROGRAM=MaidKit")
-	}
 	if cfg.SudoAutofill && sess.credPwd != "" {
 		password := sess.credPwd
 		opts.OnKey = func(mods ui.Modifiers, key ui.Key) bool {
@@ -463,15 +535,17 @@ func argb(v uint32) s.Color {
 	return s.RGBA(r, g, b, float32(a)/255)
 }
 
+// keywordRules mirrors Flutter's terminal_keyword_highlight.dart: MobaXterm
+// style word-anchored tints for errors, warnings, successes, URLs and IPs.
 var keywordRules = []struct {
 	pattern *regexp.Regexp
 	color   uint32
 }{
-	{regexp.MustCompile(`(?i)\b(error|fatal|panic|exception|failed|failure)\b`), 0x44FF5252},
-	{regexp.MustCompile(`(?i)\b(warn|warning)\b`), 0x44FFD740},
-	{regexp.MustCompile(`(?i)\b(ok|success|successfully|done|passed)\b`), 0x4425C26E},
-	{regexp.MustCompile(`(?i)\bhttps?://[^\s"'<>]+`), 0x444DFFFF},
-	{regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`), 0x44E040FB},
+	{regexp.MustCompile(`(?i)\b(error|failed?|failure|denied|refused|invalid|corrupt|permission denied|segment fault|does not exist|bad|wrong)\b`), 0x44FF5252},
+	{regexp.MustCompile(`(?i)\b(warn|warning|cannot|unexpected|timeout|out of memory|low disk|discarded|not found)\b`), 0x44FFD740},
+	{regexp.MustCompile(`(?i)\b(success|succeeded|ok|pass|accepted|connected|enabled)\b`), 0x4425C26E},
+	{regexp.MustCompile(`(?i)\bhttps?://[^\s<>)\]}]+`), 0x444DFFFF},
+	{regexp.MustCompile(`(?i)\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b|\b(?:[A-Fa-f0-9]{1,4}:){2,7}[A-Fa-f0-9]{1,4}\b`), 0x44E040FB},
 }
 
 func keywordHighlights() []terminal.HighlightRule {

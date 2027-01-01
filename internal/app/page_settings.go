@@ -440,5 +440,10 @@ func (a *App) settingsAbout() {
 		a.boolRow(settings.KeyUpdateChecksEnabled, "Check for updates", "Look for new releases when the app starts."),
 		a.selectRow(settings.KeyUpdateChannel, "Update channel", "Which release channel to follow.",
 			[]string{"stable", "beta", "nightly"}, []string{"Stable", "Beta", "Nightly"}),
+		func() {
+			settingRow("Check now", "Query the distribution feed for a newer release.", func() {
+				a.outlinedActionButton("Check for updates", iui.SyncIcon, a.checkForUpdates)
+			})
+		},
 	)
 }

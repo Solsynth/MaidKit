@@ -53,40 +53,51 @@ type serverForm struct {
 	serialStop   *ui.Signal[string]
 	serialFlow   *ui.Signal[string]
 
+	maidCafeURL      *ui.Signal[string]
+	maidCafeSecret   *ui.Signal[string]
+	maidCafeDaemonID *ui.Signal[string]
+	maidCafeUser     *ui.Signal[string]
+	maidCafeViaCloud *ui.Signal[bool]
+
 	formError *ui.Signal[string]
 }
 
 func newServerForm(server *model.Server) *serverForm {
 	f := &serverForm{
-		connectionType: ui.NewSignal("ssh"),
-		name:           ui.NewSignal(""),
-		host:           ui.NewSignal(""),
-		port:           ui.NewSignal("22"),
-		username:       ui.NewSignal(""),
-		authType:       ui.NewSignal("password"),
-		password:       ui.NewSignal(""),
-		privateKey:     ui.NewSignal(""),
-		passphrase:     ui.NewSignal(""),
-		agentPublicKey: ui.NewSignal(""),
-		agentComment:   ui.NewSignal(""),
-		proxyType:      ui.NewSignal("none"),
-		proxyHost:      ui.NewSignal(""),
-		proxyPort:      ui.NewSignal("1080"),
-		proxyUsername:  ui.NewSignal(""),
-		proxyPassword:  ui.NewSignal(""),
-		tags:           ui.NewSignal(""),
-		environment:    ui.NewSignal(""),
-		initialPath:    ui.NewSignal(""),
-		favorites:      ui.NewSignal(""),
-		collectStats:   ui.NewSignal(true),
-		collectSystem:  ui.NewSignal(true),
-		serialDevice:   ui.NewSignal(""),
-		serialBaud:     ui.NewSignal("115200"),
-		serialParity:   ui.NewSignal("none"),
-		serialBits:     ui.NewSignal("8"),
-		serialStop:     ui.NewSignal("1"),
-		serialFlow:     ui.NewSignal("none"),
-		formError:      ui.NewSignal(""),
+		connectionType:   ui.NewSignal("ssh"),
+		name:             ui.NewSignal(""),
+		host:             ui.NewSignal(""),
+		port:             ui.NewSignal("22"),
+		username:         ui.NewSignal(""),
+		authType:         ui.NewSignal("password"),
+		password:         ui.NewSignal(""),
+		privateKey:       ui.NewSignal(""),
+		passphrase:       ui.NewSignal(""),
+		agentPublicKey:   ui.NewSignal(""),
+		agentComment:     ui.NewSignal(""),
+		proxyType:        ui.NewSignal("none"),
+		proxyHost:        ui.NewSignal(""),
+		proxyPort:        ui.NewSignal("1080"),
+		proxyUsername:    ui.NewSignal(""),
+		proxyPassword:    ui.NewSignal(""),
+		tags:             ui.NewSignal(""),
+		environment:      ui.NewSignal(""),
+		initialPath:      ui.NewSignal(""),
+		favorites:        ui.NewSignal(""),
+		collectStats:     ui.NewSignal(true),
+		collectSystem:    ui.NewSignal(true),
+		serialDevice:     ui.NewSignal(""),
+		serialBaud:       ui.NewSignal("115200"),
+		serialParity:     ui.NewSignal("none"),
+		serialBits:       ui.NewSignal("8"),
+		serialStop:       ui.NewSignal("1"),
+		serialFlow:       ui.NewSignal("none"),
+		maidCafeURL:      ui.NewSignal(""),
+		maidCafeSecret:   ui.NewSignal(""),
+		maidCafeDaemonID: ui.NewSignal(""),
+		maidCafeUser:     ui.NewSignal(""),
+		maidCafeViaCloud: ui.NewSignal(false),
+		formError:        ui.NewSignal(""),
 	}
 	if server != nil {
 		f.id = server.ID
@@ -120,6 +131,16 @@ func newServerForm(server *model.Server) *serverForm {
 			f.serialStop.Set(strconv.Itoa(server.Serial.StopBits))
 			f.serialFlow.Set(string(server.Serial.FlowControl))
 		}
+		if server.MaidCafeTerminalURL != nil {
+			f.maidCafeURL.Set(*server.MaidCafeTerminalURL)
+		}
+		if server.MaidCafeDaemonID != nil {
+			f.maidCafeDaemonID.Set(*server.MaidCafeDaemonID)
+		}
+		if server.MaidCafeTerminalUser != nil {
+			f.maidCafeUser.Set(*server.MaidCafeTerminalUser)
+		}
+		f.maidCafeViaCloud.Set(server.MaidCafeTerminalViaCloud)
 	}
 	return f
 }
@@ -217,6 +238,13 @@ func (a *App) saveServerForm() {
 		Environment:    decodeEnvLines(form.environment.Peek()),
 		CollectStats:   form.collectStats.Peek(),
 		CollectSystem:  form.collectSystem.Peek(),
+	}
+	if connType == model.ConnectionMaidCafe {
+		draft.MaidCafeTerminalURL = strings.TrimSpace(form.maidCafeURL.Peek())
+		draft.MaidCafeTerminalSecret = form.maidCafeSecret.Peek()
+		draft.MaidCafeDaemonID = strings.TrimSpace(form.maidCafeDaemonID.Peek())
+		draft.MaidCafeTerminalUser = strings.TrimSpace(form.maidCafeUser.Peek())
+		draft.MaidCafeTerminalViaCloud = form.maidCafeViaCloud.Peek()
 	}
 	if p := strings.TrimSpace(form.initialPath.Peek()); p != "" {
 		draft.FileManagementInitialPath = &p

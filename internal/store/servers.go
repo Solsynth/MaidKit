@@ -66,6 +66,10 @@ func (s *Store) CreateServer(ctx context.Context, draft model.ServerDraft) (mode
 	if err != nil {
 		return model.Server{}, err
 	}
+	terminalSecret, err := s.sealMaidCafeTerminalSecret(draft.MaidCafeTerminalSecret, draft.ClearMaidCafeTerminalSecret, nil, nil, "")
+	if err != nil {
+		return model.Server{}, err
+	}
 	sortOrder, err := s.nextSortOrder(ctx)
 	if err != nil {
 		return model.Server{}, err
@@ -85,8 +89,10 @@ func (s *Store) CreateServer(ctx context.Context, draft model.ServerDraft) (mode
 		 proxy_username, encrypted_proxy_password, proxy_password_nonce,
 		 jump_host_server_id, environment, initial_snippets, tags, connection_type,
 		 serial_config, sort_order, file_management_initial_path,
-		 file_management_favorites)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 file_management_favorites, maid_cafe_terminal_url,
+		 encrypted_maid_cafe_terminal_secret, maid_cafe_terminal_secret_nonce,
+		 maid_cafe_daemon_id, maid_cafe_terminal_via_cloud, maid_cafe_terminal_user)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		draft.Name, draft.Host, draft.Port, draft.Username, syncID, nowUnix, nowUnix,
 		sqlutil.NullInt(credentialID), nil, nil, nil,
 		sqlutil.BoolInt(draft.CollectStats), sqlutil.BoolInt(draft.CollectSystem),
@@ -97,7 +103,10 @@ func (s *Store) CreateServer(ctx context.Context, draft model.ServerDraft) (mode
 		model.EncodeStringList(draft.Tags), string(draft.ConnectionType),
 		model.EncodeSerial(draft.Serial), sortArg,
 		sqlutil.NullString(draft.FileManagementInitialPath),
-		model.EncodeStringList(draft.FileManagementFavorites))
+		model.EncodeStringList(draft.FileManagementFavorites),
+		nullEmptyString(draft.MaidCafeTerminalURL), sqlutil.NullString(terminalSecret.bytes),
+		sqlutil.NullString(terminalSecret.nonce), nullEmptyString(draft.MaidCafeDaemonID),
+		sqlutil.BoolInt(draft.MaidCafeTerminalViaCloud), nullEmptyString(draft.MaidCafeTerminalUser))
 	if err != nil {
 		return model.Server{}, err
 	}
@@ -147,6 +156,17 @@ func (s *Store) UpdateServer(ctx context.Context, id int64, draft model.ServerDr
 	} else if existing.Proxy == nil || existing.Proxy.Type == model.ProxyNone {
 		proxyBytes, proxyNonce = nil, nil
 	}
+	terminalSecret, err := s.sealMaidCafeTerminalSecret(
+		draft.MaidCafeTerminalSecret, draft.ClearMaidCafeTerminalSecret,
+		existing.EncryptedMaidCafeTerminalSecret, existing.MaidCafeTerminalSecretNonce,
+		"maidcafe-terminal-secret",
+	)
+	if err != nil {
+		return model.Server{}, err
+	}
+	terminalURL := nullEmptyString(draft.MaidCafeTerminalURL)
+	daemonID := nullEmptyString(draft.MaidCafeDaemonID)
+	terminalUser := nullEmptyString(draft.MaidCafeTerminalUser)
 	_, err = s.DB().ExecContext(ctx, `UPDATE servers SET
 		name = ?, host = ?, port = ?, username = ?, updated_at = ?,
 		credential_id = ?, collect_stats = ?, collect_system_info = ?,
@@ -154,7 +174,10 @@ func (s *Store) UpdateServer(ctx context.Context, id int64, draft model.ServerDr
 		encrypted_proxy_password = ?, proxy_password_nonce = ?,
 		jump_host_server_id = ?, environment = ?, initial_snippets = ?, tags = ?,
 		connection_type = ?, serial_config = ?, sort_order = ?,
-		file_management_initial_path = ?, file_management_favorites = ?
+		file_management_initial_path = ?, file_management_favorites = ?,
+		maid_cafe_terminal_url = ?, encrypted_maid_cafe_terminal_secret = ?,
+		maid_cafe_terminal_secret_nonce = ?, maid_cafe_daemon_id = ?,
+		maid_cafe_terminal_via_cloud = ?, maid_cafe_terminal_user = ?
 		WHERE id = ?`,
 		draft.Name, draft.Host, draft.Port, draft.Username, now.Unix(),
 		sqlutil.NullInt(credentialID), sqlutil.BoolInt(draft.CollectStats),
@@ -166,7 +189,10 @@ func (s *Store) UpdateServer(ctx context.Context, id int64, draft model.ServerDr
 		model.EncodeStringList(draft.Tags), string(draft.ConnectionType),
 		model.EncodeSerial(draft.Serial), existing.SortOrder,
 		sqlutil.NullString(draft.FileManagementInitialPath),
-		model.EncodeStringList(draft.FileManagementFavorites), id)
+		model.EncodeStringList(draft.FileManagementFavorites),
+		terminalURL, sqlutil.NullString(terminalSecret.bytes),
+		sqlutil.NullString(terminalSecret.nonce), daemonID,
+		sqlutil.BoolInt(draft.MaidCafeTerminalViaCloud), terminalUser, id)
 	if err != nil {
 		return model.Server{}, err
 	}
@@ -342,6 +368,50 @@ func (s *Store) CreateImportedServers(ctx context.Context, items []ImportServer)
 		out = append(out, server)
 	}
 	return out, nil
+}
+
+func (s *Store) sealMaidCafeTerminalSecret(secret string, clear bool, existingBytes, existingNonce *string, context string) (struct{ bytes, nonce *string }, error) {
+	var out struct{ bytes, nonce *string }
+	if context == "" {
+		context = "maidcafe-terminal-secret"
+	}
+	if clear {
+		return out, nil
+	}
+	secret = strings.TrimSpace(secret)
+	if secret == "" {
+		out.bytes, out.nonce = existingBytes, existingNonce
+		return out, nil
+	}
+	sealed, err := s.vault.Encrypt(secret, context)
+	if err != nil {
+		return out, err
+	}
+	out.bytes, out.nonce = &sealed.Bytes, &sealed.Nonce
+	return out, nil
+}
+
+// SetMaidCafeMetricsSecret stores or clears the daemon metrics secret.
+func (s *Store) SetMaidCafeMetricsSecret(ctx context.Context, serverID int64, secret string) error {
+	var bytes, nonce any
+	if strings.TrimSpace(secret) != "" {
+		sealed, err := s.vault.Encrypt(strings.TrimSpace(secret), "maidcafe-metrics-secret")
+		if err != nil {
+			return err
+		}
+		bytes, nonce = sealed.Bytes, sealed.Nonce
+	}
+	_, err := s.DB().ExecContext(ctx, `UPDATE servers SET
+		encrypted_maid_cafe_metrics_secret = ?, maid_cafe_metrics_secret_nonce = ?,
+		updated_at = ? WHERE id = ?`, bytes, nonce, s.now().Unix(), serverID)
+	return err
+}
+
+func nullEmptyString(v string) any {
+	if strings.TrimSpace(v) == "" {
+		return nil
+	}
+	return strings.TrimSpace(v)
 }
 
 func (s *Store) encryptProxy(draft model.ServerDraft) (struct{ bytes, nonce *string }, error) {
