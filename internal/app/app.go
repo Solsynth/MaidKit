@@ -137,6 +137,12 @@ type App struct {
 	activeSession *ui.Signal[string]
 	sessionSeq    int
 
+	// Server detail workspace tabs.
+	detailTabs         *ui.Signal[[]int64]
+	activeDetailServer *ui.Signal[int64]
+	detailTab          map[int64]*ui.Signal[string]
+	detailStates       map[int64]*serverDetailState
+
 	// Server card metrics connections.
 	metrics map[int64]*serverMetric
 }
@@ -230,6 +236,11 @@ func New(opts Options) *App {
 
 		sessions:      ui.NewSignalFunc[[]*session](nil, sessionsEqual),
 		activeSession: ui.NewSignal(""),
+
+		detailTabs:         ui.NewSignalFunc[[]int64](nil, slices.Equal),
+		activeDetailServer: ui.NewSignal(int64(0)),
+		detailTab:          map[int64]*ui.Signal[string]{},
+		detailStates:       map[int64]*serverDetailState{},
 
 		metrics: map[int64]*serverMetric{},
 	}
@@ -382,6 +393,7 @@ func (a *App) afterUnlock() {
 	} else if a.prefs.Snapshot().ConnectOnStartup {
 		a.reconnectPreviouslyConnected(a.servers.Peek())
 	}
+	a.startDirectMaidCafePolls(a.servers.Peek())
 	if source := a.pendingImport; source != "" {
 		a.pendingImport = ""
 		servers, _ := a.store.ListServers(a.ctx)
@@ -496,6 +508,8 @@ func (a *App) Lock() {
 	a.gateError.Set("")
 	a.page.Set("dashboard")
 	a.auxTabs.Set(nil)
+	a.detailTabs.Set(nil)
+	a.activeDetailServer.Set(0)
 	a.restoreOffer.Set(0)
 	a.clearData()
 }

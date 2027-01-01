@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"src.solsynth.dev/islandui/iuf/blueprints/iui"
 	s "src.solsynth.dev/islandui/iuf/style"
 	"src.solsynth.dev/islandui/iuf/ui"
@@ -54,8 +55,9 @@ func (a *App) statusNotices() {
 func (a *App) workspace() {
 	p := a.colors
 	ui.Column().Style(s.Of(
+		pageMotion, s.Enter(s.Opacity(0), s.Scale(0.99)), s.Exit(s.Opacity(0)),
 		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
-		s.Background(p.ContainerLow), s.TextColor(p.OnSurface), s.Font(uiFontSans),
+		s.Background(p.ContainerLowest), s.TextColor(p.OnSurface), s.Font(uiFontSans),
 	)).Children(func() {
 		a.titleBar()
 		a.workspaceTabBar()
@@ -71,6 +73,8 @@ func (a *App) workspace() {
 				))
 				pageBox.Children(func() {
 					switch page {
+					case "detail":
+						a.serverDetailPage()
 					case "terminal":
 						a.terminalPage()
 					case "history":
@@ -132,6 +136,20 @@ func (a *App) workspaceTabBar() {
 			a.tabChip("Dashboard", iui.DashboardCustomizeIcon, dashboardActive, nil, func() {
 				a.page.Set("dashboard")
 			}, nil)
+			ui.For(a.detailTabs, func(id int64) string { return fmt.Sprintf("detail-%d", id) }, func(id int64) {
+				serverID := id
+				label := "Server"
+				if srv, ok := a.serverByID(serverID); ok {
+					label = srv.Name
+				}
+				active := func() bool {
+					return a.page.Get() == "detail" && a.activeDetailServer.Get() == serverID
+				}
+				a.tabChip(label, iui.DnsIcon, active, nil, func() {
+					a.activeDetailServer.Set(serverID)
+					a.page.Set("detail")
+				}, func() { a.closeDetailTab(serverID) })
+			})
 			ui.For(a.sessions, func(sess *session) string { return sess.ID }, func(sess *session) {
 				s := sess
 				active := func() bool {
@@ -187,7 +205,9 @@ func auxTabInfo(key string) (string, iui.Icon) {
 func (a *App) tabChip(label string, icon iui.Icon, active func() bool, labelSig *ui.Signal[string], onClick, onClose func()) {
 	p := a.colors
 	tab := ui.ButtonBase().Label(label).Style(s.Of(
-		controlMotion,
+		tabMotion,
+		s.Enter(s.Opacity(0), s.Scale(0.92), s.Y(-2)),
+		s.Exit(s.Opacity(0), s.Scale(0.92)),
 		s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6),
 		s.Height(32), s.NoShrink(true), s.Padding(0, 12), s.Radius(iui.RadiusControl),
 		s.Font(uiFontSans), s.FontSize(13), s.LineHeight(1.2),
@@ -302,11 +322,13 @@ func (a *App) sessionActionsDialog() {
 func (a *App) gate() {
 	p := a.colors
 	ui.Column().Style(s.Of(
+		pageMotion, s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)),
 		s.Width(s.Fill), s.Height(s.Fill), s.Background(p.ContainerLow),
 		s.TextColor(p.OnSurface), s.Font(uiFontSans),
 		s.Align(s.Center), s.Justify(s.Center), s.Padding(24),
 	)).Children(func() {
 		ui.Column().Style(s.Of(
+			cardEnterMotion, s.Enter(s.Opacity(0), s.Y(12), s.Scale(0.97)), s.Exit(s.Opacity(0), s.Scale(0.98)),
 			s.Width(420), s.MaxWidth(s.Fill), s.Gap(16), s.Padding(28),
 			s.Radius(iui.RadiusCard), s.Background(p.Container),
 			s.BorderWidth(1), s.BorderColor(p.OutlineVariant),

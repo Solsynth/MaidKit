@@ -309,7 +309,10 @@ func (a *App) toggleTag(tag string) {
 
 func (a *App) dashboardSearch() {
 	ui.Show(a.searchOpen, func() {
-		ui.Box().Style(s.Of(s.Width(s.Fill), s.Padding(12, 24, 0, 24))).Children(func() {
+		ui.Box().Style(s.Of(
+			panelRevealMotion, s.Enter(s.Opacity(0), s.Y(-6)), s.Exit(s.Opacity(0), s.Y(-6)),
+			s.Width(s.Fill), s.Padding(12, 24, 0, 24),
+		)).Children(func() {
 			iui.SearchField(a.serverQuery, iui.SearchOptions{
 				Placeholder: "Search servers by name, address, or tag",
 				Size:        iui.SizeSmall,
@@ -386,8 +389,7 @@ func (a *App) serverCard(srv model.Server, compact bool) {
 		if a.arranging.Peek() {
 			return
 		}
-		copy := srv
-		a.openServerEditor(&copy)
+		a.openServerDetail(srv)
 	})
 	card.DragFrom(func() any {
 		if a.arranging.Peek() {
@@ -402,12 +404,13 @@ func (a *App) serverCard(srv model.Server, compact bool) {
 		a.moveServerBefore(id, srv.ID)
 	})
 	card.ContextMenu(func(menu *ui.Menu) {
+		menu.Item("Open details").OnClick(func() { a.openServerDetail(srv) })
+		menu.Item("New terminal").OnClick(func() { a.connectServer(srv) })
+		menu.Item("Refresh statistics").OnClick(func() { a.refreshMetrics(srv) })
 		menu.Item("Edit server").OnClick(func() {
 			copy := srv
 			a.openServerEditor(&copy)
 		})
-		menu.Item("Refresh statistics").OnClick(func() { a.refreshMetrics(srv) })
-		menu.Item("New terminal").OnClick(func() { a.connectServer(srv) })
 		menu.Separator()
 		menu.Item("Delete server").OnClick(func() { a.deleteServer(srv) })
 	})
@@ -468,7 +471,7 @@ func (a *App) serverCardHeader(srv model.Server, m *serverMetric, compact bool) 
 							s.Font(uiFontSans), s.FontSize(16), s.FontWeight(s.Semibold),
 							s.LineHeight(1.3), s.TextColor(p.OnSurface),
 							s.NoWrap(true), s.Overflow(s.Clip), s.MinWidth(0),
-						)).Style(s.Grow(1))
+						))
 						if info != nil && info.System != "" {
 							infoIcon := ui.Row().Style(s.Of(s.NoShrink(true), s.Align(s.Center)))
 							infoIcon.Children(func() {
@@ -477,6 +480,7 @@ func (a *App) serverCardHeader(srv model.Server, m *serverMetric, compact bool) 
 							infoIcon.Tooltip(info.System)
 						}
 						if arranging {
+							ui.Box().Style(s.Grow(1))
 							iui.DragIndicatorIcon.Element(18).Style(s.Of(
 								s.NoShrink(true), s.TextColor(p.OnSurfaceVariant),
 							))
@@ -486,7 +490,7 @@ func (a *App) serverCardHeader(srv model.Server, m *serverMetric, compact bool) 
 						return
 					}
 					ui.Text(srv.AddressLabel(hide)).Style(s.Of(
-						s.Font(uiFontMono), s.FontSize(11.5), s.LineHeight(1.4),
+						s.Font(uiFontSans), s.FontSize(12), s.LineHeight(1.35),
 						s.TextColor(p.OnSurfaceVariant), s.NoWrap(true), s.Overflow(s.Clip),
 					))
 					if len(srv.Tags) > 0 {
@@ -497,7 +501,8 @@ func (a *App) serverCardHeader(srv model.Server, m *serverMetric, compact bool) 
 									break
 								}
 								tagChip := ui.Box().Style(s.Of(
-									s.Padding(2, 6), s.Radius(iui.RadiusMark), s.Background(p.ContainerHigh),
+									s.Padding(2, 7), s.Radius(iui.RadiusCapsule),
+									s.Background(p.ContainerHighest.Alpha(0.75)),
 								))
 								tagChip.Children(func() {
 									ui.Text(tag).Style(s.Of(
@@ -507,7 +512,10 @@ func (a *App) serverCardHeader(srv model.Server, m *serverMetric, compact bool) 
 								})
 							}
 							if len(srv.Tags) > 3 {
-								extra := ui.Box().Style(s.Of(s.Padding(2, 6), s.Radius(iui.RadiusMark), s.Background(p.ContainerHigh)))
+								extra := ui.Box().Style(s.Of(
+									s.Padding(2, 7), s.Radius(iui.RadiusCapsule),
+									s.Background(p.ContainerHighest.Alpha(0.75)),
+								))
 								extra.Children(func() {
 									ui.Text(fmt.Sprintf("+%d", len(srv.Tags)-3)).Style(s.Of(
 										s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
@@ -517,6 +525,9 @@ func (a *App) serverCardHeader(srv model.Server, m *serverMetric, compact bool) 
 						})
 					}
 				})
+				if info != nil && info.Stats != nil && info.Stats.Health != nil {
+					a.serverHealthChip(info.Stats.Health, compact)
+				}
 			})
 		})
 	})
@@ -547,7 +558,7 @@ func (a *App) serverCardBody(srv model.Server, m *serverMetric, compact bool) {
 	case !metricsEnabled:
 		message(iui.VisibilityOffIcon, "Metrics are turned off in Settings › Connections, so nothing is collected from this server.")
 		return
-	case !isSSH:
+	case !isSSH && (info == nil || info.Stats == nil):
 		if srv.ConnectionType == model.ConnectionSerial {
 			message(iui.InsightsIcon, "Serial console")
 		} else {
@@ -560,13 +571,13 @@ func (a *App) serverCardBody(srv model.Server, m *serverMetric, compact bool) {
 	case connecting:
 		message(iui.HourglassTopIcon, "Establishing SSH session…")
 		return
-	case failed:
+	case failed && (info == nil || info.Stats == nil):
 		if detail == "" {
 			detail = "Connect to view load, memory, and uptime."
 		}
 		message(iui.InsightsIcon, detail)
 		return
-	case !connected:
+	case !connected && (info == nil || info.Stats == nil):
 		message(iui.InsightsIcon, "Connect to view load, memory, and uptime.")
 		return
 	}
@@ -681,10 +692,12 @@ func (a *App) serverCardFooter(srv model.Server, m *serverMetric, compact bool) 
 	footer.Children(func() {
 		ui.Dynamic(func() {
 			status := m.status.Get()
+			sshConnected := m.sshConnected.Get()
 			info := m.info.Get()
-			connected := status == "connected"
-			connecting := status == "connecting"
-			failed := status == "failed"
+			statsFromDaemon := info != nil && info.FromDaemon
+			connected := status == "connected" || statsFromDaemon
+			connecting := status == "connecting" && !sshConnected
+			failed := status == "failed" && !statsFromDaemon
 			metricsEnabled := a.boolSignal(settings.KeyServerMetricsEnabled).Get()
 			isSSH := srv.ConnectionType == model.ConnectionSSH
 
@@ -697,8 +710,9 @@ func (a *App) serverCardFooter(srv model.Server, m *serverMetric, compact bool) 
 					ui.Box().Style(s.Of(s.Width(dx()), s.Height(dx()), s.Radius(iui.RadiusCapsule), s.Background(p.Primary)))
 					latencyText := ""
 					upText := ""
+					measuresLatency := sshConnected || !statsFromDaemon
 					if info != nil {
-						if info.Latency > 0 {
+						if measuresLatency && info.Latency > 0 {
 							ms := info.Latency.Milliseconds()
 							if ms < 1 {
 								ms = 1
@@ -721,7 +735,7 @@ func (a *App) serverCardFooter(srv model.Server, m *serverMetric, compact bool) 
 						}
 					}
 					if upText != "" {
-						text := upText
+						text := "Connected · " + upText
 						if latencyText != "" {
 							text = " · " + upText
 						}
@@ -758,7 +772,7 @@ func (a *App) serverCardFooter(srv model.Server, m *serverMetric, compact bool) 
 					))
 				}
 			})
-			offersConnect := isSSH && metricsEnabled && !connected && !connecting
+			offersConnect := isSSH && metricsEnabled && !sshConnected && !connecting
 			if offersConnect {
 				connect := ui.ButtonBase().Label("Connect").Style(s.Of(
 					controlMotion, s.Padding(6, 10), s.Radius(iui.RadiusCapsule),
@@ -771,8 +785,8 @@ func (a *App) serverCardFooter(srv model.Server, m *serverMetric, compact bool) 
 				connect.Children(func() { ui.Text("Connect") })
 			}
 			if isSSH {
-				openTerminal := true
-				a.quickActionButton("New terminal", iui.TerminalIcon, openTerminal, func() { a.connectServer(srv) })
+				a.quickActionButton("New terminal", iui.TerminalIcon, !connecting, func() { a.connectServer(srv) })
+				a.quickActionButton("Server details", iui.InsightsIcon, true, func() { a.openServerDetail(srv) })
 			}
 		})
 	})
@@ -794,6 +808,43 @@ func (a *App) quickActionButton(label string, icon iui.Icon, enabled bool, onCli
 		btn.OnClick(onClick)
 	}
 	btn.Children(func() { icon.Element(16) })
+}
+
+// serverHealthChip renders the MaidCafe host health score pill (matching
+// Flutter's ServerHealthChip).
+func (a *App) serverHealthChip(health *model.ServerHealth, compact bool) {
+	if health == nil {
+		return
+	}
+	p := a.colors
+	color := p.Primary
+	bandLabel := "Healthy"
+	switch health.Status {
+	case model.HealthDegraded:
+		color = p.Tertiary
+		bandLabel = "Degraded"
+	case model.HealthCritical:
+		color = p.Error
+		bandLabel = "Critical"
+	}
+	padV, padH := float32(3), float32(8)
+	iconSize, fontSize := float32(14), float32(12)
+	if compact {
+		padV, padH = 1, 6
+		iconSize, fontSize = 12, 11
+	}
+	chip := ui.Row().Tooltip(fmt.Sprintf("Health score %d (%s)", health.Score, bandLabel)).Style(s.Of(
+		s.NoShrink(true), s.Align(s.Center), s.Gap(4),
+		s.Padding(padV, padH), s.Radius(iui.RadiusCapsule),
+		s.Background(color.Alpha(0.14)),
+	))
+	chip.Children(func() {
+		iui.InsightsIcon.Element(iconSize).Style(s.TextColor(color), s.NoShrink(true))
+		ui.Text(fmt.Sprintf("%d", health.Score)).Style(s.Of(
+			s.Font(uiFontSans), s.FontSize(fontSize), s.FontWeight(s.Semibold),
+			s.TextColor(p.OnSurface), s.NoWrap(true),
+		))
+	})
 }
 
 // moveServerBefore persists a drag reorder: move dragged id before targetID.

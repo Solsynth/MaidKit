@@ -414,6 +414,7 @@ func (a *App) deleteServer(server model.Server) {
 			return
 		}
 		a.disconnectMetrics(srv.ID)
+		a.closeDetailTab(srv.ID)
 		_, _ = a.store.AddHistory(a.ctx, model.HistoryEntry{
 			Kind: model.HistoryServer, ServerID: &srv.ID, ServerName: srv.Name,
 			Title: "Deleted server", Detail: srv.AddressLabel(false), Success: true,

@@ -244,6 +244,40 @@ func (s *Store) ProxyForServer(ctx context.Context, server model.Server) (*model
 	return &proxy, nil
 }
 
+// MaidCafeMetricsSecretFor decrypts the stored MaidCafe metrics secret, or
+// returns "" when none is stored.
+func (s *Store) MaidCafeMetricsSecretFor(ctx context.Context, server model.Server) (string, error) {
+	if server.EncryptedMaidCafeMetricsSecret == nil || server.MaidCafeMetricsSecretNonce == nil || *server.EncryptedMaidCafeMetricsSecret == "" {
+		return "", nil
+	}
+	return s.vault.Decrypt(vault.Sealed{
+		Bytes: *server.EncryptedMaidCafeMetricsSecret,
+		Nonce: *server.MaidCafeMetricsSecretNonce,
+	}, "maidcafe-metrics-secret")
+}
+
+// MaidCafeTerminalSecretFor decrypts the stored dedicated MaidCafe terminal
+// secret, or returns "" when none is stored.
+func (s *Store) MaidCafeTerminalSecretFor(ctx context.Context, server model.Server) (string, error) {
+	if server.EncryptedMaidCafeTerminalSecret == nil || server.MaidCafeTerminalSecretNonce == nil || *server.EncryptedMaidCafeTerminalSecret == "" {
+		return "", nil
+	}
+	return s.vault.Decrypt(vault.Sealed{
+		Bytes: *server.EncryptedMaidCafeTerminalSecret,
+		Nonce: *server.MaidCafeTerminalSecretNonce,
+	}, "maidcafe-terminal-secret")
+}
+
+// MaidCafeSecretFor returns the credential a MaidCafe metrics/daemon request
+// presents: the dedicated terminal secret when stored, otherwise the metrics
+// secret (matching the Flutter client and daemon fallback).
+func (s *Store) MaidCafeSecretFor(ctx context.Context, server model.Server) (string, error) {
+	if sec, err := s.MaidCafeTerminalSecretFor(ctx, server); err == nil && sec != "" {
+		return sec, nil
+	}
+	return s.MaidCafeMetricsSecretFor(ctx, server)
+}
+
 // --- shared helpers ---
 
 func newUUID() string {

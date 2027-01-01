@@ -218,33 +218,37 @@ type Server struct {
 
 	CredentialID *int64
 	// Legacy inline credential columns, still present in older vaults.
-	CredentialType            *string
-	EncryptedCredential       *string
-	CredentialNonce           *string
-	HostKeyAlgorithm          *string
-	HostKeyFingerprint        *string
-	CollectStats              bool
-	CollectSystemInfo         bool
-	Proxy                     *ServerProxy
-	EncryptedProxyPassword    *string
-	ProxyPasswordNonce        *string
-	JumpHostServerID          *int64
-	Environment               map[string]string
-	InitialSnippets           []int64
-	Tags                      []string
-	ConnectionType            ConnectionType
-	Serial                    *SerialConfig
-	MaidCafeDaemonURL         *string
-	MaidCafeTerminalURL       *string
-	MaidCafeDaemonID          *string
-	MaidCafeTerminalViaCloud  bool
-	MaidCafeTerminalPort      *int64
-	MaidCafeTerminalEnabled   *bool
-	MaidCafeTerminalUser      *string
-	MaidCafeTerminalUsers     []string
-	SortOrder                 *int64
-	FileManagementInitialPath *string
-	FileManagementFavorites   []string
+	CredentialType                  *string
+	EncryptedCredential             *string
+	CredentialNonce                 *string
+	HostKeyAlgorithm                *string
+	HostKeyFingerprint              *string
+	CollectStats                    bool
+	CollectSystemInfo               bool
+	Proxy                           *ServerProxy
+	EncryptedProxyPassword          *string
+	ProxyPasswordNonce              *string
+	JumpHostServerID                *int64
+	Environment                     map[string]string
+	InitialSnippets                 []int64
+	Tags                            []string
+	ConnectionType                  ConnectionType
+	Serial                          *SerialConfig
+	MaidCafeDaemonURL               *string
+	MaidCafeTerminalURL             *string
+	MaidCafeDaemonID                *string
+	MaidCafeTerminalViaCloud        bool
+	MaidCafeTerminalPort            *int64
+	MaidCafeTerminalEnabled         *bool
+	MaidCafeTerminalUser            *string
+	MaidCafeTerminalUsers           []string
+	EncryptedMaidCafeMetricsSecret  *string
+	MaidCafeMetricsSecretNonce      *string
+	EncryptedMaidCafeTerminalSecret *string
+	MaidCafeTerminalSecretNonce     *string
+	SortOrder                       *int64
+	FileManagementInitialPath       *string
+	FileManagementFavorites         []string
 }
 
 // AddressLabel renders the server address for lists, hiding it when asked.
