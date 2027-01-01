@@ -164,6 +164,14 @@ type App struct {
 	activeSession *ui.Signal[string]
 	sessionSeq    int
 
+	// Pane/tab workspace model. Tabs own their pane layout; the legacy
+	// session/detail/aux signals above stay synchronized for existing pages.
+	workspaceTabs     *ui.Signal[[]*workspaceTab]
+	workspaceSelected *ui.Signal[string]
+	paneLaunchers     map[string]*paneLauncherState
+	paneTarget        *paneRef
+	pageGuard         bool
+
 	// Server detail workspace tabs.
 	detailTabs         *ui.Signal[[]int64]
 	activeDetailServer *ui.Signal[int64]
@@ -276,6 +284,10 @@ func New(opts Options) *App {
 		sessions:      ui.NewSignalFunc[[]*session](nil, sessionsEqual),
 		activeSession: ui.NewSignal(""),
 
+		workspaceTabs:     ui.NewSignalFunc[[]*workspaceTab]([]*workspaceTab{newWorkspaceTab("dashboard", "main", &workspaceContent{Kind: contentDashboard})}, workspaceTabsEqual),
+		workspaceSelected: ui.NewSignal("dashboard"),
+		paneLaunchers:     map[string]*paneLauncherState{},
+
 		detailTabs:         ui.NewSignalFunc[[]int64](nil, slices.Equal),
 		activeDetailServer: ui.NewSignal(int64(0)),
 		detailTab:          map[int64]*ui.Signal[string]{},
@@ -341,6 +353,7 @@ func (a *App) openVault(path string, tryBlank bool) error {
 		a.resetAgent()
 		a.resetFiles()
 		a.closeAllSessions()
+		a.resetWorkspace()
 		a.closeAllMetrics()
 		_ = a.vault.Close()
 		a.vault = nil
@@ -545,6 +558,7 @@ func (a *App) Lock() {
 	a.resetAgent()
 	a.resetFiles()
 	a.closeAllSessions()
+	a.resetWorkspace()
 	a.closeAllMetrics()
 	if a.vault != nil {
 		a.vault.Lock()

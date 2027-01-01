@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"src.solsynth.dev/islandui/iuf/blueprints/iui"
 	s "src.solsynth.dev/islandui/iuf/style"
 	"src.solsynth.dev/islandui/iuf/ui"
@@ -59,6 +58,18 @@ func (a *App) statusNotices() {
 // bar over the dashboard and open terminal/auxiliary tabs, then the page.
 func (a *App) workspace() {
 	p := a.colors
+	a.workspaceShortcuts()
+	watchReady := false
+	ui.Watch(func() string { return a.page.Get() }, func(page, _ string) {
+		if !watchReady {
+			watchReady = true
+			return
+		}
+		if a.pageGuard {
+			return
+		}
+		a.applyLegacyPage(page)
+	})
 	ui.Column().Style(s.Of(
 		pageMotion, s.Enter(s.Opacity(0), s.Scale(0.99)), s.Exit(s.Opacity(0)),
 		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
@@ -71,38 +82,7 @@ func (a *App) workspace() {
 			s.Background(p.ContainerLow),
 		))
 		content.Children(func() {
-			ui.DynamicOn(a.page.Get, func(page string) {
-				pageBox := ui.Box().Style(s.Of(
-					s.Width(s.Fill), s.Height(s.Fill), pageMotion,
-					s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0), s.Y(-4)),
-				))
-				pageBox.Children(func() {
-					switch page {
-					case "detail":
-						a.serverDetailPage()
-					case "terminal":
-						a.terminalPage()
-					case "history":
-						a.historyPage()
-					case "vault":
-						a.vaultPage()
-					case "settings":
-						a.settingsPage()
-					case "agent":
-						a.agentPage()
-					case "snippets":
-						a.snippetsPage()
-					case "credentials":
-						a.credentialsPage()
-					case "files":
-						a.filesPage()
-					case "projects":
-						a.projectsPage()
-					default:
-						a.dashboardPage()
-					}
-				})
-			})
+			a.workspaceTabsView()
 		})
 	})
 }
@@ -144,44 +124,8 @@ func (a *App) workspaceTabBar() {
 			s.Grow(1), s.MinWidth(0), s.Gap(6), s.Align(s.Center), s.Overflow(s.Clip),
 		))
 		strip.Children(func() {
-			dashboardActive := func() bool {
-				page := a.page.Get()
-				return page == "dashboard" || page == "servers"
-			}
-			a.tabChip("Dashboard", iui.DashboardCustomizeIcon, dashboardActive, nil, func() {
-				a.page.Set("dashboard")
-			}, nil)
-			ui.For(a.detailTabs, func(id int64) string { return fmt.Sprintf("detail-%d", id) }, func(id int64) {
-				serverID := id
-				label := "Server"
-				if srv, ok := a.serverByID(serverID); ok {
-					label = srv.Name
-				}
-				active := func() bool {
-					return a.page.Get() == "detail" && a.activeDetailServer.Get() == serverID
-				}
-				a.tabChip(label, iui.DnsIcon, active, nil, func() {
-					a.activeDetailServer.Set(serverID)
-					a.page.Set("detail")
-				}, func() { a.closeDetailTab(serverID) })
-			})
-			ui.For(a.sessions, func(sess *session) string { return sess.ID }, func(sess *session) {
-				s := sess
-				active := func() bool {
-					return a.page.Get() == "terminal" && a.activeSession.Get() == s.ID
-				}
-				a.tabChip(s.title.Peek(), iui.TerminalIcon, active, s.title, func() {
-					a.activeSession.Set(s.ID)
-					a.page.Set("terminal")
-				}, func() { a.closeSession(s.ID) })
-			})
-			ui.For(a.auxTabs, func(key string) string { return key }, func(key string) {
-				auxKey := key
-				label, icon := auxTabInfo(auxKey)
-				active := func() bool { return a.page.Get() == auxKey }
-				a.tabChip(label, icon, active, nil, func() {
-					a.page.Set(auxKey)
-				}, func() { a.closeAuxTab(auxKey) })
+			ui.For(a.workspaceTabs, func(tab *workspaceTab) string { return tab.ID }, func(tab *workspaceTab) {
+				a.workspaceTabChip(tab)
 			})
 		})
 		// Right rail: appearance switch and session actions.
@@ -225,94 +169,23 @@ func auxTabInfo(key string) (string, iui.Icon) {
 	}
 }
 
-// tabChip renders one entry of the workspace tab bar. labelSig, when set,
-// supplies a live title. onClose adds the trailing close button.
-func (a *App) tabChip(label string, icon iui.Icon, active func() bool, labelSig *ui.Signal[string], onClick, onClose func()) {
-	p := a.colors
-	tab := ui.ButtonBase().Label(label).Style(s.Of(
-		tabMotion,
-		s.Enter(s.Opacity(0), s.Scale(0.92), s.Y(-2)),
-		s.Exit(s.Opacity(0), s.Scale(0.92)),
-		s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6),
-		s.Height(32), s.NoShrink(true), s.Padding(0, 12), s.Radius(iui.RadiusControl),
-		s.Font(uiFontSans), s.FontSize(13), s.LineHeight(1.2),
-		s.Dynamic(func() s.Attr {
-			if active() {
-				return s.Of(
-					s.Background(p.Container), s.TextColor(p.OnSurface),
-					s.FontWeight(s.Semibold),
-				)
-			}
-			return s.Of(
-				s.Background(s.Transparent), s.TextColor(p.OnSurfaceVariant),
-				s.FontWeight(s.Medium),
-				s.Hover(s.Background(p.ContainerLow), s.TextColor(p.OnSurface)),
-			)
-		}),
-	))
-	tab.OnClick(onClick)
-	tab.Children(func() {
-		icon.Element(16).Style(s.Dynamic(func() s.Attr {
-			if active() {
-				return s.Of(s.TextColor(p.Primary))
-			}
-			return s.Of(s.TextColor(p.OnSurfaceVariant))
-		}))
-		if labelSig != nil {
-			ui.DynamicOn(labelSig.Get, func(title string) {
-				ui.Text(title).Style(s.NoWrap(true), s.MaxLines(1), s.Overflow(s.Clip))
-			})
-		} else {
-			ui.Text(label).Style(s.NoWrap(true), s.MaxLines(1))
-		}
-		if onClose != nil {
-			iui.IconButton("Close "+label, iui.CloseIcon, iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeXSmall, OnClick: onClose,
-			})
-		}
-	})
-}
-
 // openAuxPage opens one of the auxiliary pages in a workspace tab.
 func (a *App) openAuxPage(key string) {
-	tabs := a.auxTabs.Peek()
-	found := false
-	for _, k := range tabs {
-		if k == key {
-			found = true
-			break
-		}
-	}
-	if !found {
-		next := append(append([]string(nil), tabs...), key)
-		a.auxTabs.Set(next)
-	}
-	a.page.Set(key)
+	a.workspaceOpenAux(key)
 }
 
 func (a *App) closeAuxTab(key string) {
-	tabs := a.auxTabs.Peek()
-	idx := -1
-	for i, k := range tabs {
-		if k == key {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
+	kind, ok := kindForAuxKey(key)
+	if !ok {
 		return
 	}
-	next := append(append([]string(nil), tabs[:idx]...), tabs[idx+1:]...)
-	a.auxTabs.Set(next)
-	if a.page.Peek() == key {
-		switch {
-		case idx < len(next):
-			a.page.Set(next[idx])
-		case len(next) > 0:
-			a.page.Set(next[len(next)-1])
-		default:
-			a.page.Set("dashboard")
+	for {
+		tab := a.workspaceTabOwningKind(kind)
+		if tab == nil {
+			break
 		}
+		a.workspaceRemoveTab(tab.ID)
+		a.finishWorkspaceMutation(true)
 	}
 }
 
@@ -329,7 +202,7 @@ func (a *App) sessionActionsDialog() {
 				fn()
 			}
 		}
-		iui.SegmentedList([]iui.SegmentedListItem{
+		items := []iui.SegmentedListItem{
 			{Icon: iui.AddIcon, Title: "Add server", OnClick: closeThen(func() { a.openServerEditor(nil) })},
 			{Icon: iui.TerminalIcon, Title: "Local shell", OnClick: closeThen(a.openLocalTerminal)},
 			{Icon: iui.UploadIcon, Title: "Import connections", OnClick: closeThen(a.importConnections)},
@@ -344,7 +217,18 @@ func (a *App) sessionActionsDialog() {
 			{Icon: iui.SlidersIcon, Title: "Settings", OnClick: closeThen(func() { a.openAuxPage("settings") })},
 			{Icon: iui.SunIcon, Title: "Toggle theme", OnClick: closeThen(a.toggleTheme)},
 			{Icon: iui.LogoutIcon, Title: "Lock vault", OnClick: closeThen(a.Lock)},
-		})
+		}
+		items = append(items,
+			iui.SegmentedListItem{Icon: iui.AddIcon, Title: "New tab", Subtitle: "Open an empty pane", OnClick: closeThen(func() { a.workspaceOpenEmptyTab() })},
+		)
+		if tab := a.workspaceSelectedTab(); tab != nil && tab.ID != "dashboard" {
+			items = append(items,
+				iui.SegmentedListItem{Icon: iui.SwapHorizIcon, Title: "Split right", Subtitle: "New empty pane to the right", OnClick: closeThen(func() { a.workspaceSplitSelectedTab(axisHorizontal) })},
+				iui.SegmentedListItem{Icon: iui.SwapHorizIcon, Title: "Split down", Subtitle: "New empty pane below", OnClick: closeThen(func() { a.workspaceSplitSelectedTab(axisVertical) })},
+				iui.SegmentedListItem{Icon: iui.CloseIcon, Title: "Close pane", OnClick: closeThen(func() { a.workspaceCloseFocusedPane(true) })},
+			)
+		}
+		iui.SegmentedList(items)
 	})
 }
 

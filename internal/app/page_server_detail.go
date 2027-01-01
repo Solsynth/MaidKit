@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"slices"
 	"strings"
 	"time"
 
@@ -111,47 +110,17 @@ func (a *App) detailStateFor(serverID int64) *serverDetailState {
 
 // openServerDetail opens a server's detail page in its own workspace tab.
 func (a *App) openServerDetail(srv model.Server) {
-	tabs := a.detailTabs.Peek()
-	if !slices.Contains(tabs, srv.ID) {
-		next := append(append([]int64(nil), tabs...), srv.ID)
-		a.detailTabs.Set(next)
-	}
+	a.workspaceOpenServerDetail(srv.ID)
 	a.activeDetailServer.Set(srv.ID)
-	a.page.Set("detail")
+	a.setPageKey("detail")
 
 	// Start metrics collection if not already running.
-	if a.prefs.Snapshot().ServerMetricsEnabled {
-		m := a.metricFor(srv.ID)
-		if m.status.Peek() == "disconnected" || m.status.Peek() == "" {
-			if srv.MaidCafeDirectEndpoint() != "" {
-				a.pollDirectMaidCafe(srv)
-			} else if srv.ConnectionType == model.ConnectionSSH {
-				a.connectMetrics(srv)
-			}
-		}
-	}
+	a.startDetailMetrics(srv)
 }
 
 // closeDetailTab closes one server detail workspace tab.
 func (a *App) closeDetailTab(serverID int64) {
-	tabs := a.detailTabs.Peek()
-	idx := slices.Index(tabs, serverID)
-	if idx < 0 {
-		return
-	}
-	next := append(append([]int64(nil), tabs[:idx]...), tabs[idx+1:]...)
-	a.detailTabs.Set(next)
-	if a.page.Peek() == "detail" && a.activeDetailServer.Peek() == serverID {
-		switch {
-		case idx < len(next):
-			a.activeDetailServer.Set(next[idx])
-		case len(next) > 0:
-			a.activeDetailServer.Set(next[len(next)-1])
-		default:
-			a.activeDetailServer.Set(0)
-			a.page.Set("dashboard")
-		}
-	}
+	a.workspaceCloseServerDetail(serverID)
 }
 
 // serverDetailPage renders the two-column Server Detail workspace matching
@@ -1077,93 +1046,5 @@ func (a *App) loadServerHealthReport(srv model.Server, m *serverMetric, st *serv
 }
 
 func (a *App) detailMaidCafeTab(srv model.Server, m *serverMetric, st *serverDetailState) {
-	p := a.colors
-	iui.ScrollView(iui.ScrollOptions{Color: p.Container}, func() {
-		ui.Dynamic(func() {
-			info := m.info.Get()
-			rep := st.healthReport.Get()
-			col := ui.Column().Style(s.Of(s.Width(s.Fill), s.Padding(16), s.Gap(14)))
-			col.Children(func() {
-				if info == nil || !info.FromDaemon {
-					iui.EmptyState(iui.EmptyStateOptions{
-						Icon:  iui.CloudOffIcon,
-						Title: "MaidCafe daemon not connected",
-						Body:  "Connect over SSH (to auto-forward 127.0.0.1:8747) or configure a direct MaidCafe endpoint on this server.",
-						Action: func() {
-							a.tonalButton("Reconnect", iui.RefreshIcon, func() { a.refreshMetrics(srv) })
-						},
-					})
-					return
-				}
-
-				// Summary card.
-				summary := ui.Column().Style(s.Of(
-					s.Width(s.Fill), s.Padding(14), s.Gap(8),
-					s.Radius(iui.RadiusControl), s.Background(p.ContainerHigh),
-				))
-				summary.Children(func() {
-					hdr := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)))
-					hdr.Children(func() {
-						iui.CloudDoneIcon.Element(18).Style(s.TextColor(p.Primary))
-						ui.Text("MaidCafe daemon").Style(s.Of(
-							s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
-						))
-						if info.Stats != nil && info.Stats.Health != nil {
-							a.serverHealthChip(info.Stats.Health, false)
-						}
-						ui.Box().Style(s.Grow(1))
-						iui.IconButton("Refresh health", iui.RefreshIcon, iui.ButtonOptions{
-							Kind: iui.KindQuiet, Size: iui.SizeSmall,
-							OnClick: func() { a.loadServerHealthReport(srv, m, st) },
-						})
-					})
-					a.specRow(iui.SwapHorizIcon, "Transport", info.SourceLabel, false)
-					if info.DaemonURL != "" {
-						a.specRow(iui.GlobeIcon, "Endpoint", info.DaemonURL, false)
-					}
-					if info.DaemonVer != "" {
-						a.specRow(iui.InfoIcon, "Version", info.DaemonVer, false)
-					}
-				})
-
-				// Health checks breakdown if loaded.
-				if rep != nil && len(rep.Checks) > 0 {
-					checksCard := ui.Column().Style(s.Of(
-						s.Width(s.Fill), s.Padding(14), s.Gap(8),
-						s.Radius(iui.RadiusControl), s.Background(p.ContainerHigh),
-					))
-					checksCard.Children(func() {
-						ui.Text("Health checks").Style(s.Of(
-							s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(p.OnSurfaceVariant),
-						))
-						for _, chk := range rep.Checks {
-							if chk.Skipped {
-								continue
-							}
-							dotColor := p.Primary
-							if chk.Status == "warning" {
-								dotColor = p.Tertiary
-							} else if chk.Status == "critical" {
-								dotColor = p.Error
-							}
-							row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)))
-							row.Children(func() {
-								ui.Box().Style(s.Of(s.Width(7), s.Height(7), s.Radius(iui.RadiusCapsule), s.Background(dotColor)))
-								label := chk.Name
-								if chk.Detail != "" {
-									label += " (" + chk.Detail + ")"
-								}
-								ui.Text(label).Style(s.Of(
-									s.Grow(1), s.Font(uiFontSans), s.FontSize(13), s.TextColor(p.OnSurface),
-								))
-								ui.Text(fmt.Sprintf("%.1f (%s)", chk.Value, chk.Status)).Style(s.Of(
-									s.Font(uiFontMono), s.FontSize(12), s.TextColor(p.OnSurfaceVariant),
-								))
-							})
-						}
-					})
-				}
-			})
-		})
-	})
+	a.detailMaidCafeTabView(srv, m, st)
 }

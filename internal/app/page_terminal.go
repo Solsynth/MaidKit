@@ -45,8 +45,8 @@ func (a *App) terminalEmptyState() {
 			Title: "No terminal sessions",
 			Body:  "Open a local shell or pick a server to start an SSH session. Tabs stay open while you switch pages.",
 			Action: func() {
-				iui.ButtonPrimary("Local shell", iui.ButtonOptions{OnClick: a.openLocalTerminal})
-				iui.Button("Browse servers", iui.ButtonOptions{Kind: iui.KindNeutral, OnClick: func() { a.page.Set("dashboard") }})
+				iui.ButtonPrimary("Local shell", iui.ButtonOptions{OnClick: a.openLocalTerminalHere})
+				iui.Button("Browse servers", iui.ButtonOptions{Kind: iui.KindNeutral, OnClick: a.selectDashboardTab})
 			},
 		})
 	})
@@ -61,6 +61,10 @@ func (a *App) terminalBackgroundColor() s.Color {
 }
 
 func (a *App) sessionPane(sess *session) {
+	a.sessionPaneFocused(sess, true)
+}
+
+func (a *App) sessionPaneFocused(sess *session, focus bool) {
 	p := a.colors
 	ui.Column().Style(s.Of(
 		pageMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
@@ -89,7 +93,11 @@ func (a *App) sessionPane(sess *session) {
 					}),
 				))
 				panel.Children(func() {
-					terminal.View(sess.term).Style(s.Of(s.Width(s.Fill), s.Height(s.Fill))).Focus()
+					termView := terminal.View(sess.term).Style(s.Of(s.Width(s.Fill), s.Height(s.Fill)))
+					sess.view = termView
+					if focus {
+						termView.Focus()
+					}
 				})
 			}, func() {
 				ui.Column().Style(s.Of(

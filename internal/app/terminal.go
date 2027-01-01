@@ -14,6 +14,8 @@ import (
 	"maidkit/internal/settings"
 	"maidkit/internal/sshx"
 
+	"github.com/google/uuid"
+
 	"src.solsynth.dev/islandui/iuf/plugins/terminal"
 	s "src.solsynth.dev/islandui/iuf/style"
 	"src.solsynth.dev/islandui/iuf/ui"
@@ -41,6 +43,10 @@ type session struct {
 	daemonConn *maidcafe.TerminalConn
 	credPwd    string // account password, for sudo autofill
 	tmuxName   string // tmux session backing this SSH terminal, when enabled
+
+	// view is the terminal plugin's live element, kept so returning to a
+	// kept-alive tab can give its terminal the keyboard again.
+	view ui.Element
 }
 
 func newSession(id, title string) *session {
@@ -68,11 +74,48 @@ func sessionsEqual(a, b []*session) bool {
 	return true
 }
 
+// withPaneTarget runs fn with the next opened terminal mounting into the
+// named pane instead of opening a workspace tab of its own.
+func (a *App) withPaneTarget(target *paneRef, fn func()) {
+	prev := a.paneTarget
+	a.paneTarget = target
+	defer func() { a.paneTarget = prev }()
+	fn()
+}
+
 func (a *App) addSession(sess *session) {
 	next := append(slices.Clone(a.sessions.Peek()), sess)
 	a.sessions.Set(next)
 	a.activeSession.Set(sess.ID)
-	a.page.Set("terminal")
+	target := a.paneTarget
+	a.paneTarget = nil
+	content := terminalContentForSession(sess)
+	mounted := false
+	if target != nil {
+		if tab := a.workspaceTabByID(target.TabID); tab != nil {
+			if data := tab.dataPeek(); data != nil && data.Panes[target.PaneID] != nil {
+				nextData := data.clone()
+				nextData.Panes[target.PaneID] = &workspacePane{ID: target.PaneID, Content: content}
+				tab.data.Set(nextData)
+				tab.focused.Set(target.PaneID)
+				a.workspaceSelected.Set(tab.ID)
+				mounted = true
+			}
+		}
+	}
+	if !mounted {
+		tabID := "tab-" + sess.ID
+		if a.workspaceTabByID(tabID) != nil {
+			tabID = "tab-" + uuid.NewString()[:8]
+		}
+		tab := newWorkspaceTab(tabID, "main", content)
+		tabs := append(slices.Clone(a.workspaceTabs.Peek()), tab)
+		a.workspaceTabs.Set(tabs)
+		a.workspaceSelected.Set(tab.ID)
+	}
+	a.syncWorkspaceLegacy()
+	a.activeSession.Set(sess.ID)
+	a.setPageKey("terminal")
 	a.saveWorkspace()
 	a.refreshRestoreOffer()
 }
@@ -132,9 +175,8 @@ func (a *App) closeSession(id string) {
 			a.activeSession.Set(next[len(next)-1].ID)
 		}
 	}
-	if len(next) == 0 && a.page.Peek() == "terminal" {
-		a.page.Set("dashboard")
-	}
+	a.removeSessionPanes(id)
+	a.syncWorkspaceLegacy()
 	a.saveWorkspace()
 	a.refreshRestoreOffer()
 }
@@ -159,9 +201,8 @@ func (a *App) closeAllSessions() {
 	}
 	a.sessions.Set(nil)
 	a.activeSession.Set("")
-	if a.page.Peek() == "terminal" {
-		a.page.Set("dashboard")
-	}
+	a.removeAllTerminalPanes()
+	a.syncWorkspaceLegacy()
 	a.refreshRestoreOffer()
 }
 
@@ -214,7 +255,6 @@ func (a *App) connectServerWithTmux(server model.Server, tmuxName string) {
 		sess.tmuxName = tmuxName
 	}
 	a.addSession(sess)
-	a.page.Set("terminal")
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -449,18 +489,18 @@ func (a *App) terminalOptions(sess *session, conn io.ReadWriteCloser) terminal.O
 	if cfg.KeywordHighlight {
 		opts.Highlights = keywordHighlights()
 	}
-	if cfg.SudoAutofill && sess.credPwd != "" {
-		password := sess.credPwd
-		opts.OnKey = func(mods ui.Modifiers, key ui.Key) bool {
-			if key != ui.KeyEnter || mods != 0 {
-				return false
-			}
+	opts.OnKey = func(mods ui.Modifiers, key ui.Key) bool {
+		a.focusPaneOfSession(sess.ID)
+		if a.workspaceShortcutChord(mods, key) {
+			return true
+		}
+		if cfg.SudoAutofill && sess.credPwd != "" && key == ui.KeyEnter && mods == 0 {
 			if term := sess.term; term != nil && sudoPromptArmed(term.Text()) {
-				term.Send([]byte(password + "\r"))
+				term.Send([]byte(sess.credPwd + "\r"))
 				return true
 			}
-			return false
 		}
+		return false
 	}
 	return opts
 }
