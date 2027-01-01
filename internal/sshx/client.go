@@ -91,6 +91,9 @@ type Dialer struct {
 	// Challenge asks the user to answer non-password keyboard-interactive
 	// prompts. Nil only answers prompts recognized as the account password.
 	Challenge ChallengeFunc
+	// BaseDial overrides the TCP transport used for direct connections (for
+	// example a Tailscale tsnet dialer). Nil uses the system resolver.
+	BaseDial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 // Conn is an authenticated SSH client and the hops that keep it alive.
@@ -187,7 +190,7 @@ func (d *Dialer) dial(ctx context.Context, server model.Server, hostKey HostKeyF
 	if jump != nil {
 		netConn, err = jump.Client.Dial("tcp", addr)
 	} else {
-		netConn, err = dialTransport(ctx, "tcp", addr, proxyCfg, timeout)
+		netConn, err = dialTransport(ctx, "tcp", addr, proxyCfg, timeout, d.BaseDial)
 	}
 	if err != nil {
 		cleanup()
@@ -439,15 +442,33 @@ func sshAuthSock() string {
 
 // dialTransport connects to addr directly or through an HTTP CONNECT/SOCKS5
 // proxy, with a bounded handshake timeout.
-func dialTransport(ctx context.Context, network, addr string, proxyCfg *model.ServerProxy, timeout time.Duration) (net.Conn, error) {
+type customDialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
+
+type customDialer struct{ fn customDialFunc }
+
+func (d customDialer) Dial(network, addr string) (net.Conn, error) {
+	return d.fn(context.Background(), network, addr)
+}
+
+func (d customDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return d.fn(ctx, network, addr)
+}
+
+func dialTransport(ctx context.Context, network, addr string, proxyCfg *model.ServerProxy, timeout time.Duration, custom customDialFunc) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: timeout}
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if custom != nil {
+			return custom(ctx, network, addr)
+		}
+		return dialer.DialContext(ctx, network, addr)
+	}
 	if proxyCfg == nil || proxyCfg.Type == "" || proxyCfg.Type == model.ProxyNone {
-		return dialer.DialContext(ctx, "tcp", addr)
+		return dial(ctx, "tcp", addr)
 	}
 	proxyAddr := net.JoinHostPort(proxyCfg.Host, strconv.Itoa(proxyCfg.Port))
 	switch proxyCfg.Type {
 	case model.ProxyHTTP:
-		return dialHTTPConnect(ctx, proxyAddr, addr, proxyCfg, dialer)
+		return dialHTTPConnect(ctx, proxyAddr, addr, proxyCfg, timeout, dial)
 	case model.ProxySOCKS5:
 		var auth *xproxy.Auth
 		if proxyCfg.Username != nil && *proxyCfg.Username != "" {
@@ -457,7 +478,7 @@ func dialTransport(ctx context.Context, network, addr string, proxyCfg *model.Se
 			}
 			auth = &xproxy.Auth{User: *proxyCfg.Username, Password: pass}
 		}
-		socks, err := xproxy.SOCKS5("tcp", proxyAddr, auth, dialer)
+		socks, err := xproxy.SOCKS5("tcp", proxyAddr, auth, customDialer{fn: dial})
 		if err != nil {
 			return nil, err
 		}
@@ -486,12 +507,12 @@ func dialTransport(ctx context.Context, network, addr string, proxyCfg *model.Se
 	}
 }
 
-func dialHTTPConnect(ctx context.Context, proxyAddr, target string, proxyCfg *model.ServerProxy, dialer *net.Dialer) (net.Conn, error) {
-	conn, err := dialer.DialContext(ctx, "tcp", proxyAddr)
+func dialHTTPConnect(ctx context.Context, proxyAddr, target string, proxyCfg *model.ServerProxy, timeout time.Duration, dial customDialFunc) (net.Conn, error) {
+	conn, err := dial(ctx, "tcp", proxyAddr)
 	if err != nil {
 		return nil, fmt.Errorf("ssh: connect to HTTP proxy: %w", err)
 	}
-	deadline := time.Now().Add(dialer.Timeout)
+	deadline := time.Now().Add(timeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
