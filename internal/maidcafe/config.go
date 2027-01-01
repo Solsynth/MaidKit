@@ -81,6 +81,7 @@ type DaemonConfig struct {
 	FilesMaxRead    int64
 	FilesMaxWrite   int64
 	FilesMaxList    int
+	FilesRoots      []FileRoot
 
 	AgentEnabled bool
 	AgentSecret  string
@@ -275,6 +276,7 @@ func ParseDaemonConfig(text string) DaemonConfig {
 	cfg.FilesMaxRead = int64(getInt(files, "maxReadBytes", int(cfg.FilesMaxRead)))
 	cfg.FilesMaxWrite = int64(getInt(files, "maxWriteBytes", int(cfg.FilesMaxWrite)))
 	cfg.FilesMaxList = getInt(files, "maxListEntries", cfg.FilesMaxList)
+	cfg.FilesRoots = ParseFileRoots(text)
 
 	agent := doc["daemon.agent"]
 	cfg.AgentEnabled = getBool(agent, "enabled", false)
