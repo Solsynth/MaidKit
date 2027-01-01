@@ -83,8 +83,11 @@ func (s *Service) matchExisting(servers []model.Server, conn ImportedConnection)
 }
 
 // PreviewAny routes content to the right parser: MaidKit JSON, MaidKit CSV,
-// or a third-party client adapter.
+// a MaidKit backup archive, or a third-party client adapter.
 func (s *Service) PreviewAny(ctx context.Context, content, baseDir string, passphrase *string) ([]Candidate, error) {
+	if looksLikeBackupArchive(content) {
+		return s.PreviewArchive(ctx, content, passphrase)
+	}
 	if strings.HasPrefix(strings.TrimLeft(content, " \t\r\n"), "{") {
 		candidates, err := s.PreviewJSON(ctx, content, passphrase)
 		if err == nil {
@@ -167,6 +170,154 @@ func (f FileInput) BaseDir() string {
 		return ""
 	}
 	return dirName(f.Path)
+}
+
+// PreviewArchive decrypts a `.mkb` database backup and exposes its servers as
+// connection candidates. The backup's other tables are left for
+// BackupService.ImportArchive; importing connections from it only adds or
+// updates the selected servers.
+func (s *Service) PreviewArchive(ctx context.Context, archive string, passphrase *string) ([]Candidate, error) {
+	if passphrase == nil {
+		return nil, ErrSecretsLocked
+	}
+	clear, err := vault.DecryptPortable(archive, *passphrase)
+	if err != nil {
+		if errors.Is(err, vault.ErrWrongPassphrase) {
+			return nil, ErrSecretsPassphrase
+		}
+		return nil, fmt.Errorf("%w: %v", ErrBadFormat, err)
+	}
+	payload, err := decodeBackupPayload(clear)
+	if err != nil {
+		return nil, err
+	}
+	existing, err := s.activeServers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	credentials := map[int64]model.ServerCredential{}
+	for _, record := range listRecords(payload["savedCredentials"]) {
+		plain, ok := record["credential"].(string)
+		if !ok {
+			continue
+		}
+		cred, ok := parseImportedCredential(plain)
+		if !ok {
+			continue
+		}
+		if id, ok := intValue(record["id"]); ok {
+			credentials[id] = cred
+		}
+	}
+	servers := listRecords(payload["servers"])
+	syncIDs := map[int64]string{}
+	for _, record := range servers {
+		if id, ok := intValue(record["id"]); ok {
+			if sync := stringField(record, "syncId", ""); sync != "" {
+				syncIDs[id] = sync
+			}
+		}
+	}
+	out := make([]Candidate, 0, len(servers))
+	for _, record := range servers {
+		var credential *model.ServerCredential
+		if plain, ok := record["credential"].(string); ok && plain != "" {
+			if cred, ok := parseImportedCredential(plain); ok {
+				credential = &cred
+			}
+		}
+		if credential == nil {
+			if id, ok := intValue(record["credentialId"]); ok {
+				if cred, ok := credentials[id]; ok {
+					credential = &cred
+				}
+			}
+		}
+		connType := model.ConnectionType(stringField(record, "connectionType", string(model.ConnectionSSH)))
+		if connType == "" {
+			connType = model.ConnectionSSH
+		}
+		port := 22
+		if v, ok := intValue(record["port"]); ok && v > 0 {
+			port = int(v)
+		}
+		conn := ImportedConnection{
+			Name:                    stringField(record, "name", ""),
+			Host:                    stringField(record, "host", ""),
+			Port:                    port,
+			Username:                stringField(record, "username", ""),
+			ConnectionType:          connType,
+			Credential:              credential,
+			Environment:             model.DecodeEnvironment(jsonColumnText(record["environment"])),
+			Tags:                    model.DecodeStringList(jsonColumnText(record["tags"])),
+			SerialConfig:            model.DecodeSerialConfig(jsonColumnText(record["serialConfig"])),
+			SourceSyncID:            stringField(record, "syncId", ""),
+			Source:                  "MaidKit backup",
+			FileManagementFavorites: model.DecodeStringList(jsonColumnText(record["fileManagementFavorites"])),
+		}
+		if path, ok := record["fileManagementInitialPath"].(string); ok && path != "" {
+			conn.FileManagementInitialPath = &path
+		}
+		if rawType := stringField(record, "proxyType", ""); rawType != "" {
+			proxyType := model.NormalizeProxyType(rawType)
+			if proxyType != model.ProxyNone {
+				proxy := &model.ServerProxy{
+					Type: proxyType,
+					Host: stringField(record, "proxyHost", ""),
+					Port: 1080,
+				}
+				if v, ok := intValue(record["proxyPort"]); ok && v > 0 {
+					proxy.Port = int(v)
+				}
+				if username, ok := record["proxyUsername"].(string); ok && username != "" {
+					proxy.Username = &username
+				}
+				if password, ok := record["proxyPassword"].(string); ok && password != "" {
+					proxy.Password = &password
+				}
+				conn.Proxy = proxy
+			}
+		}
+		if id, ok := intValue(record["jumpHostServerId"]); ok {
+			conn.JumpHostSyncID = syncIDs[id]
+		}
+		out = append(out, Candidate{Connection: conn, Existing: s.matchExisting(existing, conn)})
+	}
+	return out, nil
+}
+
+// looksLikeBackupArchive reports whether content is a portable archive
+// envelope rather than a connections document.
+func looksLikeBackupArchive(content string) bool {
+	var block struct {
+		Version    *int   `json:"version"`
+		Salt       string `json:"salt"`
+		Ciphertext string `json:"ciphertext"`
+		Nonce      string `json:"nonce"`
+	}
+	if err := json.Unmarshal([]byte(content), &block); err != nil {
+		return false
+	}
+	return block.Version != nil && *block.Version == 1 &&
+		block.Salt != "" && block.Ciphertext != "" && block.Nonce != ""
+}
+
+// jsonColumnText returns a JSON column stored either as a JSON string or as a
+// decoded value.
+func jsonColumnText(value any) *string {
+	switch x := value.(type) {
+	case string:
+		return &x
+	case []any, map[string]any:
+		data, err := json.Marshal(x)
+		if err != nil {
+			return nil
+		}
+		text := string(data)
+		return &text
+	default:
+		return nil
+	}
 }
 
 // PreviewJSON parses a MaidKit JSON export.

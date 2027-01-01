@@ -53,7 +53,7 @@ func (a *App) importConnections() {
 		Title:    "Import connections",
 		Multiple: true,
 		Filters: []iuf.FileFilter{
-			{Name: "Connection files", Extensions: []string{"json", "csv", "xsh", "ini", "mxtsessions", "reg", "config", "txt"}},
+			{Name: "Connection files", Extensions: []string{"json", "csv", "mkb", "xsh", "ini", "mxtsessions", "reg", "config", "txt"}},
 			{Name: "All files", Extensions: []string{"*"}},
 		},
 	})

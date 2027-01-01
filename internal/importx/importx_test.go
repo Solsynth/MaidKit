@@ -536,3 +536,111 @@ func TestPreviewFilesPromptsOnceAndContinues(t *testing.T) {
 		t.Fatal("cancelled passphrase should abort")
 	}
 }
+
+func TestPreviewBackupArchiveAsConnections(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	insertPasswordServer(t, s)
+	svc := &Service{Store: s}
+
+	cred := model.NewPasswordCredential("hunter2")
+	payload := map[string]any{
+		"version": 3,
+		"servers": []any{
+			map[string]any{
+				"id": 11, "name": "prod", "host": "10.0.0.2", "port": 2200,
+				"username": "root", "syncId": "sync-prod", "credentialId": 7,
+				"connectionType":            "ssh",
+				"environment":               `{"KUBECONFIG":"/tmp/kube"}`,
+				"tags":                      `["prod","bak"]`,
+				"fileManagementInitialPath": "/srv",
+				"fileManagementFavorites":   `["/srv","/etc"]`,
+				"proxyType":                 "http", "proxyHost": "proxy.local",
+				"proxyPort": 8080, "proxyUsername": "pu", "proxyPassword": "pp",
+			},
+			map[string]any{
+				"id": 12, "name": "console", "host": "/dev/ttyUSB0", "port": 0,
+				"username": "", "syncId": "sync-console", "jumpHostServerId": 11,
+				"connectionType": "serial",
+				"serialConfig":   `{"device":"/dev/ttyUSB0","baudRate":9600,"dataBits":7,"parity":"even","stopBits":2,"flowControl":"hardware"}`,
+			},
+		},
+		"savedCredentials": []any{
+			map[string]any{"id": 7, "name": "prod-cred", "credentialType": "password", "credential": cred.Encode()},
+		},
+		"composeProjectLinks": []any{},
+		"deploymentProjects":  []any{},
+		"deploymentResources": []any{},
+		"scriptSnippets":      []any{},
+	}
+	clear, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := vault.EncryptPortable(string(clear), "backup-pass")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.PreviewAny(ctx, archive, "", nil); !errors.Is(err, ErrSecretsLocked) {
+		t.Fatalf("locked archive error = %v", err)
+	}
+	if _, err := svc.PreviewAny(ctx, archive, "", ptr("wrong")); !errors.Is(err, ErrSecretsPassphrase) {
+		t.Fatalf("wrong passphrase error = %v", err)
+	}
+	candidates, err := svc.PreviewAny(ctx, archive, "", ptr("backup-pass"))
+	if err != nil || len(candidates) != 2 {
+		t.Fatalf("previewArchive = %+v, %v", candidates, err)
+	}
+
+	prod := candidates[0].Connection
+	if prod.Name != "prod" || prod.Host != "10.0.0.2" || prod.Port != 2200 || prod.Username != "root" {
+		t.Fatalf("prod = %+v", prod)
+	}
+	if prod.Credential == nil || prod.Credential.Password == nil || *prod.Credential.Password != "hunter2" {
+		t.Fatalf("prod credential = %+v", prod.Credential)
+	}
+	if prod.Proxy == nil || prod.Proxy.Host != "proxy.local" || prod.Proxy.Password == nil || *prod.Proxy.Password != "pp" {
+		t.Fatalf("prod proxy = %+v", prod.Proxy)
+	}
+	if prod.Environment["KUBECONFIG"] != "/tmp/kube" || len(prod.Tags) != 2 {
+		t.Fatalf("prod env/tags = %+v / %+v", prod.Environment, prod.Tags)
+	}
+	if prod.FileManagementInitialPath == nil || *prod.FileManagementInitialPath != "/srv" || len(prod.FileManagementFavorites) != 2 {
+		t.Fatalf("prod file management = %v / %+v", prod.FileManagementInitialPath, prod.FileManagementFavorites)
+	}
+	if prod.Source != "MaidKit backup" || prod.SourceSyncID != "sync-prod" {
+		t.Fatalf("prod source = %q / %q", prod.Source, prod.SourceSyncID)
+	}
+
+	serial := candidates[1].Connection
+	if serial.ConnectionType != model.ConnectionSerial || serial.SerialConfig == nil || serial.SerialConfig.BaudRate != 9600 || serial.SerialConfig.Parity != model.ParityEven {
+		t.Fatalf("serial = %+v / %+v", serial, serial.SerialConfig)
+	}
+	if serial.JumpHostSyncID != "sync-prod" {
+		t.Fatalf("serial jump host = %q", serial.JumpHostSyncID)
+	}
+
+	// Importing the connection candidate stores the server and its credential.
+	created, err := svc.Import(ctx, candidates[:1])
+	if err != nil || created != 1 {
+		t.Fatalf("import = %d, %v", created, err)
+	}
+	servers, err := s.ListServers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var imported model.Server
+	for _, server := range servers {
+		if server.Name == "prod" {
+			imported = server
+		}
+	}
+	if imported.ID == 0 {
+		t.Fatalf("imported server missing: %+v", servers)
+	}
+	got, err := s.CredentialForServer(ctx, imported)
+	if err != nil || got.Password == nil || *got.Password != "hunter2" {
+		t.Fatalf("imported credential = %+v, %v", got, err)
+	}
+}
