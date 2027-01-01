@@ -130,6 +130,40 @@ var schemaStatements = []string{
 		created_at INTEGER NOT NULL,
 		updated_at INTEGER NOT NULL
 	)`,
+	`CREATE TABLE IF NOT EXISTS agent_providers (
+		id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL,
+		encrypted_api_key TEXT NOT NULL,
+		api_key_nonce TEXT NOT NULL,
+		base_url TEXT,
+		model TEXT NOT NULL,
+		updated_at INTEGER NOT NULL
+	)`,
+	`CREATE TABLE IF NOT EXISTS agent_provider_models (
+		id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+		provider_id INTEGER NOT NULL,
+		model TEXT NOT NULL,
+		created_at INTEGER NOT NULL
+	)`,
+	`CREATE TABLE IF NOT EXISTS mcp_servers (
+		id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL,
+		command TEXT NOT NULL,
+		arguments TEXT NOT NULL DEFAULT '[]',
+		environment TEXT NOT NULL DEFAULT '{}',
+		enabled INTEGER NOT NULL DEFAULT 1,
+		created_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL
+	)`,
+	`CREATE TABLE IF NOT EXISTS agent_skills (
+		id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL,
+		description TEXT NOT NULL DEFAULT '',
+		content TEXT NOT NULL,
+		enabled INTEGER NOT NULL DEFAULT 1,
+		created_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL
+	)`,
 	`CREATE TABLE IF NOT EXISTS vault_imports (
 		id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
 		source TEXT NOT NULL,
