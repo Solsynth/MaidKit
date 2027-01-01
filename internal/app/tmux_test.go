@@ -17,10 +17,14 @@ func TestTmuxAttachCommand(t *testing.T) {
 	for _, want := range []string{
 		"command -v tmux",
 		"has-session -t 'maidkit-1-s2'",
-		"new-session -d -s 'maidkit-1-s2'",
+		"tmux -2 new-session -d -s 'maidkit-1-s2'",
 		`if [ "$created" = 1 ]`,
+		`set-option -s default-terminal "xterm-256color"`,
+		`set-option -sa terminal-overrides ",xterm-256color:Tc"`,
+		"set-option -t 'maidkit-1-s2' window-size latest",
+		"set-option -t 'maidkit-1-s2' status off",
 		"set-option -t 'maidkit-1-s2' mouse on",
-		"exec tmux attach-session -t 'maidkit-1-s2'",
+		"exec tmux -2 attach-session -d -t 'maidkit-1-s2'",
 		`exec "${SHELL:-/bin/sh}" -l`,
 	} {
 		if !strings.Contains(cmd, want) {

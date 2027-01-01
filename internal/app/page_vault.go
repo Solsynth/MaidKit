@@ -112,9 +112,11 @@ func (a *App) vaultListPanel() {
 				for _, entry := range entries {
 					vaultPath := entry.path
 					row := ui.Row().Style(s.Of(
+						listRowMotion, s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0)),
 						s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Padding(10, 12),
 						s.Radius(iui.RadiusMark), s.Background(iui.Raised),
 						s.BorderWidth(1), s.BorderColor(iui.LineSoft),
+						s.Hover(s.Background(iui.RaisedHover)),
 					))
 					row.Children(func() {
 						ui.Box().Style(s.Of(

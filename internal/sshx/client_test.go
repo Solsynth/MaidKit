@@ -163,12 +163,14 @@ func (s *testSSHServer) handleSession(ch ssh.Channel, requests <-chan *ssh.Reque
 				}
 			}()
 		case "window-change":
-			var payload struct{ Rows, Cols, Width, Height uint32 }
+			var payload struct{ Cols, Rows, Width, Height uint32 }
 			ssh.Unmarshal(req.Payload, &payload)
 			s.mu.Lock()
 			s.lastCols, s.lastRows = int(payload.Cols), int(payload.Rows)
 			s.mu.Unlock()
-			req.Reply(true, nil)
+			if req.WantReply {
+				req.Reply(true, nil)
+			}
 		default:
 			req.Reply(false, nil)
 		}

@@ -17,7 +17,7 @@ func (a *App) settingsPage() {
 		iui.PageHeader(iui.PageHeaderOptions{
 			Title:       "Settings",
 			Eyebrow:     "PREFERENCES",
-			Description: "Appearance, terminal behavior, connection defaults, agent policy, storage and about.",
+			Description: "Appearance, terminal, connections, agent policy, and storage.",
 		})
 		iui.SegmentedTabs(a.settingsTab, []iui.Tab{
 			{Key: "appearance", Label: "Appearance"},
@@ -29,32 +29,53 @@ func (a *App) settingsPage() {
 			{Key: "about", Label: "About"},
 		})
 		ui.DynamicOn(a.settingsTab.Get, func(tab string) {
-			switch tab {
-			case "terminal":
-				a.settingsTerminal()
-			case "connections":
-				a.settingsConnections()
-			case "agent":
-				a.settingsAgent()
-			case "storage":
-				a.settingsStorage()
-			case "solar":
-				a.settingsSolar()
-			case "about":
-				a.settingsAbout()
-			default:
-				a.settingsAppearance()
-			}
+			ui.Column().Style(s.Of(
+				pageMotion, s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0), s.Y(-4)),
+				s.Width(s.Fill), s.Gap(16),
+			)).Children(func() {
+				switch tab {
+				case "terminal":
+					a.settingsTerminal()
+				case "connections":
+					a.settingsConnections()
+				case "agent":
+					a.settingsAgent()
+				case "storage":
+					a.settingsStorage()
+				case "solar":
+					a.settingsSolar()
+				case "about":
+					a.settingsAbout()
+				default:
+					a.settingsAppearance()
+				}
+			})
 		})
 	})
 }
 
 // --- row helpers ---
 
-func settingRow(title, description string, control ui.Element) ui.Element {
+// settingList renders a vertical stack of setting rows with a subtle inset
+// divider only between rows (never above the first or below the last).
+func settingList(rows ...func()) {
+	ui.Column().Style(s.Width(s.Fill), s.PaddingTop(6)).Children(func() {
+		for i, build := range rows {
+			if i > 0 {
+				ui.Box().Style(s.Width(s.Fill), s.Padding(0, 20)).Children(func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(iui.LineSoft))
+				})
+			}
+			build()
+		}
+	})
+}
+
+func settingRow(title, description string, control func()) ui.Element {
 	row := ui.Row().Style(s.Of(
-		s.Width(s.Fill), s.Gap(16), s.Align(s.Center), s.Padding(10, 12),
-		s.BorderWidth(0, 0, 1, 0), s.BorderColor(iui.LineSoft),
+		listRowMotion,
+		s.Width(s.Fill), s.Gap(20), s.Align(s.Center), s.Padding(12, 20),
+		s.Hover(s.Background(iui.RaisedHover)),
 	))
 	row.Children(func() {
 		left := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2))
@@ -64,212 +85,323 @@ func settingRow(title, description string, control ui.Element) ui.Element {
 				ui.Text(description).Style(s.FontSize(iui.FontLabelSize), s.TextColor(iui.Faint), s.LineHeight(1.45))
 			}
 		})
-		control.Style(s.NoShrink(true))
+		right := ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Justify(s.End), s.Gap(8))
+		right.Children(control)
 	})
 	return row
 }
 
-func (a *App) boolRow(key, title, description string) ui.Element {
-	sig := a.boolSignal(key)
-	sw := ui.Switch(sig, "")
-	sw.OnChange(func() { a.setBoolSetting(key, sig.Peek()) })
-	return settingRow(title, description, sw)
-}
-
-func (a *App) textRow(key, title, description string, password bool) ui.Element {
-	sig := a.stringSignal(key)
-	field := iui.TextField(sig, iui.FieldOptions{Label: title, Password: password, Size: iui.FieldSmall})
-	field.Input.OnChange(func() { a.setStringSetting(key, sig.Peek()) })
-	field.Input.OnSubmit(func() { a.setStringSetting(key, sig.Peek()) })
-	styled := field.Style(s.Width(240))
-	return settingRow(title, description, styled)
-}
-
-func (a *App) selectRow(key, title, description string, values, labels []string) ui.Element {
-	sig := a.stringSignal(key)
-	var control ui.Element
-	if len(labels) == len(values) {
-		m := map[string]string{}
-		for i, v := range values {
-			m[v] = labels[i]
-		}
-		control = iui.SelectNamed(sig, values, func(v string) string {
-			if l, ok := m[v]; ok {
-				return l
-			}
-			return v
-		}, iui.SelectOptions{Label: title, Size: iui.FieldSmall})
+// settingSelect renders a compact, vertically centered drop-down matching
+// iui.FieldXSmall (38 DIP) without repeating the row's title as a floating
+// label.
+func settingSelect(sig *ui.Signal[string], values []string, name func(string) string, title string, width float32, onChange func()) {
+	var sel ui.Element
+	if name != nil {
+		sel = ui.SelectNamed(sig, values, name)
 	} else {
-		control = iui.Select(sig, values, iui.SelectOptions{Label: title, Size: iui.FieldSmall})
+		sel = ui.Select(sig, values)
 	}
-	control.Style(s.Width(220))
-	control.OnChange(func() { a.setStringSetting(key, sig.Peek()) })
-	return settingRow(title, description, control)
+	sel.Label(title)
+	sel.Style(s.Of(
+		s.Width(width), s.MinWidth(width), s.Height(38),
+		s.Padding(0, 12), s.Align(s.Center), s.Justify(s.SpaceBetween),
+		s.Radius(iui.RadiusInput), s.BorderWidth(1.5), s.BorderColor(s.Transparent),
+		s.Background(iui.FieldFill),
+		s.Hover(s.Background(iui.FieldFillHover)),
+		s.FocusWithin(s.Background(iui.FieldFillFocus), s.BorderColor(iui.Primary)),
+		s.Font(iui.FontSans), s.FontSize(13), s.TextColor(iui.BaseContent),
+	))
+	sel.OnChange(onChange)
 }
 
-func (a *App) intSelectRow(key, title, description string, options []string) ui.Element {
-	sig := a.intSignal(key)
-	sel := iui.SelectNamed(sig, options, func(v string) string { return v }, iui.SelectOptions{Label: title, Size: iui.FieldSmall})
-	sel.Style(s.Width(160))
-	sel.OnChange(func() { a.setIntSetting(key, sig.Peek()) })
-	return settingRow(title, description, sel)
-}
-
-func (a *App) floatSelectRow(key, title, description string, options []string) ui.Element {
-	sig := a.floatSignal(key)
-	sel := iui.SelectNamed(sig, options, func(v string) string { return v }, iui.SelectOptions{Label: title, Size: iui.FieldSmall})
-	sel.Style(s.Width(140))
-	sel.OnChange(func() { a.setFloatSetting(key, sig.Peek()) })
-	return settingRow(title, description, sel)
-}
-
-func (a *App) intFieldRow(key, title, description string) ui.Element {
-	sig := a.intSignal(key)
-	field := iui.TextField(sig, iui.FieldOptions{Label: title, Size: iui.FieldSmall})
-	field.Input.OnChange(func() { a.setIntSetting(key, sig.Peek()) })
-	field.Input.OnSubmit(func() { a.setIntSetting(key, sig.Peek()) })
-	styled := field.Style(s.Width(140))
-	return settingRow(title, description, styled)
-}
-
-func (a *App) themeRow(key, title, description string) ui.Element {
-	sig := a.themeSignal(key)
-	schemes := settings.Schemes()
-	ids := make([]string, len(schemes))
-	labels := map[string]string{}
-	for i, sc := range schemes {
-		ids[i] = sc.ID
-		labels[sc.ID] = sc.Label
+func (a *App) boolRow(key, title, description string) func() {
+	return func() {
+		settingRow(title, description, func() {
+			sig := a.boolSignal(key)
+			sw := ui.Switch(sig, "")
+			sw.Label(title)
+			sw.OnChange(func() { a.setBoolSetting(key, sig.Peek()) })
+		})
 	}
-	sel := iui.SelectNamed(sig, ids, func(id string) string {
-		if l, ok := labels[id]; ok {
-			return l
-		}
-		return id
-	}, iui.SelectOptions{Label: title, Size: iui.FieldSmall})
-	sel.Style(s.Width(220))
-	sel.OnChange(func() { a.setThemeSetting(key, sig.Peek()) })
-	return settingRow(title, description, sel)
 }
 
-func settingsPanel(title, description string, body func()) {
+func (a *App) textRow(key, title, description, placeholder string, password bool) func() {
+	return func() {
+		settingRow(title, description, func() {
+			sig := a.stringSignal(key)
+			field := iui.TextField(sig, iui.FieldOptions{
+				Placeholder: placeholder,
+				Password:    password,
+				Size:        iui.FieldXSmall,
+			})
+			field.Input.Label(title)
+			field.Input.OnChange(func() { a.setStringSetting(key, sig.Peek()) })
+			field.Input.OnSubmit(func() { a.setStringSetting(key, sig.Peek()) })
+			field.Style(s.Width(220))
+		})
+	}
+}
+
+func (a *App) selectRow(key, title, description string, values, labels []string) func() {
+	return func() {
+		settingRow(title, description, func() {
+			sig := a.stringSignal(key)
+			var name func(string) string
+			if len(labels) == len(values) {
+				m := make(map[string]string, len(values))
+				for i, v := range values {
+					m[v] = labels[i]
+				}
+				name = func(v string) string {
+					if l, ok := m[v]; ok {
+						return l
+					}
+					return v
+				}
+			}
+			settingSelect(sig, values, name, title, 200, func() {
+				a.setStringSetting(key, sig.Peek())
+			})
+		})
+	}
+}
+
+func (a *App) intSelectRow(key, title, description string, options []string, format func(string) string) func() {
+	return func() {
+		settingRow(title, description, func() {
+			sig := a.intSignal(key)
+			settingSelect(sig, options, format, title, 150, func() {
+				a.setIntSetting(key, sig.Peek())
+			})
+		})
+	}
+}
+
+func (a *App) floatSelectRow(key, title, description string, options []string, format func(string) string) func() {
+	return func() {
+		settingRow(title, description, func() {
+			sig := a.floatSignal(key)
+			settingSelect(sig, options, format, title, 140, func() {
+				a.setFloatSetting(key, sig.Peek())
+			})
+		})
+	}
+}
+
+func (a *App) intFieldRow(key, title, description, placeholder string) func() {
+	return func() {
+		settingRow(title, description, func() {
+			sig := a.intSignal(key)
+			field := iui.TextField(sig, iui.FieldOptions{
+				Placeholder: placeholder,
+				Size:        iui.FieldXSmall,
+			})
+			field.Input.Label(title)
+			field.Input.OnChange(func() { a.setIntSetting(key, sig.Peek()) })
+			field.Input.OnSubmit(func() { a.setIntSetting(key, sig.Peek()) })
+			field.Style(s.Width(140))
+		})
+	}
+}
+
+func (a *App) themeRow(key, title, description string) func() {
+	return func() {
+		settingRow(title, description, func() {
+			sig := a.themeSignal(key)
+			schemes := settings.Schemes()
+			ids := make([]string, len(schemes))
+			labels := make(map[string]string, len(schemes))
+			for i, sc := range schemes {
+				ids[i] = sc.ID
+				labels[sc.ID] = sc.Label
+			}
+			settingSelect(sig, ids, func(id string) string {
+				if l, ok := labels[id]; ok {
+					return l
+				}
+				return id
+			}, title, 200, func() {
+				a.setThemeSetting(key, sig.Peek())
+			})
+		})
+	}
+}
+
+func settingsRowsPanel(icon iui.Icon, title, description string, rows ...func()) {
 	iui.ConsolePanel(iui.PanelOptions{
 		Title:       title,
 		Description: description,
-		Icon:        iui.SlidersIcon,
+		Icon:        icon,
+		Flush:       true,
+	}, func() {
+		settingList(rows...)
+	})
+}
+
+func settingsPanel(icon iui.Icon, title, description string, body func()) {
+	iui.ConsolePanel(iui.PanelOptions{
+		Title:       title,
+		Description: description,
+		Icon:        icon,
 	}, body)
 }
 
-func (a *App) settingsAppearance() {
-	settingsPanel("Appearance", "How the window, dashboard and surfaces look.", func() {
-		ui.Column().Style(s.Width(s.Fill)).Children(func() {
-			a.selectRow(settings.KeyThemeMode, "Theme", "System follows the desktop appearance; Light and Dark pin it.",
-				[]string{"system", "light", "dark"}, []string{"System", "Light", "Dark"})
-			a.seedColorRow()
-			a.boolRow(settings.KeyCompactDashboard, "Compact dashboard", "Show denser server cards with less vertical padding.")
-			a.floatSelectRow(settings.KeyUIScale, "UI scale", "Scale text and controls (0.75× to 2×).",
-				[]string{"0.75", "0.85", "0.9", "1", "1.1", "1.25", "1.5", "1.75", "2"})
-			a.textRow(settings.KeyUIFontFamily, "UI font family", "Interface font; leave empty for IBM Plex Sans.", false)
-			a.boolRow(settings.KeyBackgroundImageEnabled, "Background image", "Use a background image behind the workspace when one is set.")
-			a.boolRow(settings.KeyTransparentTerminal, "Transparent terminal background", "Let the workspace background show through the terminal.")
-			a.floatSelectRow(settings.KeyWindowOpacity, "Window opacity", "Window opacity from 0.4 to 1.",
-				[]string{"0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1"})
-			a.boolRow(settings.KeyCloseToTray, "Close to tray", "Closing the window keeps MaidKit running in the system tray.")
-		})
-	})
+func formatScale(v string) string {
+	return v + "×"
 }
 
-func (a *App) seedColorRow() ui.Element {
-	initial := fmt.Sprintf("#%06X", a.prefs.Snapshot().SeedColor&0xFFFFFF)
-	sig := ui.NewSignal(initial)
-	field := iui.TextField(sig, iui.FieldOptions{Label: "Accent color (#RRGGBB)", Size: iui.FieldSmall})
-	apply := func() {
-		raw := strings.TrimPrefix(strings.TrimSpace(sig.Peek()), "#")
-		if len(raw) != 6 {
-			return
-		}
-		n, err := strconv.ParseUint(raw, 16, 32)
-		if err != nil {
-			return
-		}
-		if err := a.prefs.SetSeedColor(uint32(0xFF000000) | uint32(n)); err != nil {
-			a.notify(iui.ToneDanger, err.Error())
-		}
-		a.bumpTheme()
-		a.settingChanged()
+func formatPercent(v string) string {
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil {
+		return v
 	}
-	field.Input.OnChange(apply)
-	field.Input.OnSubmit(apply)
-	styled := field.Style(s.Width(180))
-	return settingRow("Accent color", "Brand color used where surfaces derive an accent (stored as ARGB32).", styled)
+	return fmt.Sprintf("%d%%", int(f*100+0.5))
+}
+
+func formatSeconds(v string) string {
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return v
+	}
+	if n >= 60 && n%60 == 0 {
+		return fmt.Sprintf("%d min", n/60)
+	}
+	return fmt.Sprintf("%d s", n)
+}
+
+func parseHexColor(raw string) (s.Color, bool) {
+	hex := strings.TrimPrefix(strings.TrimSpace(raw), "#")
+	if len(hex) != 6 {
+		return s.Color{}, false
+	}
+	n, err := strconv.ParseUint(hex, 16, 32)
+	if err != nil {
+		return s.Color{}, false
+	}
+	return s.RGB(
+		uint8((n>>16)&0xFF),
+		uint8((n>>8)&0xFF),
+		uint8(n&0xFF),
+	), true
+}
+
+func (a *App) settingsAppearance() {
+	settingsRowsPanel(iui.PaletteIcon, "Appearance", "Theme, accent color, scale and typography.",
+		a.selectRow(settings.KeyThemeMode, "Theme", "System follows the desktop appearance; Light and Dark pin it.",
+			[]string{"system", "light", "dark"}, []string{"System", "Light", "Dark"}),
+		a.seedColorRow(),
+		a.floatSelectRow(settings.KeyUIScale, "UI scale", "Scale text and controls from 0.75× to 2×.",
+			[]string{"0.75", "0.85", "0.9", "1", "1.1", "1.25", "1.5", "1.75", "2"}, formatScale),
+		a.textRow(settings.KeyUIFontFamily, "UI font family", "Interface font; leave empty for IBM Plex Sans.", "IBM Plex Sans", false),
+	)
+	settingsRowsPanel(iui.DashboardCustomizeIcon, "Window & surfaces", "Dashboard density, background, opacity and tray behavior.",
+		a.boolRow(settings.KeyCompactDashboard, "Compact dashboard", "Show denser server cards with less vertical padding."),
+		a.boolRow(settings.KeyBackgroundImageEnabled, "Background image", "Use a background image behind the workspace when one is set."),
+		a.boolRow(settings.KeyTransparentTerminal, "Transparent terminal background", "Let the workspace background show through the terminal."),
+		a.floatSelectRow(settings.KeyWindowOpacity, "Window opacity", "Adjust window transparency from 40% to 100%.",
+			[]string{"0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1"}, formatPercent),
+		a.boolRow(settings.KeyCloseToTray, "Close to tray", "Closing the window keeps MaidKit running in the system tray."),
+	)
+}
+
+func (a *App) seedColorRow() func() {
+	return func() {
+		settingRow("Accent color", "Brand color used where surfaces derive an accent (#RRGGBB).", func() {
+			initial := fmt.Sprintf("#%06X", a.prefs.Snapshot().SeedColor&0xFFFFFF)
+			sig := ui.NewSignal(initial)
+			ui.Box().Style(s.Of(
+				s.Width(24), s.Height(24), s.Radius(iui.RadiusCapsule),
+				s.BorderWidth(1), s.BorderColor(iui.Line), s.NoShrink(true),
+				s.Dynamic(func() s.Attr {
+					if c, ok := parseHexColor(sig.Get()); ok {
+						return s.Background(c)
+					}
+					return s.Background(iui.Primary)
+				}),
+			))
+			field := iui.TextField(sig, iui.FieldOptions{
+				Placeholder: "#0F766E",
+				Size:        iui.FieldXSmall,
+			})
+			field.Input.Label("Accent color")
+			apply := func() {
+				raw := strings.TrimPrefix(strings.TrimSpace(sig.Peek()), "#")
+				if len(raw) != 6 {
+					return
+				}
+				n, err := strconv.ParseUint(raw, 16, 32)
+				if err != nil {
+					return
+				}
+				if err := a.prefs.SetSeedColor(uint32(0xFF000000) | uint32(n)); err != nil {
+					a.notify(iui.ToneDanger, err.Error())
+				}
+				a.bumpTheme()
+				a.settingChanged()
+			}
+			field.Input.OnChange(apply)
+			field.Input.OnSubmit(apply)
+			field.Style(s.Width(140))
+		})
+	}
 }
 
 func (a *App) settingsTerminal() {
-	settingsPanel("Terminal", "Behavior shared by local shells and SSH sessions. The terminal is IUF's Ghostty-backed emulator.", func() {
-		ui.Column().Style(s.Width(s.Fill)).Children(func() {
-			a.boolRow(settings.KeyCursorAnimation, "Animated cursor", "Let the cursor blink and animate as the program asks.")
-			a.boolRow(settings.KeyBrandingEnvironment, "Branding environment", "Set TERM_PROGRAM=MaidKit in terminals.")
-			a.textRow(settings.KeyTerminalFontFamily, "Terminal font", "Font family for terminal text; empty uses IBM Plex Mono.", false)
-			a.themeRow(settings.KeyTerminalLightTheme, "Light terminal theme", "Palette used in light windows.")
-			a.themeRow(settings.KeyTerminalDarkTheme, "Dark terminal theme", "Palette used in dark windows.")
-			a.boolRow(settings.KeySelectToCopy, "Select to copy", "Copy a completed selection to the clipboard immediately.")
-			a.boolRow(settings.KeyShiftInsertPaste, "Shift+Insert paste", "Paste the clipboard on Shift+Insert.")
-			a.selectRow(settings.KeyShortcutMode, "Shortcut mode", "Plain uses the platform's usual copy/paste chords; Shifted moves them to Ctrl+Shift so plain Ctrl goes to the shell.",
-				[]string{"plain", "shifted"}, []string{"Plain chords", "Ctrl+Shift chords"})
-			a.boolRow(settings.KeyKeywordHighlight, "Keyword highlighting", "Tint errors, warnings, successes, URLs and IP addresses in terminal rows.")
-			a.boolRow(settings.KeySudoAutofill, "Sudo autofill", "Answer a sudo password prompt with the server's saved password when Enter is pressed.")
-		})
-	})
-	settingsPanel("tmux", "Control-mode tmux integration preferences carried from MaidKit.", func() {
-		ui.Column().Style(s.Width(s.Fill)).Children(func() {
-			a.boolRow(settings.KeyTmuxEnabled, "Use tmux", "Run SSH terminals inside a persistent tmux session.")
-			a.boolRow(settings.KeyTmuxDetachOnClose, "Detach on close", "Closing a tmux tab detaches from the session instead of killing it.")
-			a.boolRow(settings.KeyTmuxMouse, "tmux mouse", "Enable mouse reporting in tmux sessions.")
-		})
-	})
+	settingsRowsPanel(iui.TerminalIcon, "Terminal", "Behavior shared by local shells and SSH sessions. Powered by IUF's Ghostty-backed emulator.",
+		a.boolRow(settings.KeyCursorAnimation, "Animated cursor", "Let the cursor blink and animate as the program asks."),
+		a.boolRow(settings.KeyBrandingEnvironment, "Branding environment", "Set TERM_PROGRAM=MaidKit in terminals."),
+		a.textRow(settings.KeyTerminalFontFamily, "Terminal font", "Font family for terminal text; empty uses IBM Plex Mono.", "IBM Plex Mono", false),
+		a.themeRow(settings.KeyTerminalLightTheme, "Light terminal theme", "Palette used in light windows."),
+		a.themeRow(settings.KeyTerminalDarkTheme, "Dark terminal theme", "Palette used in dark windows."),
+		a.boolRow(settings.KeySelectToCopy, "Select to copy", "Copy a completed selection to the clipboard immediately."),
+		a.boolRow(settings.KeyShiftInsertPaste, "Shift+Insert paste", "Paste the clipboard on Shift+Insert."),
+		a.selectRow(settings.KeyShortcutMode, "Shortcut mode", "Plain uses the platform's usual copy/paste chords; Shifted moves them to Ctrl+Shift so plain Ctrl goes to the shell.",
+			[]string{"plain", "shifted"}, []string{"Plain chords", "Ctrl+Shift chords"}),
+		a.boolRow(settings.KeyKeywordHighlight, "Keyword highlighting", "Tint errors, warnings, successes, URLs and IP addresses in terminal rows."),
+		a.boolRow(settings.KeySudoAutofill, "Sudo autofill", "Answer a sudo password prompt with the server's saved password when Enter is pressed."),
+	)
+	settingsRowsPanel(iui.CodeIcon, "tmux", "Control-mode tmux integration preferences carried from MaidKit.",
+		a.boolRow(settings.KeyTmuxEnabled, "Use tmux", "Run SSH terminals inside a persistent tmux session."),
+		a.boolRow(settings.KeyTmuxDetachOnClose, "Detach on close", "Closing a tmux tab detaches from the session instead of killing it."),
+		a.boolRow(settings.KeyTmuxMouse, "tmux mouse", "Enable mouse reporting in tmux sessions."),
+	)
 }
 
 func (a *App) settingsConnections() {
-	settingsPanel("Connections and startup", "Defaults for opening the workspace and refreshing server state.", func() {
-		ui.Column().Style(s.Width(s.Fill)).Children(func() {
-			a.boolRow(settings.KeyConnectOnStartup, "Connect on startup", "Reconnect servers when the vault unlocks.")
-			a.boolRow(settings.KeyRestoreWorkspaceOnStartup, "Restore workspace", "Reopen the last workspace layout and terminal scrollback.")
-			a.boolRow(settings.KeyHideServerAddresses, "Hide server addresses", "Show only the username on server rows and records.")
-			a.boolRow(settings.KeyServerMetricsEnabled, "Server metrics", "Collect CPU, memory, disk and network readings from hosts.")
-			a.intSelectRow(settings.KeyBackgroundMetricsInterval, "Background refresh interval", "Seconds between background metric collections (15–300).",
-				[]string{"15", "30", "60", "120", "300"})
-			a.intSelectRow(settings.KeyFocusedDetailInterval, "Focused detail interval", "Seconds between readings while a detail view is focused (3–30).",
-				[]string{"3", "5", "10", "15", "30"})
-			a.selectRow(settings.KeyTransferConflictMode, "File transfer conflicts", "What to do when a destination file exists.",
-				[]string{"rename", "overwrite", "ask"}, []string{"Rename", "Overwrite", "Ask"})
-		})
-	})
+	settingsRowsPanel(iui.DnsIcon, "Connections and startup", "Defaults for opening the workspace and refreshing server state.",
+		a.boolRow(settings.KeyConnectOnStartup, "Connect on startup", "Reconnect servers when the vault unlocks."),
+		a.boolRow(settings.KeyRestoreWorkspaceOnStartup, "Restore workspace", "Reopen the last workspace layout and terminal scrollback."),
+		a.boolRow(settings.KeyHideServerAddresses, "Hide server addresses", "Show only the username on server rows and records."),
+		a.boolRow(settings.KeyServerMetricsEnabled, "Server metrics", "Collect CPU, memory, disk and network readings from hosts."),
+		a.intSelectRow(settings.KeyBackgroundMetricsInterval, "Background refresh interval", "Interval between background metric collections (15 s – 5 min).",
+			[]string{"15", "30", "60", "120", "300"}, formatSeconds),
+		a.intSelectRow(settings.KeyFocusedDetailInterval, "Focused detail interval", "Interval between readings while a detail view is focused (3 s – 30 s).",
+			[]string{"3", "5", "10", "15", "30"}, formatSeconds),
+		a.selectRow(settings.KeyTransferConflictMode, "File transfer conflicts", "What to do when a destination file exists.",
+			[]string{"rename", "overwrite", "ask"}, []string{"Rename", "Overwrite", "Ask"}),
+	)
 }
 
 func (a *App) settingsAgent() {
-	settingsPanel("AI agent", "Policy for the agent operator and its local MCP server.", func() {
-		ui.Column().Style(s.Width(s.Fill)).Children(func() {
-			a.selectRow(settings.KeyAgentRunPolicy, "Run policy", "How commands proposed by the agent are approved.",
-				[]string{"alwaysAsk", "autoReview", "alwaysApprove"}, []string{"Always ask", "Auto review", "Always approve"})
-			a.boolRow(settings.KeyAgentSecretRedaction, "Secret redaction", "Redact credentials and tokens from agent context.")
-			a.textRow(settings.KeyAgentPersonality, "System personality", "Extra system instructions for the agent (optional).", false)
-			a.textRow(settings.KeyAgentPersonalityAgent, "Personality agent", "Agent identifier that hosts the personality.", false)
-			a.selectRow(settings.KeyAgentReasoning, "Reasoning effort", "Default reasoning effort for supported models.",
-				[]string{"modelDefault", "low", "medium", "high"}, []string{"Model default", "Low", "Medium", "High"})
-		})
-	})
-	settingsPanel("Local MCP server", "Expose this vault's servers, snippets and skills to local MCP clients.", func() {
-		ui.Column().Style(s.Width(s.Fill)).Children(func() {
-			a.boolRow(settings.KeyLocalMCPEnabled, "Enable local MCP server", "Listen on a loopback port for Model Context Protocol clients.")
-			a.intFieldRow(settings.KeyLocalMCPPort, "MCP server port", "TCP port on 127.0.0.1 (default 8746).")
-			a.selectRow(settings.KeyLocalMCPReviewMode, "MCP review mode", "How tools called over MCP are reviewed.",
-				[]string{"alwaysAsk", "autoReview", "alwaysApprove"}, []string{"Always ask", "Auto review", "Always approve"})
-		})
-	})
+	settingsRowsPanel(iui.SmartToyIcon, "AI agent", "Policy for the agent operator and its local MCP server.",
+		a.selectRow(settings.KeyAgentRunPolicy, "Run policy", "How commands proposed by the agent are approved.",
+			[]string{"alwaysAsk", "autoReview", "alwaysApprove"}, []string{"Always ask", "Auto review", "Always approve"}),
+		a.boolRow(settings.KeyAgentSecretRedaction, "Secret redaction", "Redact credentials and tokens from agent context."),
+		a.textRow(settings.KeyAgentPersonality, "System personality", "Extra system instructions for the agent (optional).", "Optional", false),
+		a.textRow(settings.KeyAgentPersonalityAgent, "Personality agent", "Agent identifier that hosts the personality.", "Optional", false),
+		a.selectRow(settings.KeyAgentReasoning, "Reasoning effort", "Default reasoning effort for supported models.",
+			[]string{"modelDefault", "low", "medium", "high"}, []string{"Model default", "Low", "Medium", "High"}),
+	)
+	settingsRowsPanel(iui.PlugIcon, "Local MCP server", "Expose this vault's servers, snippets and skills to local MCP clients.",
+		a.boolRow(settings.KeyLocalMCPEnabled, "Enable local MCP server", "Listen on a loopback port for Model Context Protocol clients."),
+		a.intFieldRow(settings.KeyLocalMCPPort, "MCP server port", "TCP port on 127.0.0.1 (default 8746).", "8746"),
+		a.selectRow(settings.KeyLocalMCPReviewMode, "MCP review mode", "How tools called over MCP are reviewed.",
+			[]string{"alwaysAsk", "autoReview", "alwaysApprove"}, []string{"Always ask", "Auto review", "Always approve"}),
+	)
 }
 
 func (a *App) settingsStorage() {
-	settingsPanel("Vault and backups", "The vault file is the unit of backup and sync. Backups are encrypted with their own passphrase.", func() {
+	settingsPanel(iui.LockIcon, "Vault and backups", "The vault file is the unit of backup and sync. Backups are encrypted with their own passphrase.", func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 			ui.Text("Data directory").Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(iui.BaseContent))
 			ui.Text(a.opts.DataDir).Style(iui.MonoStyle, s.FontSize(10.5), s.TextColor(iui.Faint))
@@ -287,7 +419,7 @@ func (a *App) settingsStorage() {
 			})
 		})
 	})
-	settingsPanel("Connections", "Portable lists for moving servers between tools or teammates.", func() {
+	settingsPanel(iui.SwapHorizIcon, "Connections", "Portable lists for moving servers between tools or teammates.", func() {
 		ui.Row().Style(s.Gap(8), s.Wrap(true), s.Align(s.Center)).Children(func() {
 			iui.Button("Import connections", iui.ButtonOptions{Kind: iui.KindNeutral, OnClick: a.importConnections})
 			iui.Button("Export connections", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: a.openExportDialog})
@@ -297,16 +429,14 @@ func (a *App) settingsStorage() {
 }
 
 func (a *App) settingsSolar() {
-	settingsPanel("Solar Network", "Cloud endpoints used by the optional MaidCafe daemon and Metoer feed.", func() {
-		ui.Column().Style(s.Width(s.Fill)).Children(func() {
-			a.textRow(settings.KeyMaidCafeCloudURL, "MaidCafe cloud URL", "Absolute HTTPS URL of the cloud service (HTTPS required except loopback).", false)
-			a.textRow(settings.KeyMaidCafeWorkspaceID, "Workspace ID", "Cloud workspace this vault belongs to (optional).", false)
-		})
-	})
+	settingsRowsPanel(iui.CloudIcon, "Solar Network", "Cloud endpoints used by the optional MaidCafe daemon and Metoer feed.",
+		a.textRow(settings.KeyMaidCafeCloudURL, "MaidCafe cloud URL", "Absolute HTTPS URL of the cloud service (HTTPS required except loopback).", "https://...", false),
+		a.textRow(settings.KeyMaidCafeWorkspaceID, "Workspace ID", "Cloud workspace this vault belongs to (optional).", "Optional", false),
+	)
 }
 
 func (a *App) settingsAbout() {
-	settingsPanel("About MaidKit", "A native Go port on the Island UI Framework (IUF), using the IslandUI design blueprints (IUI).", func() {
+	settingsPanel(iui.InfoIcon, "About MaidKit", "A native Go port on the Island UI Framework (IUF), using the IslandUI design blueprints (IUI).", func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 			ui.Text("MaidKit 5.0 · native").Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent))
 			ui.Text("Vault encryption, connection import/export, history, settings and terminal sessions are stored locally. The terminal is IUF's libghostty-vt emulator.").Style(
@@ -314,11 +444,9 @@ func (a *App) settingsAbout() {
 			)
 		})
 	})
-	settingsPanel("Updates", "Update check preferences.", func() {
-		ui.Column().Style(s.Width(s.Fill)).Children(func() {
-			a.boolRow(settings.KeyUpdateChecksEnabled, "Check for updates", "Look for new releases when the app starts.")
-			a.selectRow(settings.KeyUpdateChannel, "Update channel", "Which release channel to follow.",
-				[]string{"stable", "beta", "nightly"}, []string{"Stable", "Beta", "Nightly"})
-		})
-	})
+	settingsRowsPanel(iui.SyncIcon, "Updates", "Update check preferences.",
+		a.boolRow(settings.KeyUpdateChecksEnabled, "Check for updates", "Look for new releases when the app starts."),
+		a.selectRow(settings.KeyUpdateChannel, "Update channel", "Which release channel to follow.",
+			[]string{"stable", "beta", "nightly"}, []string{"Stable", "Beta", "Nightly"}),
+	)
 }

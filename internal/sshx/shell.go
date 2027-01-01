@@ -177,10 +177,13 @@ func (s *Shell) windowChange(cols, rows, width, height int) error {
 	}
 	s.cols, s.rows = cols, rows
 	s.mu.Unlock()
+	// RFC 4254 Section 6.7: columns (width in characters) comes before rows
+	// (height in characters), followed by pixel width and height, with
+	// wantReply=false.
 	payload := ssh.Marshal(struct {
-		Rows, Columns, Width, Height uint32
-	}{uint32(rows), uint32(cols), uint32(width), uint32(height)})
-	_, err := s.session.SendRequest("window-change", true, payload)
+		Columns, Rows, Width, Height uint32
+	}{uint32(cols), uint32(rows), uint32(width), uint32(height)})
+	_, err := s.session.SendRequest("window-change", false, payload)
 	return err
 }
 

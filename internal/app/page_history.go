@@ -44,14 +44,19 @@ func (a *App) historyPage() {
 			{Key: "imports", Label: "Imports"},
 		})
 		ui.DynamicOn(a.historyTab.Get, func(tab string) {
-			switch tab {
-			case "commands":
-				a.commandsList()
-			case "imports":
-				a.importsList()
-			default:
-				a.activityList()
-			}
+			ui.Column().Style(s.Of(
+				pageMotion, s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0), s.Y(-4)),
+				s.Width(s.Fill), s.Gap(12),
+			)).Children(func() {
+				switch tab {
+				case "commands":
+					a.commandsList()
+				case "imports":
+					a.importsList()
+				default:
+					a.activityList()
+				}
+			})
 		})
 	})
 }
@@ -113,9 +118,11 @@ func (a *App) commandsList() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 			ui.For(a.commands, func(c store.CommandEntry) int64 { return c.ID }, func(c store.CommandEntry) {
 				row := ui.Row().Style(s.Of(
+					listRowMotion, s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0)),
 					s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Padding(10, 12),
 					s.Radius(iui.RadiusMark), s.Background(iui.Raised),
 					s.BorderWidth(1), s.BorderColor(iui.LineSoft),
+					s.Hover(s.Background(iui.RaisedHover)),
 				))
 				row.Children(func() {
 					ui.Text(c.Command).Style(

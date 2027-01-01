@@ -209,7 +209,9 @@ func (a *App) connectServerWithTmux(server model.Server, tmuxName string) {
 			})
 			return
 		}
-		env := map[string]string{}
+		env := map[string]string{
+			"COLORTERM": "truecolor",
+		}
 		for k, v := range server.Environment {
 			env[k] = v
 		}
@@ -276,7 +278,7 @@ func (a *App) finishSessionSetup(sess *session, term *terminal.Terminal, shell *
 	sess.shell = shell
 	sess.conn = conn
 	sess.status.Set("connected")
-	sess.detail.Set("Connected")
+	sess.detail.Set("")
 	sess.ready.Set(true)
 	sess.findOpen.Set(false)
 	a.applyTerminalTheme(sess)
@@ -309,6 +311,7 @@ func (a *App) terminalOptions(sess *session, conn io.ReadWriteCloser) terminal.O
 	opts := terminal.Options{
 		Scrollback: 10 * 1024 * 1024,
 		NoBlink:    !cfg.CursorAnimationEnabled,
+		Padding:    terminal.Padding{X: 14, Y: 10},
 		Font: terminal.Font{
 			Family: cfg.TerminalFontFamily,
 			Size:   13,
@@ -326,7 +329,6 @@ func (a *App) terminalOptions(sess *session, conn io.ReadWriteCloser) terminal.O
 					return
 				}
 				sess.title.Set(title)
-				sess.detail.Set(title)
 			})
 		},
 		OnExit: func(code int) {
