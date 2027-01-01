@@ -90,6 +90,9 @@ type App struct {
 	agent           *agentState
 	agentClient     *agent.Client
 
+	// File manager workspace state and cached SFTP connections.
+	fileManager *filesState
+
 	// Settings control signals, lazily created.
 	boolSigs   map[string]*ui.Signal[bool]
 	stringSigs map[string]*ui.Signal[string]
@@ -268,6 +271,7 @@ func New(opts Options) *App {
 		metrics: map[int64]*serverMetric{},
 	}
 	a.agent = newAgentState(a)
+	a.fileManager = newFilesState(a)
 	// Start in the saved theme mode.
 	if a.prefs.Snapshot().ThemeMode == settings.ThemeDark {
 		a.dark.Set(true)
@@ -318,6 +322,7 @@ func (a *App) bootVault() {
 func (a *App) openVault(path string, tryBlank bool) error {
 	if a.vault != nil {
 		a.resetAgent()
+		a.resetFiles()
 		a.closeAllSessions()
 		a.closeAllMetrics()
 		_ = a.vault.Close()
@@ -519,6 +524,7 @@ func (a *App) createVault(name, password string) error {
 // Lock closes sessions and forgets the vault data key.
 func (a *App) Lock() {
 	a.resetAgent()
+	a.resetFiles()
 	a.closeAllSessions()
 	a.closeAllMetrics()
 	if a.vault != nil {
@@ -570,6 +576,7 @@ func (a *App) refreshData() {
 	a.commands.Set(commands)
 	a.imports.Set(imports)
 	a.snippets.Set(snippets)
+	a.syncFilesServers()
 	a.refreshAgent()
 	a.refreshRestoreOffer()
 }
