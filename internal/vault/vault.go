@@ -347,6 +347,57 @@ func (v *Vault) SyncPassphrase(ctx context.Context) (string, error) {
 	return OpenString(key, sealed, "sync-passphrase")
 }
 
+// StoreTailscaleAuthKey encrypts and stores the Tailscale auth key,
+// matching the Flutter vault metadata columns and AAD context.
+func (v *Vault) StoreTailscaleAuthKey(ctx context.Context, authKey string) error {
+	key, err := v.dataKey()
+	if err != nil {
+		return err
+	}
+	sealed, err := SealString(key, authKey, "tailscale-auth-key")
+	if err != nil {
+		return err
+	}
+	m, err := v.metadata(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = v.db.ExecContext(ctx, `UPDATE vault_metadata
+		SET encrypted_tailscale_auth_key = ?, tailscale_auth_key_nonce = ?
+		WHERE id = ?`, sealed.Bytes, sealed.Nonce, m.ID)
+	return err
+}
+
+// TailscaleAuthKey decrypts the stored Tailscale auth key, or "" when none is
+// stored.
+func (v *Vault) TailscaleAuthKey(ctx context.Context) (string, error) {
+	key, err := v.dataKey()
+	if err != nil {
+		return "", err
+	}
+	m, err := v.metadata(ctx)
+	if err != nil {
+		return "", err
+	}
+	if m.EncryptedTailscaleKey == nil || m.TailscaleKeyNonce == nil {
+		return "", nil
+	}
+	sealed := Sealed{Bytes: *m.EncryptedTailscaleKey, Nonce: *m.TailscaleKeyNonce}
+	return OpenString(key, sealed, "tailscale-auth-key")
+}
+
+// ClearTailscaleAuthKey removes the stored Tailscale auth key.
+func (v *Vault) ClearTailscaleAuthKey(ctx context.Context) error {
+	m, err := v.metadata(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = v.db.ExecContext(ctx, `UPDATE vault_metadata
+		SET encrypted_tailscale_auth_key = NULL, tailscale_auth_key_nonce = NULL
+		WHERE id = ?`, m.ID)
+	return err
+}
+
 // Encrypt seals value under the vault data key with context as AAD.
 func (v *Vault) Encrypt(value, context string) (Sealed, error) {
 	key, err := v.dataKey()

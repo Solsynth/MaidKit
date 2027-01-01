@@ -58,6 +58,26 @@ var ErrHostKeyUnknown = errors.New("ssh: unknown host key")
 // caller prompt and pin the key.
 type HostKeyFunc func(algorithm, fingerprint string) error
 
+// AuthPrompt is one keyboard-interactive prompt shown to the user (second
+// factor code, bastion menu, token, ...).
+type AuthPrompt struct {
+	Text         string
+	Obscure      bool
+	InitialValue string
+}
+
+// AuthChallenge is one keyboard-interactive challenge from the SSH server.
+type AuthChallenge struct {
+	ServerName  string
+	Name        string
+	Instruction string
+	Prompts     []AuthPrompt
+}
+
+// ChallengeFunc asks the user to answer a keyboard-interactive challenge.
+// Returning an error (or nil answers) cancels that authentication attempt.
+type ChallengeFunc func(AuthChallenge) ([]string, error)
+
 // Dialer dials servers and resolves credentials and jump hosts.
 type Dialer struct {
 	// Credential decrypts the credential for a server.
@@ -68,6 +88,9 @@ type Dialer struct {
 	Server func(ctx context.Context, id int64) (model.Server, error)
 	// Timeout overrides the network handshake timeout (tests use short ones).
 	Timeout time.Duration
+	// Challenge asks the user to answer non-password keyboard-interactive
+	// prompts. Nil only answers prompts recognized as the account password.
+	Challenge ChallengeFunc
 }
 
 // Conn is an authenticated SSH client and the hops that keep it alive.
@@ -174,7 +197,7 @@ func (d *Dialer) dial(ctx context.Context, server model.Server, hostKey HostKeyF
 
 	var algo, fingerprint string
 	var keyErr error
-	auths, err := authMethods(cred)
+	auths, err := authMethods(cred, server.Name, d.Challenge)
 	if err != nil {
 		cleanup()
 		return nil, err
@@ -231,7 +254,7 @@ func friendlyAuthError(err error) error {
 	return err
 }
 
-func authMethods(cred model.ServerCredential) ([]ssh.AuthMethod, error) {
+func authMethods(cred model.ServerCredential, serverName string, challenge ChallengeFunc) ([]ssh.AuthMethod, error) {
 	switch cred.Type {
 	case model.CredentialPassword:
 		password := ""
@@ -239,13 +262,7 @@ func authMethods(cred model.ServerCredential) ([]ssh.AuthMethod, error) {
 			password = *cred.Password
 		}
 		answers := ssh.KeyboardInteractive(func(name, instruction string, questions []string, echos []bool) ([]string, error) {
-			out := make([]string, len(questions))
-			for i, q := range questions {
-				if isPasswordPrompt(q) {
-					out[i] = password
-				}
-			}
-			return out, nil
+			return answerKeyboardChallenge(cred, serverName, challenge, name, instruction, questions, echos)
 		})
 		return []ssh.AuthMethod{ssh.Password(password), answers}, nil
 	case model.CredentialPrivateKey:
@@ -262,18 +279,93 @@ func authMethods(cred model.ServerCredential) ([]ssh.AuthMethod, error) {
 		if err != nil {
 			return nil, fmt.Errorf("ssh: parse private key: %w", err)
 		}
-		return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil
+		methods := []ssh.AuthMethod{ssh.PublicKeys(signer)}
+		if challenge != nil {
+			methods = append(methods, ssh.KeyboardInteractive(func(name, instruction string, questions []string, echos []bool) ([]string, error) {
+				return answerKeyboardChallenge(cred, serverName, challenge, name, instruction, questions, echos)
+			}))
+		}
+		return methods, nil
 	case model.CredentialAgent:
 		signer, err := agentSigner(cred)
 		if err != nil {
 			return nil, err
 		}
-		return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil
+		methods := []ssh.AuthMethod{ssh.PublicKeys(signer)}
+		if challenge != nil {
+			methods = append(methods, ssh.KeyboardInteractive(func(name, instruction string, questions []string, echos []bool) ([]string, error) {
+				return answerKeyboardChallenge(cred, serverName, challenge, name, instruction, questions, echos)
+			}))
+		}
+		return methods, nil
 	case model.CredentialNone, "":
 		return nil, nil
 	default:
 		return nil, fmt.Errorf("ssh: unsupported credential type %q", cred.Type)
 	}
+}
+
+// answerKeyboardChallenge mirrors Flutter's _answerAuthChallenge: password
+// prompts are filled silently, and any other prompt goes to the UI challenge
+// (or receives the stored password for unattended password connections).
+func answerKeyboardChallenge(cred model.ServerCredential, serverName string, challenge ChallengeFunc, name, instruction string, questions []string, echos []bool) ([]string, error) {
+	if len(questions) == 0 {
+		return []string{}, nil
+	}
+	password := ""
+	hasPassword := false
+	if cred.Type == model.CredentialPassword && cred.Password != nil && *cred.Password != "" {
+		password = *cred.Password
+		hasPassword = true
+	}
+	detected := make([]string, len(questions))
+	allDetected := true
+	for i, q := range questions {
+		if hasPassword && isPasswordPrompt(q) {
+			detected[i] = password
+		} else {
+			allDetected = false
+		}
+	}
+	if allDetected && hasPassword {
+		return detected, nil
+	}
+	if challenge == nil {
+		if !hasPassword {
+			return nil, errors.New("ssh: keyboard-interactive challenge requires user input")
+		}
+		out := make([]string, len(questions))
+		for i := range out {
+			out[i] = password
+		}
+		return out, nil
+	}
+	prompts := make([]AuthPrompt, len(questions))
+	for i := range questions {
+		initial := ""
+		if hasPassword && isPasswordPrompt(questions[i]) {
+			initial = password
+		}
+		obscure := true
+		if i < len(echos) {
+			obscure = !echos[i]
+		}
+		prompts[i] = AuthPrompt{Text: questions[i], Obscure: obscure, InitialValue: initial}
+	}
+	answers, err := challenge(AuthChallenge{ServerName: serverName, Name: name, Instruction: instruction, Prompts: prompts})
+	if err != nil {
+		return nil, err
+	}
+	if answers == nil {
+		return nil, errors.New("ssh: authentication challenge canceled")
+	}
+	if len(answers) != len(questions) {
+		return nil, errors.New("ssh: authentication challenge answer count mismatch")
+	}
+	for i := range answers {
+		answers[i] = strings.TrimSpace(answers[i])
+	}
+	return answers, nil
 }
 
 func isPasswordPrompt(question string) bool {

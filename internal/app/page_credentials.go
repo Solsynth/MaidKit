@@ -13,28 +13,30 @@ import (
 
 // credentialForm holds the editable fields of the credential dialog.
 type credentialForm struct {
-	id         int64
-	existing   model.CredentialType
-	name       *ui.Signal[string]
-	kind       *ui.Signal[string]
-	password   *ui.Signal[string]
-	privateKey *ui.Signal[string]
-	passphrase *ui.Signal[string]
-	publicKey  *ui.Signal[string]
-	comment    *ui.Signal[string]
-	errorMsg   *ui.Signal[string]
+	id              int64
+	existing        model.CredentialType
+	name            *ui.Signal[string]
+	kind            *ui.Signal[string]
+	password        *ui.Signal[string]
+	privateKey      *ui.Signal[string]
+	passphrase      *ui.Signal[string]
+	publicKey       *ui.Signal[string]
+	comment         *ui.Signal[string]
+	generatedPublic *ui.Signal[string]
+	errorMsg        *ui.Signal[string]
 }
 
 func newCredentialForm(credential *model.Credential) *credentialForm {
 	form := &credentialForm{
-		name:       ui.NewSignal(""),
-		kind:       ui.NewSignal(string(model.CredentialPassword)),
-		password:   ui.NewSignal(""),
-		privateKey: ui.NewSignal(""),
-		passphrase: ui.NewSignal(""),
-		publicKey:  ui.NewSignal(""),
-		comment:    ui.NewSignal(""),
-		errorMsg:   ui.NewSignal(""),
+		name:            ui.NewSignal(""),
+		kind:            ui.NewSignal(string(model.CredentialPassword)),
+		password:        ui.NewSignal(""),
+		privateKey:      ui.NewSignal(""),
+		passphrase:      ui.NewSignal(""),
+		publicKey:       ui.NewSignal(""),
+		comment:         ui.NewSignal(""),
+		generatedPublic: ui.NewSignal(""),
+		errorMsg:        ui.NewSignal(""),
 	}
 	if credential != nil {
 		form.id = credential.ID
@@ -144,7 +146,7 @@ func (a *App) openCredentialEditor(credential *model.Credential) {
 
 func (a *App) credentialDialog() {
 	iui.Dialog(a.credentialFormOpen, iui.DialogOptions{
-		Title: "Credential", MaxWidth: 560,
+		Title: "Credential", MaxWidth: 560, MaxHeight: 760,
 		OnClose: func() {
 			a.credentialFormOpen.Set(false)
 			a.credentialForm.Set(nil)
@@ -181,13 +183,46 @@ func (a *App) credentialDialog() {
 					case model.CredentialPrivateKey:
 						iui.TextArea(form.privateKey, iui.FieldOptions{
 							Label: "Private key", Placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----",
-						}).Style(s.Of(s.Width(s.Fill), s.MinHeight(110)))
+						}).Style(s.Of(s.Width(s.Fill), s.MinHeight(84)))
 						iui.TextField(form.passphrase, iui.FieldOptions{Label: "Key passphrase", Password: true, Placeholder: keepHint}).Style(s.Width(s.Fill))
+						ui.Row().Style(s.Gap(8), s.Wrap(true), s.Align(s.Center)).Children(func() {
+							a.outlinedActionButton("Generate Ed25519", iui.KeyIcon, func() {
+								a.generateCredentialKey(form, "ed25519", 0)
+							})
+							a.outlinedActionButton("Generate RSA 3072", iui.KeyIcon, func() {
+								a.generateCredentialKey(form, "rsa", 3072)
+							})
+						})
+						ui.DynamicOn(form.generatedPublic.Get, func(pub string) {
+							if pub == "" {
+								return
+							}
+							iui.Note(iui.ToneSuccess, "Public key ready to install on servers:")
+							ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+								ui.Text(pub).Style(s.Of(
+									s.Grow(1), s.MinWidth(0), s.FontSize(11), s.TextColor(iui.BaseContent),
+									s.NoWrap(true), s.Overflow(s.Clip),
+								))
+								iui.CopyButton(pub)
+							})
+						})
 					case model.CredentialAgent:
 						iui.TextField(form.publicKey, iui.FieldOptions{Label: "Agent public key (base64 wire blob)", Placeholder: keepHint}).Style(s.Width(s.Fill))
 						iui.TextField(form.comment, iui.FieldOptions{Label: "Agent comment"}).Style(s.Width(s.Fill))
 					default:
-						iui.TextField(form.password, iui.FieldOptions{Label: "Password", Password: true, Placeholder: keepHint}).Style(s.Width(s.Fill))
+						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.End)).Children(func() {
+							ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+								iui.TextField(form.password, iui.FieldOptions{Label: "Password", Password: true, Placeholder: keepHint}).Style(s.Width(s.Fill))
+							})
+							a.outlinedActionButton("Generate", iui.AutoFixHighIcon, func() {
+								pw, err := generatePassword(20, true, true, true, true)
+								if err != nil {
+									form.errorMsg.Set(err.Error())
+									return
+								}
+								form.password.Set(pw)
+							})
+						})
 					}
 				})
 				ui.DynamicOn(form.errorMsg.Get, func(message string) {
