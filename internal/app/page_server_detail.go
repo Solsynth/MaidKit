@@ -52,6 +52,23 @@ type serverDetailState struct {
 
 	// exec overrides the SSH command runner for tests; nil uses the dialer.
 	exec func(ctx context.Context, srv model.Server, cmd string) (string, error)
+
+	// extra holds per-tab state added by each detail tab file.
+	extra map[string]any
+}
+
+// extraFor returns the per-server tab state stored under key, creating it on
+// first use. It is called on the main thread only.
+func (st *serverDetailState) extraFor(key string, make func() any) any {
+	if st.extra == nil {
+		st.extra = map[string]any{}
+	}
+	if v, ok := st.extra[key]; ok {
+		return v
+	}
+	v := make()
+	st.extra[key] = v
+	return v
 }
 
 func (a *App) detailStateFor(serverID int64) *serverDetailState {
@@ -86,6 +103,7 @@ func (a *App) detailStateFor(serverID int64) *serverDetailState {
 		healthLoading: ui.NewSignal(false),
 		healthError:   ui.NewSignal(""),
 		healthReport:  ui.NewSignal[*maidcafe.HealthReport](nil),
+		extra:         map[string]any{},
 	}
 	a.detailStates[serverID] = st
 	return st
@@ -195,10 +213,22 @@ func (a *App) serverDetailPage() {
 						switch tab {
 						case "processes":
 							a.detailProcessesTab(srv, m, st)
+						case "runtimes":
+							a.detailRuntimeTab(srv, m, st)
 						case "systemd":
 							a.detailSystemdTab(srv, st)
+						case "web":
+							a.detailWebServerTab(srv, st)
+						case "databases":
+							a.detailDatabaseTab(srv, m, st)
+						case "containers":
+							a.detailContainersTab(srv, m, st)
+						case "images":
+							a.detailImagesTab(srv, m, st)
 						case "crontab":
 							a.detailCrontabTab(srv, st)
+						case "packages":
+							a.detailPackagesTab(srv, m, st)
 						case "firewall":
 							a.detailFirewallTab(srv, st)
 						case "forwarding":
@@ -485,15 +515,21 @@ func (a *App) detailTabStrip(srv model.Server, m *serverMetric, st *serverDetail
 	}{
 		{"activity", "Activity", iui.InsightsIcon},
 		{"processes", "Processes", iui.TerminalIcon},
+		{"runtimes", "Runtimes", iui.CodeIcon},
 		{"systemd", "Services", iui.SettingsIcon},
+		{"web", "Web servers", iui.GlobeIcon},
+		{"databases", "Databases", iui.AccountBalanceIcon},
+		{"containers", "Containers", iui.ToolsIcon},
+		{"images", "Images", iui.ImageIcon},
 		{"crontab", "Crontab", iui.ScheduleIcon},
+		{"packages", "Packages", iui.InboxIcon},
 		{"firewall", "Firewall", iui.SecurityIcon},
-		{"forwarding", "Port forwarding", iui.SwapHorizIcon},
+		{"forwarding", "Forwarding", iui.SwapHorizIcon},
 		{"maidcafe", "MaidCafe", iui.CloudIcon},
 	}
 	strip := ui.Row().Style(s.Of(
-		s.Width(s.Fill), s.Height(44), s.NoShrink(true),
-		s.Background(p.ContainerHigh), s.PaddingX(8), s.Gap(2), s.Align(s.Stretch),
+		s.Width(s.Fill), s.NoShrink(true), s.Wrap(true),
+		s.Background(p.ContainerHigh), s.Padding(4, 8), s.Gap(2), s.Align(s.Center),
 	))
 	strip.Children(func() {
 		for _, t := range tabs {
@@ -501,7 +537,7 @@ func (a *App) detailTabStrip(srv model.Server, m *serverMetric, st *serverDetail
 			btn := ui.ButtonBase().Label(t.label).Style(s.Of(
 				controlMotion,
 				s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.SpaceBetween),
-				s.Padding(0, 12), s.NoShrink(true), s.Background(s.Transparent),
+				s.Height(40), s.Padding(0, 10), s.NoShrink(true), s.Background(s.Transparent),
 				s.Hover(s.Background(blend(p.OnSurface, p.ContainerHigh, 0.05))),
 			))
 			btn.OnClick(func() {
@@ -509,12 +545,26 @@ func (a *App) detailTabStrip(srv model.Server, m *serverMetric, st *serverDetail
 				switch t.id {
 				case "processes":
 					a.loadServerProcesses(srv, st)
+				case "runtimes":
+					a.loadServerRuntimes(srv, m, st)
 				case "systemd":
 					a.loadServerSystemd(srv, st)
+				case "web":
+					a.loadServerWebServers(srv, st)
+				case "databases":
+					a.loadServerDatabases(srv, m, st)
+				case "containers":
+					a.loadServerContainers(srv, m, st)
+				case "images":
+					a.loadServerImages(srv, m, st)
 				case "crontab":
 					a.loadServerCrontab(srv, st)
+				case "packages":
+					a.loadServerPackages(srv, m, st)
 				case "firewall":
 					a.loadServerFirewall(srv, st)
+				case "forwarding":
+					a.loadServerForwardConfigs(srv, st)
 				case "maidcafe":
 					a.loadServerHealthReport(srv, m, st)
 				}
@@ -994,109 +1044,6 @@ func (a *App) detailProcessesTab(srv model.Server, m *serverMetric, st *serverDe
 					if shown == 0 {
 						ui.Box().Style(s.Padding(24), s.Align(s.Center)).Children(func() {
 							ui.Text("No matching processes.").Style(s.FontSize(13), s.TextColor(p.OnSurfaceVariant))
-						})
-					}
-				})
-			})
-		})
-	})
-}
-
-// --- Port forwarding tab ---
-
-func (a *App) detailForwardingTab(srv model.Server, m *serverMetric, st *serverDetailState) {
-	p := a.colors
-	iui.ScrollView(iui.ScrollOptions{Color: p.Container}, func() {
-		col := ui.Column().Style(s.Of(s.Width(s.Fill), s.Padding(16), s.Gap(14)))
-		col.Children(func() {
-			// Add local forward form.
-			formCard := ui.Column().Style(s.Of(
-				s.Width(s.Fill), s.Padding(14), s.Gap(10),
-				s.Radius(iui.RadiusControl), s.Background(p.ContainerHigh),
-			))
-			formCard.Children(func() {
-				ui.Text("New local SSH port forward").Style(s.Of(
-					s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
-				))
-				ui.Text("Forward a local loopback address through this server's SSH connection to a remote host:port.").Style(s.Of(
-					s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant),
-				))
-				row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(10), s.Align(s.End)))
-				row.Children(func() {
-					iui.TextField(st.fwdBind, iui.FieldOptions{
-						Label:       "Local bind",
-						Placeholder: "127.0.0.1:0",
-					}).Style(s.Grow(1), s.MinWidth(0))
-					iui.TextField(st.fwdTarget, iui.FieldOptions{
-						Label:       "Remote target",
-						Placeholder: "127.0.0.1:8080",
-					}).Style(s.Grow(1), s.MinWidth(0))
-					btn := a.tonalButton("Start", iui.AddIcon, func() {
-						st.fwdError.Set("")
-						bind := strings.TrimSpace(st.fwdBind.Peek())
-						target := strings.TrimSpace(st.fwdTarget.Peek())
-						if target == "" {
-							st.fwdError.Set("Enter a remote target (e.g. 127.0.0.1:8080).")
-							return
-						}
-						if err := a.startUserPortForward(srv.ID, bind, target); err != nil {
-							st.fwdError.Set(err.Error())
-							return
-						}
-						a.notify(iui.ToneSuccess, "Port forward started")
-					})
-					btn.Style(s.Height(38))
-				})
-				ui.Show(func() bool { return st.fwdError.Get() != "" }, func() {
-					iui.Note(iui.ToneDanger, st.fwdError.Get())
-				})
-			})
-
-			// Active forwards list.
-			ui.Dynamic(func() {
-				items := m.forwards.Get()
-				if len(items) == 0 {
-					iui.EmptyState(iui.EmptyStateOptions{
-						Icon:  iui.SwapHorizIcon,
-						Title: "No active port forwards",
-						Body:  "Start a local forward above, or connect to a MaidCafe host to see its automatic tunnel here.",
-					})
-					return
-				}
-				list := ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8)))
-				list.Children(func() {
-					for _, it := range items {
-						it := it
-						row := ui.Row().Style(s.Of(
-							s.Width(s.Fill), s.Padding(10, 14), s.Gap(10), s.Align(s.Center),
-							s.Radius(iui.RadiusControl), s.Background(p.ContainerHigh),
-						))
-						row.Children(func() {
-							iui.SwapHorizIcon.Element(18).Style(s.TextColor(p.Primary), s.NoShrink(true))
-							infoCol := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2)))
-							infoCol.Children(func() {
-								ui.Text(fmt.Sprintf("%s  →  %s", it.BindAddr, it.TargetAddr)).Style(s.Of(
-									s.Font(uiFontMono), s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
-								))
-								ui.Text(it.Label).Style(s.Of(
-									s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
-								))
-							})
-							if it.System {
-								tag := ui.Box().Style(s.Of(
-									s.Padding(2, 8), s.Radius(iui.RadiusCapsule), s.Background(p.SecondaryContainer),
-								))
-								tag.Children(func() {
-									ui.Text("Managed").Style(s.Of(
-										s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSecondaryContainer),
-									))
-								})
-							} else {
-								iui.IconButton("Stop forward", iui.StopIcon, iui.ButtonOptions{
-									Kind: iui.KindQuiet, Size: iui.SizeSmall,
-									OnClick: func() { a.stopUserPortForward(srv.ID, it.ID) },
-								})
-							}
 						})
 					}
 				})

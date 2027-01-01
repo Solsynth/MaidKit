@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"fmt"
+	"io"
+	"net"
 	"strconv"
 	"strings"
 	"sync"
@@ -67,14 +69,17 @@ type serverInfo struct {
 	DaemonVer   string
 }
 
-// portForwardItem is one active SSH local port forward for a server.
+// portForwardItem is one active SSH port forward for a server.
 type portForwardItem struct {
 	ID         string
 	BindAddr   string
 	TargetAddr string
 	System     bool // true for internal MaidCafe tunnel
 	Label      string
-	fwd        *sshx.Forward
+	Direction  model.PortForwardDirection
+	Kind       model.PortForwardKind
+	Spec       string
+	closer     io.Closer
 }
 
 // serverMetric holds one server's live connection state, MaidCafe client,
@@ -324,6 +329,12 @@ func (a *App) connectMetrics(server model.Server) {
 		if ctx.Err() != nil {
 			return
 		}
+		a.post(func() {
+			if m.gen != gen || ctx.Err() != nil {
+				return
+			}
+			a.startAutoPortForwards(server)
+		})
 
 		// Try to establish a MaidCafe client (direct override first, else SSH forward).
 		var mcClient *maidcafe.Client
@@ -616,6 +627,8 @@ func (a *App) syncSystemForwardRow(m *serverMetric, mc *maidcafe.Client, server 
 			TargetAddr: fmt.Sprintf("127.0.0.1:%d", port),
 			System:     true,
 			Label:      "MaidCafe daemon",
+			Direction:  model.ForwardLocal,
+			Kind:       model.ForwardTCP,
 		}}, next...)
 	}
 	m.forwards.Set(next)
@@ -624,27 +637,24 @@ func (a *App) syncSystemForwardRow(m *serverMetric, mc *maidcafe.Client, server 
 // startUserPortForward opens a user-configured local SSH port forward on an
 // active server connection.
 func (a *App) startUserPortForward(serverID int64, bindAddr, targetAddr string) error {
-	m := a.metricFor(serverID)
-	conn := m.getConn()
-	if conn == nil {
-		return fmt.Errorf("connect to the server over SSH before creating a port forward")
+	bindHost, bindPort, err := net.SplitHostPort(strings.TrimSpace(bindAddr))
+	if err != nil || strings.TrimSpace(bindAddr) == "" {
+		bindHost, bindPort = "127.0.0.1", "0"
 	}
-	fwd, err := conn.ForwardLocal(bindAddr, targetAddr)
+	port, _ := strconv.Atoi(bindPort)
+	targetHost, targetPortText, err := net.SplitHostPort(strings.TrimSpace(targetAddr))
 	if err != nil {
-		return err
+		return fmt.Errorf("invalid target %q: %w", targetAddr, err)
 	}
-	m.fwdSeq++
-	item := portForwardItem{
-		ID:         fmt.Sprintf("fwd-%d", m.fwdSeq),
-		BindAddr:   fwd.Addr(),
-		TargetAddr: targetAddr,
-		Label:      "Local forward",
-		fwd:        fwd,
+	targetPort, err := strconv.Atoi(targetPortText)
+	if err != nil || targetPort <= 0 {
+		return fmt.Errorf("invalid target port in %q", targetAddr)
 	}
-	cur := m.forwards.Peek()
-	next := append(append([]portForwardItem(nil), cur...), item)
-	m.forwards.Set(next)
-	return nil
+	return a.startPortForward(serverID, model.PortForwardConfig{
+		Direction: model.ForwardLocal, Kind: model.ForwardTCP,
+		BindHost: bindHost, BindPort: port,
+		TargetHost: targetHost, TargetPort: targetPort,
+	})
 }
 
 // stopUserPortForward closes and removes one user-created port forward.
@@ -654,8 +664,8 @@ func (a *App) stopUserPortForward(serverID int64, id string) {
 	next := make([]portForwardItem, 0, len(cur))
 	for _, it := range cur {
 		if it.ID == id && !it.System {
-			if it.fwd != nil {
-				_ = it.fwd.Close()
+			if it.closer != nil {
+				_ = it.closer.Close()
 			}
 			continue
 		}
@@ -667,8 +677,8 @@ func (a *App) stopUserPortForward(serverID int64, id string) {
 func (a *App) closeUserForwards(m *serverMetric) {
 	cur := m.forwards.Peek()
 	for _, it := range cur {
-		if it.fwd != nil {
-			_ = it.fwd.Close()
+		if it.closer != nil {
+			_ = it.closer.Close()
 		}
 	}
 	a.post(func() {
