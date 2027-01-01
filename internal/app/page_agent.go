@@ -1,6 +1,7 @@
 package app
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -248,7 +249,7 @@ func (a *App) agentChat(st *agentState) {
 			tick := st.transcriptTick.Peek()
 			if tick != st.lastScrollTick {
 				st.lastScrollTick = tick
-				st.scroll.ScrollTo(0, st.scroll.MaxY())
+				st.scroll.ScrollTo(0, math.MaxFloat32)
 			}
 		})
 		a.agentProposalBar(st)
@@ -372,7 +373,7 @@ func (a *App) agentToolCard(st *agentState, m *agentMessage) {
 		if m.preview != "" {
 			ui.Text(m.preview).Style(
 				iui.MonoStyle, s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
-				s.LineHeight(1.45), s.MaxLines(6), s.Overflow(s.Clip),
+				s.LineHeight(1.45), s.MaxLines(6), s.Overflow(s.Clip), s.Width(s.Fill),
 			)
 		}
 		ui.DynamicOn(m.text.Get, func(text string) {

@@ -343,13 +343,29 @@ func (st *agentState) reloadConversations() {
 }
 
 func (st *agentState) appendMessage(kind agentMessageKind, text string) *agentMessage {
+	return st.pushMessage(st.newMessage(kind, text))
+}
+
+// appendToolMessage adds an action card. The preview is attached before the
+// message is published because the transcript's keyed rows build as soon as
+// the list changes.
+func (st *agentState) appendToolMessage(text, preview string) *agentMessage {
+	msg := st.newMessage(agentToolMessage, text)
+	msg.preview = preview
+	return st.pushMessage(msg)
+}
+
+func (st *agentState) newMessage(kind agentMessageKind, text string) *agentMessage {
 	st.seq++
-	msg := &agentMessage{
+	return &agentMessage{
 		ID:   st.seq,
 		Kind: kind,
 		text: ui.NewSignal(text),
 		live: ui.NewSignal(false),
 	}
+}
+
+func (st *agentState) pushMessage(msg *agentMessage) *agentMessage {
 	next := append(append([]*agentMessage(nil), st.messages.Peek()...), msg)
 	st.messages.Set(next)
 	st.tickTranscript()
@@ -756,8 +772,7 @@ func (st *agentState) approveProposal(autoApproved bool) {
 	st.thinking.Set(false)
 	st.streamMsg = nil
 
-	card := st.appendMessage(agentToolMessage, prop.Title()+":\n")
-	card.preview = prop.Detail()
+	card := st.appendToolMessage(prop.Title()+":\n", prop.Detail())
 	card.autoApproved = autoApproved
 	card.live.Set(true)
 	st.tickTranscript()

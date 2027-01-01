@@ -124,6 +124,9 @@ func TestAgentProviderDialogAndChatToolApproval(t *testing.T) {
 	if !tt.HasText("Create snippet") || !tt.HasText("Disk check") {
 		t.Fatalf("proposal card missing: %q", tt.Texts())
 	}
+	if !tt.HasText("df -h") {
+		t.Fatalf("proposal preview missing: %q", tt.Texts())
+	}
 	if got := application.agent.messages.Peek(); len(got) != 1 || got[0].Kind != agentUserMessage {
 		t.Fatalf("messages = %d", len(got))
 	}
