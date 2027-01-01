@@ -65,18 +65,24 @@ func (a *App) workspace() {
 		))
 		content.Children(func() {
 			ui.DynamicOn(a.page.Get, func(page string) {
-				switch page {
-				case "terminal":
-					a.terminalPage()
-				case "history":
-					a.historyPage()
-				case "vault":
-					a.vaultPage()
-				case "settings":
-					a.settingsPage()
-				default:
-					a.dashboardPage()
-				}
+				pageBox := ui.Box().Style(s.Of(
+					s.Width(s.Fill), s.Height(s.Fill), pageMotion,
+					s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0), s.Y(-4)),
+				))
+				pageBox.Children(func() {
+					switch page {
+					case "terminal":
+						a.terminalPage()
+					case "history":
+						a.historyPage()
+					case "vault":
+						a.vaultPage()
+					case "settings":
+						a.settingsPage()
+					default:
+						a.dashboardPage()
+					}
+				})
 			})
 		})
 	})
@@ -181,6 +187,7 @@ func auxTabInfo(key string) (string, iui.Icon) {
 func (a *App) tabChip(label string, icon iui.Icon, active func() bool, labelSig *ui.Signal[string], onClick, onClose func()) {
 	p := a.colors
 	tab := ui.ButtonBase().Label(label).Style(s.Of(
+		controlMotion,
 		s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6),
 		s.Height(32), s.NoShrink(true), s.Padding(0, 12), s.Radius(iui.RadiusControl),
 		s.Font(uiFontSans), s.FontSize(13), s.LineHeight(1.2),

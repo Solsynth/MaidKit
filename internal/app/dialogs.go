@@ -85,10 +85,10 @@ func (a *App) serverFormBody(form *serverForm) {
 		ui.Text(heading).Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(iui.BaseContent))
 		iui.TextField(form.name, iui.FieldOptions{Label: "Name", Placeholder: "prod-db"}).Style(s.Width(s.Fill))
 
-		ui.Row().Style(s.Gap(12), s.Align(s.End)).Children(func() {
-			ui.Column().Style(s.Grow(1), s.Gap(6)).Children(func() {
-				ui.Text("Connection type").Style(iui.FieldLabelStyle)
-				ui.Select(form.connectionType, []string{"ssh", "serial", "maidcafe"}).Style(s.Width(s.Fill))
+		ui.Row().Style(s.Gap(12)).Children(func() {
+			ui.Column().Style(s.Grow(1)).Children(func() {
+				iui.Select(form.connectionType, []string{"ssh", "serial", "maidcafe"},
+					iui.SelectOptions{Label: "Connection type"}).Style(s.Width(s.Fill))
 			})
 			ui.Column().Style(s.Grow(1), s.Width(120)).Children(func() {
 				iui.TextField(form.port, iui.FieldOptions{Label: "Port"}).Style(s.Width(s.Fill))
@@ -116,12 +116,12 @@ func (a *App) serverFormBody(form *serverForm) {
 			})
 			ui.Row().Style(s.Gap(12)).Children(func() {
 				ui.Column().Style(s.Grow(1)).Children(func() {
-					ui.Text("Parity").Style(iui.FieldLabelStyle)
-					ui.Select(form.serialParity, []string{"none", "even", "odd"}).Style(s.Width(s.Fill))
+					iui.Select(form.serialParity, []string{"none", "even", "odd"},
+						iui.SelectOptions{Label: "Parity"}).Style(s.Width(s.Fill))
 				})
 				ui.Column().Style(s.Grow(1)).Children(func() {
-					ui.Text("Flow control").Style(iui.FieldLabelStyle)
-					ui.Select(form.serialFlow, []string{"none", "hardware", "software"}).Style(s.Width(s.Fill))
+					iui.Select(form.serialFlow, []string{"none", "hardware", "software"},
+						iui.SelectOptions{Label: "Flow control"}).Style(s.Width(s.Fill))
 				})
 				ui.Column().Style(s.Width(90)).Children(func() {
 					iui.TextField(form.serialBits, iui.FieldOptions{Label: "Data bits"}).Style(s.Width(s.Fill))
@@ -133,10 +133,8 @@ func (a *App) serverFormBody(form *serverForm) {
 		})
 
 		ui.Text("Authentication").Style(iui.EyebrowStyle)
-		ui.Column().Style(s.Gap(6)).Children(func() {
-			ui.Text("Type").Style(iui.FieldLabelStyle)
-			ui.Select(form.authType, []string{"password", "privateKey", "sshAgent", "none"}).Style(s.Width(s.Fill))
-		})
+		iui.Select(form.authType, []string{"password", "privateKey", "sshAgent", "none"},
+			iui.SelectOptions{Label: "Type"}).Style(s.Width(s.Fill))
 		ui.Show(func() bool { return form.authType.Get() == string(model.CredentialPassword) }, func() {
 			iui.TextField(form.password, iui.FieldOptions{Label: "Password", Password: true, Placeholder: "Leave blank to keep the saved password"}).Style(s.Width(s.Fill))
 		})
@@ -150,10 +148,8 @@ func (a *App) serverFormBody(form *serverForm) {
 		})
 
 		ui.Text("Proxy").Style(iui.EyebrowStyle)
-		ui.Column().Style(s.Gap(6)).Children(func() {
-			ui.Text("Type").Style(iui.FieldLabelStyle)
-			ui.Select(form.proxyType, []string{"none", "http", "socks5"}).Style(s.Width(s.Fill))
-		})
+		iui.Select(form.proxyType, []string{"none", "http", "socks5"},
+			iui.SelectOptions{Label: "Type"}).Style(s.Width(s.Fill))
 		ui.Show(func() bool { return form.proxyType.Get() != string(model.ProxyNone) && form.proxyType.Get() != "" }, func() {
 			ui.Row().Style(s.Gap(12)).Children(func() {
 				ui.Column().Style(s.Grow(1)).Children(func() {
@@ -333,8 +329,8 @@ func (a *App) exportDialog() {
 				return
 			}
 			ui.Column().Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
-				ui.Text("Format").Style(iui.FieldLabelStyle)
-				ui.Select(st.format, []string{"json-redacted", "json-protected", "csv"}).Style(s.Width(s.Fill))
+				iui.Select(st.format, []string{"json-redacted", "json-protected", "csv"},
+					iui.SelectOptions{Label: "Format"}).Style(s.Width(s.Fill))
 				ui.DynamicOn(st.format.Get, func(format string) {
 					switch format {
 					case "json-redacted":

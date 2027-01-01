@@ -33,10 +33,11 @@ type session struct {
 	findQuery    *ui.Signal[string]
 	searchStatus *ui.Signal[terminal.SearchStatus]
 
-	term    *terminal.Terminal
-	conn    *sshx.Conn
-	shell   *sshx.Shell
-	credPwd string // account password, for sudo autofill
+	term     *terminal.Terminal
+	conn     *sshx.Conn
+	shell    *sshx.Shell
+	credPwd  string // account password, for sudo autofill
+	tmuxName string // tmux session backing this SSH terminal, when enabled
 }
 
 func newSession(id, title string) *session {
@@ -95,6 +96,11 @@ func (a *App) closeSession(id string) {
 		return
 	}
 	sess := sessions[idx]
+	if sess.tmuxName != "" && !a.prefs.Snapshot().TmuxDetachOnClose && sess.conn != nil {
+		killCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, _ = sess.conn.Run(killCtx, "tmux kill-session -t "+sess.tmuxName)
+		cancel()
+	}
 	if sess.term != nil {
 		_ = sess.term.Close()
 	}
@@ -166,11 +172,24 @@ func (a *App) startLocal(sess *session) {
 
 // connectServer opens a terminal tab and dials the server off the main thread.
 func (a *App) connectServer(server model.Server) {
+	a.connectServerWithTmux(server, "")
+}
+
+// connectServerWithTmux opens a server terminal, reattaching the named tmux
+// session when both tmux and the session are active.
+func (a *App) connectServerWithTmux(server model.Server, tmuxName string) {
 	a.closeFindForServer(server.ID)
 	sess := newSession(a.newSessionID(), server.Name)
 	id := server.ID
 	sess.ServerID = &id
 	sess.ServerName = server.Name
+	cfg := a.prefs.Snapshot()
+	if cfg.TmuxEnabled && server.ConnectionType == model.ConnectionSSH {
+		if tmuxName == "" {
+			tmuxName = tmuxSessionName(server.ID, sess.ID)
+		}
+		sess.tmuxName = tmuxName
+	}
 	a.addSession(sess)
 	a.page.Set("terminal")
 
@@ -197,7 +216,13 @@ func (a *App) connectServer(server model.Server) {
 		if a.prefs.Snapshot().BrandingEnvironment {
 			env["TERM_PROGRAM"] = "MaidKit"
 		}
-		shell, err := conn.OpenShell(ctx, 120, 36, env)
+		var shell *sshx.Shell
+		if sess.tmuxName != "" {
+			shell, err = conn.OpenShellCommand(ctx, 120, 36, env,
+				tmuxAttachCommand(sess.tmuxName, cfg.TmuxMouse))
+		} else {
+			shell, err = conn.OpenShell(ctx, 120, 36, env)
+		}
 		if err != nil {
 			conn.Close()
 			a.post(func() {
@@ -338,6 +363,9 @@ func (a *App) terminalOptions(sess *session, conn io.ReadWriteCloser) terminal.O
 	if conn != nil {
 		opts.Conn = conn
 	}
+	if cfg.CursorAnimationEnabled {
+		opts.CursorPainter = terminal.GlideCursor(90 * time.Millisecond)
+	}
 	if cfg.SelectToCopy {
 		opts.CopyOnSelect = terminal.CopyOnSelectClipboard
 	}
@@ -401,6 +429,11 @@ func (a *App) applyTerminalTheme(sess *session) {
 	}())
 	sess.term.SetFont(terminal.Font{Family: cfg.TerminalFontFamily, Size: 13})
 	sess.term.SetKeybinds(a.terminalKeybinds(cfg))
+	if cfg.CursorAnimationEnabled {
+		sess.term.SetCursorPainter(terminal.GlideCursor(90 * time.Millisecond))
+	} else {
+		sess.term.SetCursorPainter(nil)
+	}
 }
 
 // themeFromSettings converts a stored ARGB scheme to a terminal.Theme.

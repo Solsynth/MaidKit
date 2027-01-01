@@ -31,6 +31,20 @@ type Shell struct {
 // OpenShell requests a pty and starts the remote login shell. env adds to the
 // session environment (the server may reject names it does not allow).
 func (c *Conn) OpenShell(ctx context.Context, cols, rows int, env map[string]string) (*Shell, error) {
+	return c.openShell(ctx, cols, rows, env, "")
+}
+
+// OpenShellCommand requests a pty and runs command through the remote login
+// shell, for a persistent terminal such as tmux. env is set first as in
+// OpenShell.
+func (c *Conn) OpenShellCommand(ctx context.Context, cols, rows int, env map[string]string, command string) (*Shell, error) {
+	if command == "" {
+		return c.openShell(ctx, cols, rows, env, "")
+	}
+	return c.openShell(ctx, cols, rows, env, command)
+}
+
+func (c *Conn) openShell(ctx context.Context, cols, rows int, env map[string]string, command string) (*Shell, error) {
 	if c.Client == nil {
 		return nil, errors.New("ssh: connection is closed")
 	}
@@ -81,7 +95,12 @@ func (c *Conn) OpenShell(ctx context.Context, cols, rows int, env map[string]str
 		session.Close()
 		return nil, err
 	}
-	if err := session.Shell(); err != nil {
+	if command != "" {
+		if err := session.Start(command); err != nil {
+			session.Close()
+			return nil, fmt.Errorf("ssh: start %s: %w", command, err)
+		}
+	} else if err := session.Shell(); err != nil {
 		session.Close()
 		return nil, fmt.Errorf("ssh: start shell: %w", err)
 	}

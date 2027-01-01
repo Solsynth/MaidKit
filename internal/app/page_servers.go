@@ -51,6 +51,7 @@ func (a *App) restoreWorkspaceCard() {
 	ui.Show(func() bool { return a.restoreOffer.Get() > 0 }, func() {
 		ui.Box().Style(s.Of(s.Width(s.Fill), s.PaddingTop(16), s.PaddingX(24))).Children(func() {
 			card := ui.Row().Style(s.Of(
+				pageMotion, s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0), s.Y(-4)),
 				s.Width(s.Fill), s.Gap(12), s.Align(s.Center),
 				s.Padding(10, 16), s.Radius(iui.RadiusCard), s.Background(p.Container),
 			))
@@ -93,6 +94,7 @@ func (a *App) reconnectAllCard() {
 		}
 		ui.Box().Style(s.Of(s.Width(s.Fill), s.PaddingTop(12), s.PaddingX(24))).Children(func() {
 			card := ui.Row().Style(s.Of(
+				pageMotion, s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0), s.Y(-4)),
 				s.Width(s.Fill), s.Gap(12), s.Align(s.Center),
 				s.Padding(10, 16), s.Radius(iui.RadiusCard), s.Background(p.Container),
 			))
@@ -127,6 +129,7 @@ func (a *App) settingsBool(key string) bool {
 func (a *App) tonalButton(label string, icon iui.Icon, onClick func()) ui.Element {
 	p := a.colors
 	btn := ui.ButtonBase().Label(label).Style(s.Of(
+		controlMotion,
 		s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.Gap(8),
 		s.Height(40), s.Padding(10, 16), s.Radius(iui.RadiusCapsule), s.NoShrink(true),
 		s.Background(p.SecondaryContainer), s.TextColor(p.OnSecondaryContainer),
@@ -149,6 +152,7 @@ func (a *App) tonalButton(label string, icon iui.Icon, onClick func()) ui.Elemen
 func (a *App) dashboardTagChip(label string, selected bool, onClick func()) ui.Element {
 	p := a.colors
 	btn := ui.ButtonBase().Label(label).Style(s.Of(
+		controlMotion,
 		s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.Gap(6),
 		s.Height(32), s.Padding(7, 12), s.Radius(iui.RadiusChip), s.NoShrink(true),
 		s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Medium), s.LineHeight(1.2),
@@ -357,7 +361,11 @@ func (a *App) dashboardGrid() {
 		))
 		grid.Children(func() {
 			for _, srv := range visible {
-				a.serverCard(srv, compact)
+				enter := ui.Box().Style(s.Of(
+					s.Width(s.Fill), s.Height(s.Fill), cardEnterMotion,
+					s.Enter(s.Opacity(0), s.Y(8)), s.Exit(s.Opacity(0)),
+				))
+				enter.Children(func() { a.serverCard(srv, compact) })
 			}
 		})
 	})
@@ -368,8 +376,10 @@ func (a *App) serverCard(srv model.Server, compact bool) {
 	p := a.colors
 	m := a.metricFor(srv.ID)
 	card := ui.Box().Style(s.Of(
+		cardMotion,
 		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
 		s.Radius(iui.RadiusCard), s.Overflow(s.Clip), s.Background(p.Container),
+		s.Hover(s.Background(blend(p.OnSurface, p.Container, 0.035))),
 		s.Font(uiFontSans), s.TextColor(p.OnSurface),
 	))
 	card.OnClick(func() {
@@ -614,13 +624,14 @@ func (a *App) serverCardBody(srv model.Server, m *serverMetric, compact bool) {
 				))
 				if progress != nil {
 					bar := ui.Box().Style(s.Of(
+						barMotion,
 						s.Width(s.Fill), s.Height(3), s.Radius(iui.RadiusCapsule), s.MarginTop(4), s.MarginBottom(4),
 						s.Background(blend(p.OnSurface, p.Container, 0.08)),
 					))
 					bar.Children(func() {
 						width := s.Percent(float32(*progress * 100))
 						ui.Box().Style(s.Of(
-							s.Width(width), s.Height(3), s.Radius(iui.RadiusCapsule), s.Background(progressColor),
+							barMotion, s.Width(width), s.Height(3), s.Radius(iui.RadiusCapsule), s.Background(progressColor),
 						))
 					})
 				} else {
@@ -750,7 +761,7 @@ func (a *App) serverCardFooter(srv model.Server, m *serverMetric, compact bool) 
 			offersConnect := isSSH && metricsEnabled && !connected && !connecting
 			if offersConnect {
 				connect := ui.ButtonBase().Label("Connect").Style(s.Of(
-					s.Padding(6, 10), s.Radius(iui.RadiusCapsule),
+					controlMotion, s.Padding(6, 10), s.Radius(iui.RadiusCapsule),
 					s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Semibold),
 					s.TextColor(p.Primary), s.Background(s.Transparent),
 					s.Hover(s.Background(p.ContainerHigh)),
@@ -771,7 +782,7 @@ func (a *App) serverCardFooter(srv model.Server, m *serverMetric, compact bool) 
 func (a *App) quickActionButton(label string, icon iui.Icon, enabled bool, onClick func()) {
 	p := a.colors
 	btn := ui.ButtonBase().Label(label).Tooltip(label).Style(s.Of(
-		s.Width(30), s.Height(30), s.NoShrink(true), s.Radius(iui.RadiusMark),
+		controlMotion, s.Width(30), s.Height(30), s.NoShrink(true), s.Radius(iui.RadiusMark),
 		s.Align(s.Center), s.Justify(s.Center),
 		s.Background(p.Container), s.TextColor(p.OnSurfaceVariant),
 		s.BorderWidth(1), s.BorderColor(p.OutlineVariant.Alpha(0.55)),

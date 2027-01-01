@@ -93,14 +93,14 @@ func (a *App) selectRow(key, title, description string, values, labels []string)
 		for i, v := range values {
 			m[v] = labels[i]
 		}
-		control = ui.SelectNamed(sig, values, func(v string) string {
+		control = iui.SelectNamed(sig, values, func(v string) string {
 			if l, ok := m[v]; ok {
 				return l
 			}
 			return v
-		})
+		}, iui.SelectOptions{Label: title, Size: iui.FieldSmall})
 	} else {
-		control = ui.Select(sig, values)
+		control = iui.Select(sig, values, iui.SelectOptions{Label: title, Size: iui.FieldSmall})
 	}
 	control.Style(s.Width(220))
 	control.OnChange(func() { a.setStringSetting(key, sig.Peek()) })
@@ -109,7 +109,7 @@ func (a *App) selectRow(key, title, description string, values, labels []string)
 
 func (a *App) intSelectRow(key, title, description string, options []string) ui.Element {
 	sig := a.intSignal(key)
-	sel := ui.SelectNamed(sig, options, func(v string) string { return v })
+	sel := iui.SelectNamed(sig, options, func(v string) string { return v }, iui.SelectOptions{Label: title, Size: iui.FieldSmall})
 	sel.Style(s.Width(160))
 	sel.OnChange(func() { a.setIntSetting(key, sig.Peek()) })
 	return settingRow(title, description, sel)
@@ -117,7 +117,7 @@ func (a *App) intSelectRow(key, title, description string, options []string) ui.
 
 func (a *App) floatSelectRow(key, title, description string, options []string) ui.Element {
 	sig := a.floatSignal(key)
-	sel := ui.SelectNamed(sig, options, func(v string) string { return v })
+	sel := iui.SelectNamed(sig, options, func(v string) string { return v }, iui.SelectOptions{Label: title, Size: iui.FieldSmall})
 	sel.Style(s.Width(140))
 	sel.OnChange(func() { a.setFloatSetting(key, sig.Peek()) })
 	return settingRow(title, description, sel)
@@ -141,12 +141,12 @@ func (a *App) themeRow(key, title, description string) ui.Element {
 		ids[i] = sc.ID
 		labels[sc.ID] = sc.Label
 	}
-	sel := ui.SelectNamed(sig, ids, func(id string) string {
+	sel := iui.SelectNamed(sig, ids, func(id string) string {
 		if l, ok := labels[id]; ok {
 			return l
 		}
 		return id
-	})
+	}, iui.SelectOptions{Label: title, Size: iui.FieldSmall})
 	sel.Style(s.Width(220))
 	sel.OnChange(func() { a.setThemeSetting(key, sig.Peek()) })
 	return settingRow(title, description, sel)
@@ -222,7 +222,7 @@ func (a *App) settingsTerminal() {
 	})
 	settingsPanel("tmux", "Control-mode tmux integration preferences carried from MaidKit.", func() {
 		ui.Column().Style(s.Width(s.Fill)).Children(func() {
-			a.boolRow(settings.KeyTmuxEnabled, "Use tmux control mode", "Attach to running tmux sessions when they are found.")
+			a.boolRow(settings.KeyTmuxEnabled, "Use tmux", "Run SSH terminals inside a persistent tmux session.")
 			a.boolRow(settings.KeyTmuxDetachOnClose, "Detach on close", "Closing a tmux tab detaches from the session instead of killing it.")
 			a.boolRow(settings.KeyTmuxMouse, "tmux mouse", "Enable mouse reporting in tmux sessions.")
 		})

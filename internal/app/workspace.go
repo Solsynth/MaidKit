@@ -17,6 +17,7 @@ type sessionSnapshot struct {
 	Local    bool   `json:"local,omitempty"`
 	ServerID *int64 `json:"serverId,omitempty"`
 	Title    string `json:"title,omitempty"`
+	Tmux     string `json:"tmux,omitempty"`
 }
 
 // saveWorkspace persists the open terminal tabs so a later launch can reopen
@@ -28,7 +29,7 @@ func (a *App) saveWorkspace() {
 	list := a.sessions.Peek()
 	snapshot := workspaceSnapshot{Version: 1, Active: a.activeSession.Peek()}
 	for _, sess := range list {
-		item := sessionSnapshot{Local: sess.Local, Title: sess.title.Peek()}
+		item := sessionSnapshot{Local: sess.Local, Title: sess.title.Peek(), Tmux: sess.tmuxName}
 		if sess.ServerID != nil {
 			id := *sess.ServerID
 			item.ServerID = &id
@@ -66,7 +67,7 @@ func (a *App) restoreWorkspace() bool {
 			continue
 		}
 		if server, ok := a.serverByID(*item.ServerID); ok {
-			a.connectServer(server)
+			a.connectServerWithTmux(server, item.Tmux)
 			restored = true
 		}
 	}
