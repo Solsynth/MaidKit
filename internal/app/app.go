@@ -96,6 +96,9 @@ type App struct {
 	// File manager workspace state and cached SFTP connections.
 	fileManager *filesState
 
+	// Deployment projects workspace state and catalog.
+	projects *projectsState
+
 	// Settings control signals, lazily created.
 	boolSigs   map[string]*ui.Signal[bool]
 	stringSigs map[string]*ui.Signal[string]
@@ -207,6 +210,8 @@ func New(opts Options) *App {
 		imports:     ui.NewSignalFunc[[]vault.ImportRecord](nil, nil),
 		snippets:    ui.NewSignalFunc[[]model.Snippet](nil, nil),
 		notices:     ui.NewSignalFunc[[]iui.Notice](nil, slices.Equal),
+
+		projects: newProjectsState(),
 
 		agentProviders:  ui.NewSignalFunc[[]model.AgentProvider](nil, nil),
 		agentSkills:     ui.NewSignalFunc[[]model.AgentSkill](nil, nil),
@@ -560,6 +565,9 @@ func (a *App) clearData() {
 	a.commands.Set(nil)
 	a.imports.Set(nil)
 	a.snippets.Set(nil)
+	if a.projects != nil {
+		a.projects.reset()
+	}
 }
 
 // refreshData reloads every list from the unlocked vault.
@@ -583,6 +591,9 @@ func (a *App) refreshData() {
 	a.commands.Set(commands)
 	a.imports.Set(imports)
 	a.snippets.Set(snippets)
+	if a.projects != nil {
+		a.refreshProjects()
+	}
 	a.syncFilesServers()
 	a.refreshAgent()
 	a.refreshRestoreOffer()

@@ -47,6 +47,7 @@ func (a *App) View() {
 		a.snippetDialog()
 		a.credentialDialog()
 		a.filesDialogs()
+		a.projectsDialogs()
 	})
 }
 
@@ -95,6 +96,8 @@ func (a *App) workspace() {
 						a.credentialsPage()
 					case "files":
 						a.filesPage()
+					case "projects":
+						a.projectsPage()
 					default:
 						a.dashboardPage()
 					}
@@ -215,6 +218,8 @@ func auxTabInfo(key string) (string, iui.Icon) {
 		return "Credentials", iui.KeyIcon
 	case "files":
 		return "File manager", iui.FolderIcon
+	case "projects":
+		return "Projects", iui.RocketLaunchIcon
 	default:
 		return "Settings", iui.SlidersIcon
 	}
@@ -332,6 +337,7 @@ func (a *App) sessionActionsDialog() {
 			{Icon: iui.SmartToyIcon, Title: "Agent chat", OnClick: closeThen(a.openAgentTab)},
 			{Icon: iui.MenuBookIcon, Title: "Snippets", OnClick: closeThen(func() { a.openAuxPage("snippets") })},
 			{Icon: iui.KeyIcon, Title: "Credentials", OnClick: closeThen(func() { a.openAuxPage("credentials") })},
+			{Icon: iui.RocketLaunchIcon, Title: "Projects", OnClick: closeThen(a.openProjects)},
 			{Icon: iui.FolderIcon, Title: "File manager", OnClick: closeThen(a.openFilesTab)},
 			{Icon: iui.HistoryIcon, Title: "History", OnClick: closeThen(func() { a.openAuxPage("history") })},
 			{Icon: iui.LockIcon, Title: "Vault", OnClick: closeThen(func() { a.openAuxPage("vault") })},
