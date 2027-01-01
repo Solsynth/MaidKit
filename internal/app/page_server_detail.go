@@ -19,13 +19,28 @@ import (
 
 // serverDetailState holds per-server inspector state for the detail page tabs.
 type serverDetailState struct {
-	tab *ui.Signal[string] // activity | processes | forwarding | maidcafe
+	tab *ui.Signal[string] // activity | processes | systemd | crontab | firewall | forwarding | maidcafe
 
 	procLoading *ui.Signal[bool]
 	procError   *ui.Signal[string]
 	procSource  *ui.Signal[string]
 	procQuery   *ui.Signal[string]
 	processes   *ui.Signal[[]maidcafe.Process]
+
+	svcLoading  *ui.Signal[bool]
+	svcError    *ui.Signal[string]
+	svcQuery    *ui.Signal[string]
+	svcBusy     *ui.Signal[string]
+	svcSnapshot *ui.Signal[*systemdSnapshot]
+
+	cronLoading  *ui.Signal[bool]
+	cronError    *ui.Signal[string]
+	cronDocument *ui.Signal[*crontabDocument]
+
+	fwLoading *ui.Signal[bool]
+	fwError   *ui.Signal[string]
+	fwBusy    *ui.Signal[bool]
+	fwStatus  *ui.Signal[*firewallStatus]
 
 	fwdBind   *ui.Signal[string]
 	fwdTarget *ui.Signal[string]
@@ -34,6 +49,9 @@ type serverDetailState struct {
 	healthLoading *ui.Signal[bool]
 	healthError   *ui.Signal[string]
 	healthReport  *ui.Signal[*maidcafe.HealthReport]
+
+	// exec overrides the SSH command runner for tests; nil uses the dialer.
+	exec func(ctx context.Context, srv model.Server, cmd string) (string, error)
 }
 
 func (a *App) detailStateFor(serverID int64) *serverDetailState {
@@ -50,6 +68,18 @@ func (a *App) detailStateFor(serverID int64) *serverDetailState {
 		procSource:    ui.NewSignal(""),
 		procQuery:     ui.NewSignal(""),
 		processes:     ui.NewSignalFunc[[]maidcafe.Process](nil, nil),
+		svcLoading:    ui.NewSignal(false),
+		svcError:      ui.NewSignal(""),
+		svcQuery:      ui.NewSignal(""),
+		svcBusy:       ui.NewSignal(""),
+		svcSnapshot:   ui.NewSignal[*systemdSnapshot](nil),
+		cronLoading:   ui.NewSignal(false),
+		cronError:     ui.NewSignal(""),
+		cronDocument:  ui.NewSignal[*crontabDocument](nil),
+		fwLoading:     ui.NewSignal(false),
+		fwError:       ui.NewSignal(""),
+		fwBusy:        ui.NewSignal(false),
+		fwStatus:      ui.NewSignal[*firewallStatus](nil),
 		fwdBind:       ui.NewSignal("127.0.0.1:0"),
 		fwdTarget:     ui.NewSignal("127.0.0.1:8080"),
 		fwdError:      ui.NewSignal(""),
@@ -165,6 +195,12 @@ func (a *App) serverDetailPage() {
 						switch tab {
 						case "processes":
 							a.detailProcessesTab(srv, m, st)
+						case "systemd":
+							a.detailSystemdTab(srv, st)
+						case "crontab":
+							a.detailCrontabTab(srv, st)
+						case "firewall":
+							a.detailFirewallTab(srv, st)
 						case "forwarding":
 							a.detailForwardingTab(srv, m, st)
 						case "maidcafe":
@@ -449,6 +485,9 @@ func (a *App) detailTabStrip(srv model.Server, m *serverMetric, st *serverDetail
 	}{
 		{"activity", "Activity", iui.InsightsIcon},
 		{"processes", "Processes", iui.TerminalIcon},
+		{"systemd", "Services", iui.SettingsIcon},
+		{"crontab", "Crontab", iui.ScheduleIcon},
+		{"firewall", "Firewall", iui.SecurityIcon},
 		{"forwarding", "Port forwarding", iui.SwapHorizIcon},
 		{"maidcafe", "MaidCafe", iui.CloudIcon},
 	}
@@ -467,9 +506,16 @@ func (a *App) detailTabStrip(srv model.Server, m *serverMetric, st *serverDetail
 			))
 			btn.OnClick(func() {
 				st.tab.Set(t.id)
-				if t.id == "processes" {
+				switch t.id {
+				case "processes":
 					a.loadServerProcesses(srv, st)
-				} else if t.id == "maidcafe" {
+				case "systemd":
+					a.loadServerSystemd(srv, st)
+				case "crontab":
+					a.loadServerCrontab(srv, st)
+				case "firewall":
+					a.loadServerFirewall(srv, st)
+				case "maidcafe":
 					a.loadServerHealthReport(srv, m, st)
 				}
 			})
