@@ -74,18 +74,20 @@ func (a *App) credentialsPage() {
 					counts[*srv.CredentialID]++
 				}
 			}
-			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			ui.Column().Style(s.Of(
+				s.Width(s.Fill), s.Padding(4), s.Gap(2),
+				s.Radius(iui.RadiusCard), s.Background(iui.CardBg),
+			)).Children(func() {
 				ui.For(a.credentials, func(c model.Credential) int64 { return c.ID }, func(c model.Credential) {
 					cred := c
-					card := ui.Row().Style(s.Of(
+					row := ui.Row().Style(s.Of(
 						pageMotion, s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0)),
-						s.Width(s.Fill), s.Padding(12, 14), s.Gap(12), s.Align(s.Center),
-						s.Radius(iui.RadiusCard), s.Background(iui.CardBg),
-						s.BorderWidth(1), s.BorderColor(iui.LineSoft),
+						s.Width(s.Fill), s.Padding(10, 12), s.Gap(12), s.Align(s.Center),
+						s.Radius(iui.RadiusControl), s.Background(iui.Base100),
 					))
-					card.Children(func() {
+					row.Children(func() {
 						iui.KeyIcon.Element(18).Style(s.TextColor(iui.Primary), s.NoShrink(true))
-						col := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3))
+						col := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2))
 						col.Children(func() {
 							ui.Text(cred.Name).Style(
 								s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent),
@@ -97,11 +99,15 @@ func (a *App) credentialsPage() {
 						used := counts[cred.ID]
 						if used > 0 {
 							iui.Chip(formatCount(used, "server"))
-						} else {
-							iui.Chip("unused")
 						}
-						iui.Button("Edit", iui.ButtonOptions{Kind: iui.KindQuiet, Size: iui.SizeXSmall, OnClick: func() { a.openCredentialEditor(&cred) }})
-						iui.Button("Delete", iui.ButtonOptions{Kind: iui.KindQuiet, Size: iui.SizeXSmall, OnClick: func() { a.deleteCredential(cred) }})
+						iui.IconButton("Edit credential "+cred.Name, iui.EditIcon, iui.ButtonOptions{
+							Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+							OnClick: func() { a.openCredentialEditor(&cred) },
+						})
+						iui.IconButton("Delete credential "+cred.Name, iui.DeleteIcon, iui.ButtonOptions{
+							Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+							OnClick: func() { a.deleteCredential(cred) },
+						})
 					})
 				})
 			})

@@ -40,7 +40,7 @@ func TestSnippetsPageCRUD(t *testing.T) {
 	if !tt.HasText("Disk check") || !tt.HasText("dangerous") {
 		t.Fatalf("snippet not rendered: %q", tt.Texts())
 	}
-	if err := tt.Click("Edit"); err != nil {
+	if err := tt.Click("Edit snippet Disk check"); err != nil {
 		t.Fatalf("edit snippet: %v", err)
 	}
 	tt.Frame()
@@ -57,7 +57,7 @@ func TestSnippetsPageCRUD(t *testing.T) {
 	if got := application.snippets.Peek(); len(got) != 1 || got[0].Name != "Disk usage" {
 		t.Fatalf("snippets after edit = %+v", got)
 	}
-	if err := tt.Click("Delete"); err != nil {
+	if err := tt.Click("Delete snippet Disk usage"); err != nil {
 		t.Fatalf("delete snippet: %v", err)
 	}
 	tt.Frame()
@@ -97,11 +97,11 @@ func TestCredentialsPageCRUD(t *testing.T) {
 	if len(creds) != 1 || creds[0].Name != "prod-root" || creds[0].Type != model.CredentialPassword {
 		t.Fatalf("credentials = %+v", creds)
 	}
-	if !tt.HasText("prod-root") || !tt.HasText("Password") || !tt.HasText("unused") {
+	if !tt.HasText("prod-root") || !tt.HasText("Password") {
 		t.Fatalf("credential row missing: %q", tt.Texts())
 	}
 	// Editing the name with a blank secret keeps the stored password.
-	if err := tt.Click("Edit"); err != nil {
+	if err := tt.Click("Edit credential prod-root"); err != nil {
 		t.Fatalf("edit credential: %v", err)
 	}
 	tt.Frame()
@@ -136,7 +136,7 @@ func TestCredentialsPageCRUD(t *testing.T) {
 	if !tt.HasText("1 server") {
 		t.Fatalf("usage count missing: %q", tt.Texts())
 	}
-	if err := tt.Click("Delete"); err != nil {
+	if err := tt.Click("Delete credential prod-root-renamed"); err != nil {
 		t.Fatalf("delete credential: %v", err)
 	}
 	tt.Frame()

@@ -29,7 +29,6 @@ func (a *App) agentPage() {
 		ui.Column().Style(s.Of(
 			s.Grow(1), s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
 			s.Background(p.ContainerLowest), s.Radius(iui.RadiusCard),
-			s.BorderWidth(1), s.BorderColor(p.OutlineVariant.Alpha(0.55)),
 			s.Overflow(s.Clip),
 		)).Children(func() {
 			a.agentHeader(st)
@@ -54,20 +53,8 @@ func (a *App) agentHeader(st *agentState) {
 			Kind: iui.KindQuiet, Size: iui.SizeSmall,
 			OnClick: func() { st.historyOpen.Set(!st.historyOpen.Peek()) },
 		})
-		iui.SmartToyIcon.Element(17).Style(s.TextColor(p.Primary), s.NoShrink(true))
-		ui.Text("Agent").Style(
-			s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface), s.NoShrink(true),
-		)
 		ui.Box().Style(s.Grow(1), s.MinWidth(0))
 		a.agentProviderControls(st)
-		reasoning := []string{"modelDefault", "low", "medium", "high"}
-		names := map[string]string{
-			"modelDefault": "Model default", "low": "Low reasoning",
-			"medium": "Medium reasoning", "high": "High reasoning",
-		}
-		a.agentCompactSelect(a.stringSignal(settings.KeyAgentReasoning), reasoning, names, "Reasoning", 150, func() {
-			a.setStringSetting(settings.KeyAgentReasoning, a.stringSignal(settings.KeyAgentReasoning).Peek())
-		})
 		ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
 			for _, tab := range []struct{ key, label string }{
 				{"", "Chat"}, {"providers", "Providers"}, {"skills", "Skills"}, {"mcp", "MCP"},
@@ -92,20 +79,21 @@ func (a *App) agentHeader(st *agentState) {
 }
 
 func (a *App) agentCompactSelect(sig *ui.Signal[string], values []string, names map[string]string, title string, width float32, onChange func()) {
-	sel := iui.SelectNamed(sig, values, func(v string) string {
+	sel := ui.SelectNamed(sig, values, func(v string) string {
 		if name, ok := names[v]; ok {
 			return name
 		}
 		return v
-	}, iui.SelectOptions{Label: title, Size: iui.FieldXSmall})
+	})
+	sel.Label(title)
 	sel.Style(s.Of(
-		s.Width(width), s.MinWidth(width), s.Height(36),
-		s.Padding(0, 10), s.Align(s.Center), s.Justify(s.SpaceBetween),
+		s.Width(width), s.MinWidth(width), s.Height(38),
+		s.Padding(0, 12), s.Align(s.Center), s.Justify(s.SpaceBetween),
 		s.Radius(iui.RadiusInput), s.BorderWidth(1.5), s.BorderColor(s.Transparent),
 		s.Background(iui.FieldFill),
 		s.Hover(s.Background(iui.FieldFillHover)),
 		s.FocusWithin(s.Background(iui.FieldFillFocus), s.BorderColor(iui.Primary)),
-		s.Font(iui.FontSans), s.FontSize(12), s.TextColor(iui.BaseContent),
+		s.Font(iui.FontSans), s.FontSize(12.5), s.TextColor(iui.BaseContent),
 	))
 	sel.OnChange(onChange)
 }
@@ -127,16 +115,16 @@ func (a *App) agentProviderControls(st *agentState) {
 			ids[i] = id
 			names[id] = provider.Name
 		}
-		sel := iui.SelectNamed(st.providerSel, ids, func(id string) string { return names[id] },
-			iui.SelectOptions{Label: "Provider", Size: iui.FieldXSmall})
+		sel := ui.SelectNamed(st.providerSel, ids, func(id string) string { return names[id] })
+		sel.Label("Provider")
 		sel.Style(s.Of(
-			s.Width(150), s.MinWidth(150), s.Height(36),
-			s.Padding(0, 10), s.Align(s.Center), s.Justify(s.SpaceBetween),
+			s.Width(150), s.MinWidth(150), s.Height(38),
+			s.Padding(0, 12), s.Align(s.Center), s.Justify(s.SpaceBetween),
 			s.Radius(iui.RadiusInput), s.BorderWidth(1.5), s.BorderColor(s.Transparent),
 			s.Background(iui.FieldFill),
 			s.Hover(s.Background(iui.FieldFillHover)),
 			s.FocusWithin(s.Background(iui.FieldFillFocus), s.BorderColor(iui.Primary)),
-			s.Font(iui.FontSans), s.FontSize(12), s.TextColor(iui.BaseContent),
+			s.Font(iui.FontSans), s.FontSize(12.5), s.TextColor(iui.BaseContent),
 		))
 		sel.OnChange(st.onProviderSelected)
 	})
@@ -148,15 +136,16 @@ func (a *App) agentProviderControls(st *agentState) {
 			}).Style(s.Of(s.Width(180), s.Height(36)))
 			return
 		}
-		sel := iui.Select(st.model, choices, iui.SelectOptions{Label: "Model", Size: iui.FieldXSmall})
+		sel := ui.Select(st.model, choices)
+		sel.Label("Model")
 		sel.Style(s.Of(
-			s.Width(190), s.MinWidth(190), s.Height(36),
-			s.Padding(0, 10), s.Align(s.Center), s.Justify(s.SpaceBetween),
+			s.Width(190), s.MinWidth(190), s.Height(38),
+			s.Padding(0, 12), s.Align(s.Center), s.Justify(s.SpaceBetween),
 			s.Radius(iui.RadiusInput), s.BorderWidth(1.5), s.BorderColor(s.Transparent),
 			s.Background(iui.FieldFill),
 			s.Hover(s.Background(iui.FieldFillHover)),
 			s.FocusWithin(s.Background(iui.FieldFillFocus), s.BorderColor(iui.Primary)),
-			s.Font(iui.FontSans), s.FontSize(12), s.TextColor(iui.BaseContent),
+			s.Font(iui.FontSans), s.FontSize(12.5), s.TextColor(iui.BaseContent),
 		))
 	})
 }
@@ -168,7 +157,6 @@ func (a *App) agentHistorySidebar(st *agentState) {
 	col := ui.Column().Style(s.Of(
 		s.Width(248), s.Height(s.Fill), s.NoShrink(true),
 		s.Background(p.ContainerLowest), s.Radius(iui.RadiusCard),
-		s.BorderWidth(1), s.BorderColor(p.OutlineVariant.Alpha(0.55)),
 		s.Overflow(s.Clip),
 	))
 	col.Children(func() {
@@ -202,6 +190,7 @@ func (a *App) agentHistorySidebar(st *agentState) {
 						row.Children(func() {
 							btn := ui.ButtonBase().Label(conv.String()).Style(s.Of(
 								tabMotion, s.Grow(1), s.MinWidth(0), s.Padding(8, 10), s.Gap(2),
+								s.Align(s.Center), s.Justify(s.Start),
 								s.Radius(iui.RadiusMark), s.Background(s.Transparent),
 								s.Hover(s.Background(p.Container)),
 							))
@@ -307,29 +296,35 @@ func (a *App) agentMessageView(st *agentState, m *agentMessage) {
 	default:
 		ui.Row().Style(s.Of(
 			pageMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
-			s.Width(s.Fill), s.Gap(10), s.Align(s.Start),
+			s.Width(s.Fill), s.Justify(s.Start),
 		)).Children(func() {
-			iconBox := ui.Box().Style(s.Of(
-				s.Width(26), s.Height(26), s.NoShrink(true), s.Radius(iui.RadiusChip),
-				s.Background(p.PrimaryContainer.Alpha(0.7)), s.Align(s.Center), s.Justify(s.Center),
+			card := ui.Column().Style(s.Of(
+				s.MaxWidth(760), s.Width(s.Fill), s.Padding(12, 14),
+				s.Radius(iui.RadiusControl), s.Background(p.ContainerLow),
 			))
-			iconBox.Children(func() {
-				iui.SmartToyIcon.Element(15).Style(s.TextColor(p.Primary))
-			})
-			body := ui.Column().Style(s.Grow(1), s.MinWidth(0))
-			body.Children(func() {
+			card.Children(func() {
 				ui.Dynamic(func() {
 					text := m.text.Get()
+					live := m.live.Get()
 					if strings.TrimSpace(text) == "" {
 						return
 					}
-					if m.live.Get() {
-						ui.Text(text).Style(
-							s.FontSize(13.5), s.LineHeight(1.6), s.TextColor(p.OnSurface),
-						)
-						return
-					}
-					iui.MarkdownContent(text).Style(s.Width(s.Fill))
+					body := ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start))
+					body.Children(func() {
+						content := ui.Column().Style(s.Grow(1), s.MinWidth(0))
+						content.Children(func() {
+							if live {
+								ui.Text(text).Style(
+									s.FontSize(13.5), s.LineHeight(1.6), s.TextColor(p.OnSurface),
+								)
+								return
+							}
+							iui.MarkdownContent(text).Style(s.Width(s.Fill))
+						})
+						if !live {
+							iui.CopyButton(text)
+						}
+					})
 				})
 			})
 		})
@@ -349,8 +344,7 @@ func (a *App) agentToolCard(st *agentState, m *agentMessage) {
 	card := ui.Column().Style(s.Of(
 		pageMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
 		s.Width(s.Fill), s.Padding(10, 12), s.Radius(iui.RadiusCard),
-		s.Background(p.ContainerLow), s.BorderWidth(1),
-		s.BorderColor(p.OutlineVariant.Alpha(0.6)), s.Gap(6),
+		s.Background(p.ContainerLow), s.Gap(6),
 	))
 	card.Children(func() {
 		head := ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Width(s.Fill))
@@ -404,7 +398,6 @@ func (a *App) agentProposalBar(st *agentState) {
 				pageMotion, s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0)),
 				s.Width(s.Fill), s.Padding(12, 14), s.Gap(8),
 				s.Radius(iui.RadiusCard), s.Background(p.Container),
-				s.BorderWidth(1), s.BorderColor(p.Primary.Alpha(0.45)),
 			))
 			inner.Children(func() {
 				head := ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Width(s.Fill))
@@ -425,8 +418,7 @@ func (a *App) agentProposalBar(st *agentState) {
 				}
 				ui.Box().Style(s.Of(
 					s.Width(s.Fill), s.Padding(8, 10), s.Radius(iui.RadiusMark),
-					s.Background(p.ContainerLowest), s.BorderWidth(1),
-					s.BorderColor(p.OutlineVariant.Alpha(0.4)),
+					s.Background(p.ContainerLowest),
 				)).Children(func() {
 					ui.Text(prop.Detail()).Style(
 						iui.MonoStyle, s.FontSize(11.5), s.TextColor(p.OnSurface), s.LineHeight(1.45),
@@ -449,48 +441,64 @@ func (a *App) agentProposalBar(st *agentState) {
 func (a *App) agentComposer(st *agentState) {
 	p := a.colors
 	wrap := ui.Column().Style(s.Of(
-		s.Width(s.Fill), s.NoShrink(true), s.Padding(0, 16, 14, 16), s.Gap(6),
+		s.Width(s.Fill), s.NoShrink(true), s.Padding(10, 16, 10, 14), s.Gap(8),
+		s.Background(p.ContainerLow),
 	))
 	wrap.Children(func() {
-		box := ui.Column().Style(s.Of(
-			s.Width(s.Fill), s.Padding(10, 12), s.Gap(8),
-			s.Radius(iui.RadiusCard), s.Background(p.ContainerLow),
-			s.BorderWidth(1), s.BorderColor(p.OutlineVariant.Alpha(0.6)),
-		))
-		box.Children(func() {
-			area := iui.TextArea(st.draft, iui.FieldOptions{
-				Placeholder: "Ask the agent to inspect or change a server…",
-				Size:        iui.FieldSmall,
+		row := ui.Row().Style(s.Width(s.Fill), s.Align(s.End), s.Gap(8))
+		row.Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				area := ui.TextAreaBase(st.draft)
+				area.Label("Message the agent")
+				area.CaretGlide(iui.CaretGlideDuration)
+				area.FocusRing(false)
+				area.Placeholder("Ask the agent to inspect or change a server…")
+				area.BaseStyle(s.Of(
+					s.Height(44), s.MinHeight(0), s.Width(s.Fill), s.MinWidth(0),
+					s.Padding(10, 12), s.Radius(iui.RadiusInput), s.BorderWidth(1.5),
+					s.BorderColor(s.Transparent), s.Background(iui.FieldFill),
+					s.Hover(s.Background(iui.FieldFillHover)),
+					s.FocusWithin(s.Background(iui.FieldFillFocus), s.BorderColor(iui.Primary)),
+					s.Font(iui.FontSans), s.FontSize(13.5), s.LineHeight(1.5),
+					s.TextColor(iui.BaseContent), s.CaretColor(iui.Primary),
+					s.PlaceholderColor(iui.Faint.Alpha(0.80)),
+				))
 			})
-			area.Style(s.Of(s.Width(s.Fill), s.MinHeight(58), s.MaxHeight(160)))
-			row := ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8))
-			row.Children(func() {
-				ui.DynamicOn(st.status.Get, func(status string) {
-					if status == "" {
-						return
-					}
-					ui.Text(status).Style(
-						s.FontSize(iui.FontLabelSize), s.TextColor(p.Error), s.LineHeight(1.4),
-					)
-				})
-				ui.Box().Style(s.Grow(1))
-				ui.Dynamic(func() {
-					if st.working.Get() {
-						iui.Button("Stop", iui.ButtonOptions{
-							Kind: iui.KindNeutral, Size: iui.SizeSmall, OnClick: st.stop,
-						})
-						return
-					}
-					disabled := strings.TrimSpace(st.draft.Get()) == "" || st.pending.Get() != nil
-					iui.ButtonPrimary("Send", iui.ButtonOptions{
-						Size: iui.SizeSmall, Disabled: disabled, OnClick: st.send,
+			ui.Dynamic(func() {
+				if st.working.Get() {
+					iui.IconButton("Stop", iui.StopIcon, iui.ButtonOptions{
+						Kind: iui.KindNeutral, Size: iui.SizeMedium, OnClick: st.stop,
 					})
+					return
+				}
+				disabled := strings.TrimSpace(st.draft.Get()) == "" || st.pending.Get() != nil
+				iui.IconButton("Send", iui.SendIcon, iui.ButtonOptions{
+					Kind: iui.KindPrimary, Size: iui.SizeMedium, Disabled: disabled, OnClick: st.send,
 				})
 			})
 		})
-		ui.Text("Every action waits for approval according to the run policy in Settings → Agent.").Style(
-			s.FontSize(11), s.TextColor(p.Outline),
-		)
+		ui.DynamicOn(st.status.Get, func(status string) {
+			if status == "" {
+				return
+			}
+			ui.Text(status).Style(
+				s.FontSize(iui.FontLabelSize), s.TextColor(p.Error), s.LineHeight(1.4),
+			)
+		})
+		footer := ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center))
+		footer.Children(func() {
+			reasoning := []string{"modelDefault", "low", "medium", "high"}
+			names := map[string]string{
+				"modelDefault": "Model default", "low": "Low", "medium": "Medium", "high": "High",
+			}
+			a.agentCompactSelect(a.stringSignal(settings.KeyAgentReasoning), reasoning, names, "Reasoning", 156, func() {
+				a.setStringSetting(settings.KeyAgentReasoning, a.stringSignal(settings.KeyAgentReasoning).Peek())
+			})
+			ui.Box().Style(s.Grow(1))
+			ui.Text("Actions wait for approval per the run policy in Settings → Agent.").Style(
+				s.FontSize(11), s.TextColor(p.Outline),
+			)
+		})
 	})
 }
 
@@ -547,13 +555,15 @@ func (a *App) agentProvidersPanel(st *agentState) {
 			})
 			return
 		}
-		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		ui.Column().Style(s.Of(
+			s.Width(s.Fill), s.Padding(4), s.Gap(2),
+			s.Radius(iui.RadiusCard), s.Background(a.colors.Container),
+		)).Children(func() {
 			ui.For(a.agentProviders, func(provider model.AgentProvider) int64 { return provider.ID }, func(provider model.AgentProvider) {
 				pr := provider
 				card := ui.Row().Style(s.Of(
-					s.Width(s.Fill), s.Padding(12, 14), s.Gap(12), s.Align(s.Center),
-					s.Radius(iui.RadiusCard), s.Background(a.colors.Container),
-					s.BorderWidth(1), s.BorderColor(a.colors.OutlineVariant.Alpha(0.6)),
+					s.Width(s.Fill), s.Padding(10, 12), s.Gap(12), s.Align(s.Center),
+					s.Radius(iui.RadiusControl), s.Background(a.colors.ContainerLowest),
 				))
 				card.Children(func() {
 					col := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3))
@@ -588,13 +598,15 @@ func (a *App) agentSkillsPanel(st *agentState) {
 			})
 			return
 		}
-		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		ui.Column().Style(s.Of(
+			s.Width(s.Fill), s.Padding(4), s.Gap(2),
+			s.Radius(iui.RadiusCard), s.Background(a.colors.Container),
+		)).Children(func() {
 			ui.For(a.agentSkills, func(skill model.AgentSkill) int64 { return skill.ID }, func(skill model.AgentSkill) {
 				sk := skill
 				card := ui.Row().Style(s.Of(
-					s.Width(s.Fill), s.Padding(12, 14), s.Gap(12), s.Align(s.Center),
-					s.Radius(iui.RadiusCard), s.Background(a.colors.Container),
-					s.BorderWidth(1), s.BorderColor(a.colors.OutlineVariant.Alpha(0.6)),
+					s.Width(s.Fill), s.Padding(10, 12), s.Gap(12), s.Align(s.Center),
+					s.Radius(iui.RadiusControl), s.Background(a.colors.ContainerLowest),
 				))
 				card.Children(func() {
 					enabled := ui.NewSignal(sk.Enabled)
@@ -635,13 +647,15 @@ func (a *App) agentMCPPanel(st *agentState) {
 			})
 			return
 		}
-		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		ui.Column().Style(s.Of(
+			s.Width(s.Fill), s.Padding(4), s.Gap(2),
+			s.Radius(iui.RadiusCard), s.Background(a.colors.Container),
+		)).Children(func() {
 			ui.For(a.agentMCPServers, func(server model.MCPServer) int64 { return server.ID }, func(server model.MCPServer) {
 				srv := server
 				card := ui.Row().Style(s.Of(
-					s.Width(s.Fill), s.Padding(12, 14), s.Gap(12), s.Align(s.Center),
-					s.Radius(iui.RadiusCard), s.Background(a.colors.Container),
-					s.BorderWidth(1), s.BorderColor(a.colors.OutlineVariant.Alpha(0.6)),
+					s.Width(s.Fill), s.Padding(10, 12), s.Gap(12), s.Align(s.Center),
+					s.Radius(iui.RadiusControl), s.Background(a.colors.ContainerLowest),
 				))
 				card.Children(func() {
 					enabled := ui.NewSignal(srv.Enabled)

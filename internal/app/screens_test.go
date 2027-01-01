@@ -126,6 +126,7 @@ func TestScreenshotGallery(t *testing.T) {
 	assistant := st.appendMessage(agentAssistantMessage,
 		"nginx is inactive: the last reload failed on a bad `proxy_pass` upstream in `/etc/nginx/sites-enabled/shop.conf`.\n\nHere is what I found:\n\n- `nginx.service` is **failed**, not running\n- `nginx -t` reports `host not found in upstream \"payments.internal\"`\n\nI can restart nginx after checking the config, or read the site file first.")
 	_ = assistant
+	saveScreenshot(t, tt, "agent_conversation")
 	st.appendToolMessage("Read file:\nworker_processes auto;\ninclude /etc/nginx/modules-enabled/*.conf;\n\nhttp {\n    upstream shop { server payments.internal:8080; }\n}", "/etc/nginx/nginx.conf")
 	prop := &agent.Proposal{
 		Kind:        agent.ActionCommand,
@@ -159,10 +160,54 @@ func TestScreenshotGallery(t *testing.T) {
 	tt.Frame()
 	saveScreenshot(t, tt, "credentials")
 
-	// Server detail page (activity tab) as currently rendered.
+	// Server detail page with fixture-backed Services, Crontab and Firewall tabs.
+	application.setBoolSetting(settings.KeyServerMetricsEnabled, false)
 	application.openServerDetail(server)
 	tt.Frame()
+	detailSt := application.detailStateFor(server.ID)
+	detailSt.exec = detailFixtureRunner(&detailCalls{})
 	saveScreenshot(t, tt, "server_detail")
+	for _, tab := range []struct{ label, key, name string }{
+		{"Services", "systemd", "detail_services"},
+		{"Crontab", "crontab", "detail_crontab"},
+		{"Firewall", "firewall", "detail_firewall"},
+	} {
+		if err := tt.Click(tab.label); err != nil {
+			t.Fatalf("detail tab %s: %v", tab.label, err)
+		}
+		waitFor(t, tt, func() bool { return detailSt.tab.Peek() == tab.key }, "detail tab "+tab.key)
+		saveScreenshot(t, tt, tab.name)
+	}
+
+	// File manager against an in-process SFTP server with sample files.
+	filesApp, filesTT := unlockedApp(t)
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "etc", "nginx"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "etc", "nginx", "nginx.conf"),
+		[]byte("worker_processes auto;\nhttp {\n    include /etc/nginx/conf.d/*.conf;\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "notes.txt"), []byte("restart check\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sftpServer := startTestSFTP(t, root)
+	addFileTestServer(t, filesApp, sftpServer)
+	openFilesTabThroughUI(t, filesTT)
+	waitFilesIdle(t, filesTT, filesApp, func() bool {
+		return len(filesApp.fileManager.entries.Peek()) >= 2
+	}, "file manager listing")
+	filesApp.notices.Set(nil)
+	saveScreenshot(t, filesTT, "files_listing")
+	if err := filesTT.Click("notes.txt"); err != nil {
+		t.Fatalf("open notes file: %v", err)
+	}
+	waitFiles(t, filesTT, filesApp, func() bool {
+		ed := filesApp.fileManager.editor.Peek()
+		return filesApp.fileManager.editorOpen.Peek() && ed != nil && !ed.loading.Peek()
+	}, "file editor")
+	saveScreenshot(t, filesTT, "files_editor")
 
 	application.setStringSetting(settings.KeyAgentRunPolicy, string(settings.RunAutoReview))
 	_ = provider

@@ -143,7 +143,7 @@ func newAgentState(a *App) *agentState {
 		history:  ui.NewSignalFunc[[]agent.ConversationSummary](nil, nil),
 		status:   ui.NewSignal(""),
 
-		historyOpen: ui.NewSignal(true),
+		historyOpen: ui.NewSignal(false),
 		panel:       ui.NewSignal(""),
 
 		providerSel:  ui.NewSignal(""),
