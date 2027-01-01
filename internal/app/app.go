@@ -83,6 +83,9 @@ type App struct {
 	notices     *ui.Signal[[]iui.Notice]
 	noticeSeq   int
 
+	// Local MCP server lifecycle and settings-page state.
+	localMCP *localMCP
+
 	// Agent workspace data and state.
 	agentProviders  *ui.Signal[[]model.AgentProvider]
 	agentSkills     *ui.Signal[[]model.AgentSkill]
@@ -270,6 +273,7 @@ func New(opts Options) *App {
 
 		metrics: map[int64]*serverMetric{},
 	}
+	a.localMCP = newLocalMCP(a)
 	a.agent = newAgentState(a)
 	a.fileManager = newFilesState(a)
 	// Start in the saved theme mode.
@@ -349,6 +353,7 @@ func (a *App) openVault(path string, tryBlank bool) error {
 	a.vaultPath = path
 	a.hasVault.Set(true)
 	a.unlocked.Set(false)
+	a.localMCP.refresh()
 	a.updateVaultLabel()
 	a.rememberVaultPath(path)
 	if tryBlank {
@@ -418,6 +423,7 @@ func (a *App) afterUnlock() {
 	a.gateError.Set("")
 	a.gatePassword.Set("")
 	a.refreshData()
+	a.localMCP.refresh()
 	if a.prefs.Snapshot().RestoreWorkspaceOnStartup {
 		a.restoreWorkspace()
 	} else if a.prefs.Snapshot().ConnectOnStartup {
@@ -531,6 +537,7 @@ func (a *App) Lock() {
 		a.vault.Lock()
 	}
 	a.unlocked.Set(false)
+	a.localMCP.refresh()
 	a.serverFormOpen.Set(false)
 	a.importOpen.Set(false)
 	a.exportOpen.Set(false)
@@ -692,6 +699,7 @@ func (a *App) setBoolSetting(key string, value bool) {
 			}
 		})
 	}
+	a.localMCP.settingChanged(key)
 	a.settingChanged()
 }
 
@@ -723,6 +731,7 @@ func (a *App) setIntSetting(key, raw string) {
 	if err := a.prefs.SetInt(key, n); err != nil {
 		a.notify(iui.ToneDanger, err.Error())
 	}
+	a.localMCP.settingChanged(key)
 	a.settingChanged()
 }
 

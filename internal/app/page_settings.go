@@ -58,14 +58,11 @@ func (a *App) settingsPage() {
 
 // settingList renders a vertical stack of setting rows with a subtle inset
 // divider only between rows (never above the first or below the last).
+// settingList stacks panel rows without rule lines: the tonal plate groups
+// them and row hover marks the active one.
 func settingList(rows ...func()) {
-	ui.Column().Style(s.Width(s.Fill), s.PaddingTop(6)).Children(func() {
-		for i, build := range rows {
-			if i > 0 {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(0, 20)).Children(func() {
-					ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(iui.LineSoft))
-				})
-			}
+	ui.Column().Style(s.Width(s.Fill), s.PaddingTop(4), s.PaddingBottom(6), s.Gap(2)).Children(func() {
+		for _, build := range rows {
 			build()
 		}
 	})
@@ -74,8 +71,8 @@ func settingList(rows ...func()) {
 func settingRow(title, description string, control func()) ui.Element {
 	row := ui.Row().Style(s.Of(
 		listRowMotion,
-		s.Width(s.Fill), s.Gap(20), s.Align(s.Center), s.Padding(12, 20),
-		s.Hover(s.Background(iui.RaisedHover)),
+		s.Width(s.Fill), s.Gap(20), s.Align(s.Center), s.Padding(10, 20),
+		s.Radius(iui.RadiusControl), s.Hover(s.Background(iui.RaisedHover)),
 	))
 	row.Children(func() {
 		left := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2))
@@ -392,12 +389,7 @@ func (a *App) settingsAgent() {
 		a.selectRow(settings.KeyAgentReasoning, "Reasoning effort", "Default reasoning effort for supported models.",
 			[]string{"modelDefault", "low", "medium", "high"}, []string{"Model default", "Low", "Medium", "High"}),
 	)
-	settingsRowsPanel(iui.PlugIcon, "Local MCP server", "Expose this vault's servers, snippets and skills to local MCP clients.",
-		a.boolRow(settings.KeyLocalMCPEnabled, "Enable local MCP server", "Listen on a loopback port for Model Context Protocol clients."),
-		a.intFieldRow(settings.KeyLocalMCPPort, "MCP server port", "TCP port on 127.0.0.1 (default 8746).", "8746"),
-		a.selectRow(settings.KeyLocalMCPReviewMode, "MCP review mode", "How tools called over MCP are reviewed.",
-			[]string{"alwaysAsk", "autoReview", "alwaysApprove"}, []string{"Always ask", "Auto review", "Always approve"}),
-	)
+	a.localMCPSettingsPanel()
 }
 
 func (a *App) settingsStorage() {
