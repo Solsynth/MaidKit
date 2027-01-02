@@ -2630,7 +2630,7 @@ func (a *App) maidcafeTabStripElement(srv model.Server, m *serverMetric, st *ser
 			Label: "MaidCafe sections",
 			Flush: true,
 		}).Scrollbars(ui.ScrollbarHidden).Style(s.Of(
-			s.Background(p.ContainerLow), s.Radius(iui.RadiusCapsule),
+			s.Background(p.ContainerLow), s.Radius(radiusPill),
 		))
 	})
 	return wrap
@@ -2678,54 +2678,34 @@ func (a *App) detailMaidCafeTabView(srv model.Server, m *serverMetric, st *serve
 }
 
 func (a *App) maidcafeCard(title string, icon iui.Icon, trailing func(), body func()) ui.Element {
-	p := a.colors
-	card := ui.Column().Style(s.Of(
-		s.Width(s.Fill), s.Padding(12, 14), s.Gap(10),
-		s.Radius(iui.RadiusControl), s.Background(p.ContainerHigh),
-	))
-	card.Children(func() {
-		row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)))
-		row.Children(func() {
-			if !icon.Empty() {
-				icon.Element(16).Style(s.TextColor(p.Primary), s.NoShrink(true))
-			}
-			ui.Text(title).Style(s.Of(
-				s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
-			))
-			ui.Box().Style(s.Grow(1))
-			if trailing != nil {
-				trailing()
-			}
-		})
-		if body != nil {
-			body()
-		}
-	})
-	return card
+	return a.containerCard(title, icon, trailing, body)
 }
 
 func (a *App) maidcafeSpecRow(icon iui.Icon, label, value string) {
 	p := a.colors
-	row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)))
+	row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Overflow(s.Clip)))
 	row.Children(func() {
 		icon.Element(14).Style(s.TextColor(p.OnSurfaceVariant), s.NoShrink(true))
 		ui.Text(label).Style(s.Of(
-			s.Width(96), s.NoShrink(true), s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant),
+			s.Width(90), s.NoShrink(true), s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant),
 		))
 		ui.Text(value).Style(s.Of(
 			s.Grow(1), s.MinWidth(0), s.Font(uiFontMono), s.FontSize(12), s.TextColor(p.OnSurface),
-			s.NoWrap(true), s.Overflow(s.Clip),
+			s.NoWrap(true), s.MaxLines(1), s.Overflow(s.Clip),
 		))
 	})
 }
 
 func (a *App) maidcafeSwitchRow(label, hint string, sig *ui.Signal[bool]) ui.Element {
 	p := a.colors
-	row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(10), s.Padding(4, 0)))
+	row := ui.Row().Style(s.Of(
+		s.Width(s.Fill), s.Align(s.Center), s.Gap(10), s.Padding(8, 10),
+		s.Radius(radiusSm), s.Background(p.Container),
+	))
 	row.Children(func() {
 		col := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2)))
 		col.Children(func() {
-			ui.Text(label).Style(s.Of(s.Font(uiFontSans), s.FontSize(13), s.TextColor(p.OnSurface)))
+			ui.Text(label).Style(s.Of(s.Font(uiFontSans), s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(p.OnSurface)))
 			if hint != "" {
 				ui.Text(hint).Style(s.Of(s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.4)))
 			}
@@ -2740,18 +2720,17 @@ func (a *App) maidcafeResultBanner(result *maidcafeOpResult, onDismiss func()) {
 		return
 	}
 	p := a.colors
-	bg := p.SecondaryContainer
-	fg := p.OnSecondaryContainer
+	tone := iui.ToneSuccess
 	icon := iui.CheckCircleIcon
-	title := result.Title
 	if !result.Success {
-		bg = p.ErrorContainer
-		fg = p.OnErrorContainer
+		tone = iui.ToneDanger
 		icon = iui.ErrorIcon
 	}
+	fg, bg, _ := a.containerToneColors(tone)
+	title := result.Title
 	card := ui.Column().Style(s.Of(
 		s.Width(s.Fill), s.Padding(10, 12), s.Gap(6),
-		s.Radius(iui.RadiusControl), s.Background(bg),
+		s.Radius(radiusSm), s.Background(bg),
 	))
 	card.Children(func() {
 		row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Start), s.Gap(8)))
@@ -2769,15 +2748,13 @@ func (a *App) maidcafeResultBanner(result *maidcafeOpResult, onDismiss func()) {
 				}
 			})
 			if onDismiss != nil {
-				iui.IconButton("Dismiss result", iui.CloseIcon, iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeXSmall, OnClick: onDismiss,
-				})
+				a.containerIconBtn("Dismiss result", iui.CloseIcon, iui.ToneNeutral, false, onDismiss)
 			}
 		})
 		if strings.TrimSpace(result.Output) != "" {
 			panel := ui.Column().Style(s.Of(
 				s.Width(s.Fill), s.Padding(8, 10), s.Gap(2),
-				s.Radius(iui.RadiusMark), s.Background(p.Container.Alpha(0.75)),
+				s.Radius(radiusSm), s.Background(p.Container.Alpha(0.85)),
 			))
 			panel.Children(func() {
 				ui.Text(result.Output).Style(s.Of(
@@ -2792,7 +2769,7 @@ func (a *App) maidcafeResultBanner(result *maidcafeOpResult, onDismiss func()) {
 			}
 			panel := ui.Column().Style(s.Of(
 				s.Width(s.Fill), s.Padding(8, 10), s.Gap(2),
-				s.Radius(iui.RadiusMark), s.Background(p.Container.Alpha(0.55)),
+				s.Radius(radiusSm), s.Background(p.Container.Alpha(0.65)),
 			))
 			panel.Children(func() {
 				ui.Text("Script").Style(s.Of(
@@ -2806,46 +2783,54 @@ func (a *App) maidcafeResultBanner(result *maidcafeOpResult, onDismiss func()) {
 	})
 }
 
+func maidcafeHealthCheckTone(status string) iui.Tone {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "critical", "error", "failed":
+		return iui.ToneDanger
+	case "warning", "warn", "degraded":
+		return iui.ToneWarning
+	case "ok", "healthy":
+		return iui.ToneSuccess
+	default:
+		return iui.ToneNeutral
+	}
+}
+
 func (a *App) maidcafeOverviewView(srv model.Server, m *serverMetric, st *serverDetailState, ms *maidcafeTabState) {
 	p := a.colors
 	ui.Dynamic(func() {
 		info := m.info.Get()
 		rep := st.healthReport.Get()
 		if info != nil && info.FromDaemon {
-			summary := ui.Column().Style(s.Of(
-				s.Width(s.Fill), s.Padding(14), s.Gap(8),
-				s.Radius(iui.RadiusControl), s.Background(p.ContainerHigh),
-			))
-			summary.Children(func() {
-				hdr := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)))
-				hdr.Children(func() {
-					iui.CloudDoneIcon.Element(18).Style(s.TextColor(p.Primary))
-					ui.Text("MaidCafe daemon").Style(s.Of(
-						s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
-					))
-					if info.Stats != nil && info.Stats.Health != nil {
-						a.serverHealthChip(info.Stats.Health, false)
+			a.maidcafeCard("MaidCafe daemon", iui.CloudDoneIcon, func() {
+				if info.Stats != nil && info.Stats.Health != nil {
+					a.serverHealthChip(info.Stats.Health, false)
+				}
+				a.containerStatusBadge("connected", iui.ToneSuccess, iui.CheckCircleIcon)
+				if st.healthLoading.Get() {
+					a.appSpinner(15)
+				}
+				a.containerIconBtn("Refresh health", iui.RefreshIcon, iui.ToneNeutral,
+					st.healthLoading.Get() || ms.histLoading.Get(),
+					func() {
+						a.loadServerHealthReport(srv, m, st)
+						a.loadMaidCafeHistory(srv, m, st)
+					},
+				)
+			}, func() {
+				specBox := ui.Column().Style(s.Of(
+					s.Width(s.Fill), s.Padding(10, 12), s.Gap(6),
+					s.Radius(radiusSm), s.Background(p.Container),
+				))
+				specBox.Children(func() {
+					a.maidcafeSpecRow(iui.SwapHorizIcon, "Transport", info.SourceLabel)
+					if info.DaemonURL != "" {
+						a.maidcafeSpecRow(iui.GlobeIcon, "Endpoint", info.DaemonURL)
 					}
-					ui.Box().Style(s.Grow(1))
-					if st.healthLoading.Get() {
-						a.appSpinner(15)
+					if info.DaemonVer != "" {
+						a.maidcafeSpecRow(iui.InfoIcon, "Version", info.DaemonVer)
 					}
-					iui.IconButton("Refresh health", iui.RefreshIcon, iui.ButtonOptions{
-						Kind: iui.KindQuiet, Size: iui.SizeSmall,
-						Disabled: st.healthLoading.Get() || ms.histLoading.Get(),
-						OnClick: func() {
-							a.loadServerHealthReport(srv, m, st)
-							a.loadMaidCafeHistory(srv, m, st)
-						},
-					})
 				})
-				a.maidcafeSpecRow(iui.SwapHorizIcon, "Transport", info.SourceLabel)
-				if info.DaemonURL != "" {
-					a.maidcafeSpecRow(iui.GlobeIcon, "Endpoint", info.DaemonURL)
-				}
-				if info.DaemonVer != "" {
-					a.maidcafeSpecRow(iui.InfoIcon, "Version", info.DaemonVer)
-				}
 			})
 		} else {
 			iui.EmptyState(iui.EmptyStateOptions{
@@ -2862,37 +2847,101 @@ func (a *App) maidcafeOverviewView(srv model.Server, m *serverMetric, st *server
 			iui.Note(iui.ToneDanger, errMsg)
 		}
 		if rep != nil && len(rep.Checks) > 0 {
-			card := ui.Column().Style(s.Of(
-				s.Width(s.Fill), s.Padding(14), s.Gap(8),
-				s.Radius(iui.RadiusControl), s.Background(p.ContainerHigh),
-			))
-			card.Children(func() {
-				ui.Text("Health checks").Style(s.Of(
-					s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(p.OnSurfaceVariant),
-				))
+			warnings, criticals := 0, 0
+			active := 0
+			for _, chk := range rep.Checks {
+				if chk.Skipped {
+					continue
+				}
+				active++
+				switch maidcafeHealthCheckTone(chk.Status) {
+				case iui.ToneWarning:
+					warnings++
+				case iui.ToneDanger:
+					criticals++
+				}
+			}
+			summaryTone := iui.ToneSuccess
+			summaryLabel := fmt.Sprintf("%d ok", active)
+			if criticals > 0 {
+				summaryTone = iui.ToneDanger
+				summaryLabel = fmt.Sprintf("%d critical", criticals)
+			} else if warnings > 0 {
+				summaryTone = iui.ToneWarning
+				summaryLabel = fmt.Sprintf("%d warning", warnings)
+			}
+			a.maidcafeCard("Health checks", iui.InsightsIcon, func() {
+				if active > 0 {
+					a.containerStatusBadge(summaryLabel, summaryTone, iui.Icon{})
+				}
+			}, func() {
 				for _, chk := range rep.Checks {
 					if chk.Skipped {
 						continue
 					}
-					dotColor := p.Primary
-					if chk.Status == "warning" {
-						dotColor = p.Tertiary
-					} else if chk.Status == "critical" {
-						dotColor = p.Error
-					}
-					row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)))
+					tone := maidcafeHealthCheckTone(chk.Status)
+					fg, bg, _ := a.containerToneColors(tone)
+					row := ui.Row().Style(s.Of(
+						s.Width(s.Fill), s.Align(s.Center), s.Gap(10),
+						s.Padding(7, 10), s.Radius(radiusSm), s.Background(p.Container),
+					))
 					row.Children(func() {
-						ui.Box().Style(s.Of(s.Width(7), s.Height(7), s.Radius(iui.RadiusCapsule), s.Background(dotColor)))
+						dotColor := fg
+						if tone == iui.ToneSuccess {
+							dotColor = p.Success
+						}
+						ui.Box().Style(s.Of(
+							s.Width(8), s.Height(8), s.NoShrink(true),
+							s.Radius(radiusPill), s.Background(dotColor),
+						))
 						label := chk.Name
 						if chk.Detail != "" {
 							label += " (" + chk.Detail + ")"
 						}
 						ui.Text(label).Style(s.Of(
-							s.Grow(1), s.Font(uiFontSans), s.FontSize(13), s.TextColor(p.OnSurface),
+							s.Grow(1), s.MinWidth(0), s.Font(uiFontSans), s.FontSize(12.5),
+							s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
+							s.NoWrap(true), s.MaxLines(1), s.Overflow(s.Clip),
 						))
+						unit := strings.ToLower(strings.TrimSpace(chk.Unit))
+						if unit == "percent" || unit == "ratio" {
+							pct := chk.Value
+							if unit == "ratio" {
+								pct *= 100
+							}
+							if pct < 0 {
+								pct = 0
+							}
+							if pct > 100 {
+								pct = 100
+							}
+							track := ui.Box().Style(s.Of(
+								s.Width(72), s.Height(6), s.NoShrink(true),
+								s.Radius(radiusPill), s.Background(p.ContainerHighest),
+								s.Overflow(s.Clip),
+							))
+							track.Children(func() {
+								ui.Box().Style(s.Of(
+									s.Height(6), s.Radius(radiusPill),
+									s.Background(dotColor),
+									s.Width(s.Percent(float32(pct))),
+								))
+							})
+						}
 						ui.Text(formatMaidcafeHealthValue(chk)).Style(s.Of(
-							s.Font(uiFontMono), s.FontSize(12), s.TextColor(p.OnSurfaceVariant),
+							s.Font(uiFontMono), s.FontSize(11.5), s.TextColor(p.OnSurfaceVariant),
+							s.NoWrap(true), s.NoShrink(true),
 						))
+						if chk.Status != "" {
+							el := ui.Box().Style(s.Of(
+								s.MinWidth(54), s.Justify(s.Center), s.Align(s.Center),
+								s.Radius(radiusPill), s.Padding(2, 7),
+								s.Background(bg), s.TextColor(fg),
+								s.Font(uiFontSans), s.FontSize(10.5), s.FontWeight(s.Medium),
+								s.NoWrap(true), s.NoShrink(true),
+							))
+							el.Children(func() { ui.Text(chk.Status) })
+						}
 					})
 				}
 			})
@@ -2902,18 +2951,17 @@ func (a *App) maidcafeOverviewView(srv model.Server, m *serverMetric, st *server
 
 		// Connectivity.
 		a.maidcafeCard("Connectivity", iui.GlobeIcon, func() {
-			ui.Row().Style(s.Of(s.Align(s.Center), s.Gap(4))).Children(func() {
+			ui.Row().Style(s.Of(s.Align(s.Center), s.Gap(6))).Children(func() {
 				ui.Text("Terminal handshake").Style(s.Of(
-					s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
+					s.Font(uiFontSans), s.FontSize(11.5), s.TextColor(p.OnSurfaceVariant),
 				))
 				iui.Switch(ms.connTerminal, iui.SwitchOptions{Label: "Terminal handshake"})
 			})
 			if ms.connBusy.Get() {
 				a.appSpinner(15)
 			}
-			iui.Button("Check connectivity", iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: ms.connBusy.Get(),
-				OnClick: func() { a.runMaidCafeConnectivity(srv, m, st) },
+			a.containerPillBtn("Check connectivity", iui.SyncIcon, iui.TonePrimary, ms.connBusy.Get(), func() {
+				a.runMaidCafeConnectivity(srv, m, st)
 			})
 		}, func() {
 			if errMsg := ms.connError.Get(); errMsg != "" {
@@ -2930,41 +2978,48 @@ func (a *App) maidcafeOverviewView(srv model.Server, m *serverMetric, st *server
 				if report.Relay {
 					title = "Cloud relay"
 				}
-				ui.Text(title).Style(s.Of(
-					s.Font(uiFontSans), s.FontSize(12), s.FontWeight(s.Semibold),
-					s.TextColor(p.OnSurface), s.MarginTop(4),
+				routeBox := ui.Column().Style(s.Of(
+					s.Width(s.Fill), s.Padding(10, 12), s.Gap(6),
+					s.Radius(radiusSm), s.Background(p.Container),
 				))
-				if report.Exposure.Host != "" {
-					ui.Text("Exposure: " + report.Exposure.Label()).Style(s.Of(
-						s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
-					))
-				}
-				for _, step := range report.Steps {
-					dotColor := p.Primary
-					if step.Status == maidcafe.ConnectivityFailed {
-						dotColor = p.Error
-					} else if step.Status == maidcafe.ConnectivitySkipped {
-						dotColor = p.Outline
-					}
-					row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Start), s.Gap(8)))
-					row.Children(func() {
-						ui.Box().Style(s.Of(
-							s.Width(7), s.Height(7), s.MarginTop(5), s.NoShrink(true),
-							s.Radius(iui.RadiusCapsule), s.Background(dotColor),
+				routeBox.Children(func() {
+					rh := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true)))
+					rh.Children(func() {
+						ui.Text(title).Style(s.Of(
+							s.Font(uiFontSans), s.FontSize(12.5), s.FontWeight(s.Semibold),
+							s.TextColor(p.OnSurface),
 						))
-						col := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(1)))
-						col.Children(func() {
-							ui.Text(step.Title + " · " + string(step.Status)).Style(s.Of(
-								s.Font(uiFontSans), s.FontSize(12.5), s.TextColor(p.OnSurface),
-							))
-							if step.Detail != "" {
-								ui.Text(step.Detail).Style(s.Of(
-									s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.4),
-								))
-							}
-						})
+						if report.Exposure.Host != "" {
+							a.containerStatusBadge("Exposure: "+report.Exposure.Label(), iui.ToneNeutral, iui.GlobeIcon)
+						}
 					})
-				}
+					for _, step := range report.Steps {
+						stepTone := iui.ToneSuccess
+						stepIcon := iui.CheckCircleIcon
+						if step.Status == maidcafe.ConnectivityFailed {
+							stepTone = iui.ToneDanger
+							stepIcon = iui.ErrorIcon
+						} else if step.Status == maidcafe.ConnectivitySkipped {
+							stepTone = iui.ToneNeutral
+							stepIcon = iui.StopIcon
+						}
+						row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Start), s.Gap(8)))
+						row.Children(func() {
+							a.containerIconTile(stepIcon, stepTone, 22)
+							col := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(1)))
+							col.Children(func() {
+								ui.Text(step.Title + " · " + string(step.Status)).Style(s.Of(
+									s.Font(uiFontSans), s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
+								))
+								if step.Detail != "" {
+									ui.Text(step.Detail).Style(s.Of(
+										s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.4),
+									))
+								}
+							})
+						})
+					}
+				})
 			}
 		})
 
@@ -2973,34 +3028,31 @@ func (a *App) maidcafeOverviewView(srv model.Server, m *serverMetric, st *server
 			if ms.detectBusy.Get() || ms.artBusy.Get() || ms.updateBusy.Get() {
 				a.appSpinner(15)
 			}
-			iui.Button("Check for update", iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall,
-				Disabled: ms.detectBusy.Get() || ms.artBusy.Get() || ms.updateBusy.Get(),
-				OnClick:  func() { a.runMaidCafeCheckUpdate(srv, m, st) },
-			})
-			iui.Button("Detect install", iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall,
-				Disabled: ms.detectBusy.Get() || ms.artBusy.Get(),
-				OnClick:  func() { a.runMaidCafeDetect(srv, m, st) },
-			})
+			a.containerPillBtn("Check for update", iui.SyncIcon, iui.ToneNeutral,
+				ms.detectBusy.Get() || ms.artBusy.Get() || ms.updateBusy.Get(),
+				func() { a.runMaidCafeCheckUpdate(srv, m, st) },
+			)
+			a.containerPillBtn("Detect install", iui.SearchIcon, iui.ToneNeutral,
+				ms.detectBusy.Get() || ms.artBusy.Get(),
+				func() { a.runMaidCafeDetect(srv, m, st) },
+			)
 		}, func() {
 			ui.Text("Installs or updates using the latest Linux bundle resolved automatically from Solsynth Distribution.").Style(s.Of(
-				s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.4),
+				s.Font(uiFontSans), s.FontSize(11.5), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.4),
 			))
 			row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Align(s.Center)))
 			row.Children(func() {
 				disabled := ms.artBusy.Get() || ms.detectBusy.Get()
-				iui.Button("Install / Update", iui.ButtonOptions{
-					Kind: iui.KindPrimary, Size: iui.SizeSmall, Disabled: disabled,
-					OnClick: func() { a.runMaidCafeInstall(srv, m, st) },
+				a.containerPillBtn("Install / Update", iui.DownloadIcon, iui.TonePrimary, disabled, func() {
+					a.runMaidCafeInstall(srv, m, st)
 				})
-				iui.Button("Uninstall", iui.ButtonOptions{
-					Kind: iui.KindDanger, Size: iui.SizeSmall, Disabled: disabled,
-					OnClick: func() { a.requestMaidCafeUninstall(srv, m, st) },
+				a.containerActionDivider()
+				a.containerPillBtn("Uninstall", iui.DeleteIcon, iui.ToneDanger, disabled, func() {
+					a.requestMaidCafeUninstall(srv, m, st)
 				})
-				ui.Row().Style(s.Of(s.Align(s.Center), s.Gap(4))).Children(func() {
+				ui.Row().Style(s.Of(s.Align(s.Center), s.Gap(6))).Children(func() {
 					ui.Text("Remove user").Style(s.Of(
-						s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
+						s.Font(uiFontSans), s.FontSize(11.5), s.TextColor(p.OnSurfaceVariant),
 					))
 					iui.Switch(ms.uninstallUser, iui.SwitchOptions{Label: "Remove maidcafe user"})
 				})
@@ -3016,17 +3068,33 @@ func (a *App) maidcafeOverviewView(srv model.Server, m *serverMetric, st *server
 				iui.Note(tone, msg)
 			}
 			if det := ms.detect.Get(); det != nil {
-				col := ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(3), s.Padding(4, 0)))
+				tone := iui.ToneNeutral
+				icon := iui.InfoIcon
+				state := "Not installed"
+				if det.Managed {
+					tone = iui.ToneSuccess
+					icon = iui.CheckCircleIcon
+					state = "MaidKit-managed installation"
+				} else if det.Present() {
+					tone = iui.ToneWarning
+					icon = iui.WarningIcon
+					state = "MaidCafe files present, no MaidKit ownership marker"
+				}
+				col := ui.Column().Style(s.Of(
+					s.Width(s.Fill), s.Gap(5), s.Padding(10, 12),
+					s.Radius(radiusSm), s.Background(p.Container),
+				))
 				col.Children(func() {
-					state := "Not installed"
-					if det.Managed {
-						state = "MaidKit-managed installation"
-					} else if det.Present() {
-						state = "MaidCafe files present, no MaidKit ownership marker"
-					}
-					ui.Text("Detected: " + state).Style(s.Of(
-						s.Font(uiFontSans), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
-					))
+					dh := ui.Row().Style(s.Of(s.Align(s.Center), s.Gap(8), s.Wrap(true)))
+					dh.Children(func() {
+						a.containerIconTile(icon, tone, 24)
+						ui.Text("Detected: " + state).Style(s.Of(
+							s.Font(uiFontSans), s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
+						))
+						if det.ServiceActive {
+							a.containerStatusBadge("active", iui.ToneSuccess, iui.CheckCircleIcon)
+						}
+					})
 					if len(det.Paths) > 0 {
 						ui.Text("Paths: " + strings.Join(det.Paths, ", ")).Style(s.Of(
 							s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
@@ -3067,40 +3135,41 @@ func (a *App) maidcafeConfigView(srv model.Server, m *serverMetric, st *serverDe
 				s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
 			))
 			if source != "" {
-				iui.Chip(source)
+				tone := iui.ToneNeutral
+				icon := iui.TerminalIcon
+				if source == "MaidCafe" || source == "Daemon" {
+					tone = iui.TonePrimary
+					icon = iui.CloudIcon
+				}
+				a.containerStatusBadge(source, tone, icon)
 			}
 			if loading || saving || ms.rotateBusy.Get() {
 				a.appSpinner(15)
 			}
 			ui.Box().Style(s.Grow(1))
-			iui.IconButton("Refresh configuration", iui.RefreshIcon, iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading || saving || ms.rotateBusy.Get(),
-				OnClick: func() { a.loadMaidCafeConfig(srv, m, st) },
-			})
+			a.containerIconBtn("Refresh configuration", iui.RefreshIcon, iui.ToneNeutral,
+				loading || saving || ms.rotateBusy.Get(),
+				func() { a.loadMaidCafeConfig(srv, m, st) },
+			)
 			if loaded {
-				iui.Button("Rotate API secret", iui.ButtonOptions{
-					Kind: iui.KindDanger, Size: iui.SizeSmall,
-					Disabled: loading || saving || ms.rotateBusy.Get(),
-					OnClick:  func() { a.requestRotateMaidCafeSecret(srv, m, st) },
-				})
+				a.containerPillBtn("Rotate API secret", iui.KeyIcon, iui.ToneDanger,
+					loading || saving || ms.rotateBusy.Get(),
+					func() { a.requestRotateMaidCafeSecret(srv, m, st) },
+				)
 			}
 			if rawMode {
-				iui.Button("Back to structured editor", iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: saving,
-					OnClick: func() { ms.cfgRawMode.Set(false) },
+				a.containerPillBtn("Back to structured editor", iui.SlidersIcon, iui.ToneNeutral, saving, func() {
+					ms.cfgRawMode.Set(false)
 				})
-				iui.Button("Save raw config", iui.ButtonOptions{
-					Kind: iui.KindPrimary, Size: iui.SizeSmall, Disabled: saving,
-					OnClick: func() { a.saveMaidCafeConfig(srv, m, st, true) },
+				a.containerPillBtn("Save raw config", iui.CheckIcon, iui.TonePrimary, saving, func() {
+					a.saveMaidCafeConfig(srv, m, st, true)
 				})
 			} else {
-				iui.Button("Edit raw TOML", iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: saving,
-					OnClick: func() { a.toggleMaidCafeRawMode(ms) },
+				a.containerPillBtn("Edit raw TOML", iui.CodeIcon, iui.ToneNeutral, saving, func() {
+					a.toggleMaidCafeRawMode(ms)
 				})
-				iui.Button("Save config", iui.ButtonOptions{
-					Kind: iui.KindPrimary, Size: iui.SizeSmall, Disabled: saving,
-					OnClick: func() { a.saveMaidCafeConfig(srv, m, st, false) },
+				a.containerPillBtn("Save config", iui.CheckIcon, iui.TonePrimary, saving, func() {
+					a.saveMaidCafeConfig(srv, m, st, false)
 				})
 			}
 		})
@@ -3152,14 +3221,7 @@ func (a *App) maidcafeConfigView(srv model.Server, m *serverMetric, st *serverDe
 		}
 		for _, group := range maidcafeCfgGroups {
 			group := group
-			card := ui.Column().Style(s.Of(
-				s.Width(s.Fill), s.Padding(12, 14), s.Gap(8),
-				s.Radius(iui.RadiusControl), s.Background(p.ContainerHigh),
-			))
-			card.Children(func() {
-				ui.Text(group.Title).Style(s.Of(
-					s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(p.OnSurfaceVariant),
-				))
+			a.maidcafeCard(group.Title, iui.SettingsIcon, nil, func() {
 				row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(10), s.Wrap(true), s.Align(s.Center)))
 				row.Children(func() {
 					for _, key := range group.Keys {
@@ -3167,7 +3229,8 @@ func (a *App) maidcafeConfigView(srv model.Server, m *serverMetric, st *serverDe
 						spec := maidcafeCfgFieldSpecFor(key)
 						if spec.Bool {
 							box := ui.Row().Style(s.Of(
-								s.Width(230), s.Align(s.Center), s.Gap(8), s.Padding(2, 0),
+								s.Width(230), s.Align(s.Center), s.Gap(8), s.Padding(6, 10),
+								s.Radius(radiusSm), s.Background(p.Container),
 							))
 							box.Children(func() {
 								ui.Text(spec.Label).Style(s.Of(
@@ -3216,19 +3279,23 @@ func (a *App) maidcafeUploadsView(srv model.Server, m *serverMetric, st *serverD
 				s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
 			))
 			if source != "" {
-				iui.Chip(source)
+				tone := iui.ToneNeutral
+				icon := iui.TerminalIcon
+				if source == "MaidCafe" || source == "Daemon" {
+					tone = iui.TonePrimary
+					icon = iui.CloudIcon
+				}
+				a.containerStatusBadge(source, tone, icon)
 			}
 			if loading || saving {
 				a.appSpinner(15)
 			}
 			ui.Box().Style(s.Grow(1))
-			iui.IconButton("Refresh uploads", iui.RefreshIcon, iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading || saving,
-				OnClick: func() { a.loadMaidCafeUploads(srv, m, st) },
+			a.containerIconBtn("Refresh uploads", iui.RefreshIcon, iui.ToneNeutral, loading || saving, func() {
+				a.loadMaidCafeUploads(srv, m, st)
 			})
-			iui.Button("Save uploads", iui.ButtonOptions{
-				Kind: iui.KindPrimary, Size: iui.SizeSmall, Disabled: saving || loading,
-				OnClick: func() { a.saveMaidCafeUploads(srv, m, st) },
+			a.containerPillBtn("Save uploads", iui.CheckIcon, iui.TonePrimary, saving || loading, func() {
+				a.saveMaidCafeUploads(srv, m, st)
 			})
 		})
 
@@ -3308,23 +3375,26 @@ func (a *App) maidcafeAlarmsView(srv model.Server, m *serverMetric, st *serverDe
 				s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
 			))
 			if source != "" {
-				iui.Chip(source)
+				tone := iui.ToneNeutral
+				icon := iui.TerminalIcon
+				if source == "MaidCafe" || source == "Daemon" {
+					tone = iui.TonePrimary
+					icon = iui.CloudIcon
+				}
+				a.containerStatusBadge(source, tone, icon)
 			}
 			if loading || saving {
 				a.appSpinner(15)
 			}
 			ui.Box().Style(s.Grow(1))
-			iui.IconButton("Refresh alarms", iui.RefreshIcon, iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading || saving,
-				OnClick: func() { a.loadMaidCafeAlarms(srv, m, st) },
+			a.containerIconBtn("Refresh alarms", iui.RefreshIcon, iui.ToneNeutral, loading || saving, func() {
+				a.loadMaidCafeAlarms(srv, m, st)
 			})
-			iui.Button("Add alarm", iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading || saving,
-				OnClick: func() { a.openMaidCafeAlarmDialog(ms, -1) },
+			a.containerPillBtn("Add alarm", iui.AddIcon, iui.ToneNeutral, loading || saving, func() {
+				a.openMaidCafeAlarmDialog(ms, -1)
 			})
-			iui.Button("Save alarms", iui.ButtonOptions{
-				Kind: iui.KindPrimary, Size: iui.SizeSmall, Disabled: loading || saving,
-				OnClick: func() { a.saveMaidCafeAlarms(srv, m, st) },
+			a.containerPillBtn("Save alarms", iui.CheckIcon, iui.TonePrimary, loading || saving, func() {
+				a.saveMaidCafeAlarms(srv, m, st)
 			})
 		})
 		if loading && source == "" && len(alarms) == 0 {
@@ -3356,52 +3426,59 @@ func (a *App) maidcafeAlarmsView(srv model.Server, m *serverMetric, st *serverDe
 			})
 			return
 		}
-		a.maidcafeCard("Threshold alarms", iui.WarningIcon, nil, func() {
+		a.maidcafeCard("Threshold alarms", iui.WarningIcon, func() {
+			a.containerStatusBadge(fmt.Sprintf("%d", len(alarms)), iui.ToneWarning, iui.Icon{})
+		}, func() {
 			for idx, alarm := range alarms {
 				idx, alarm := idx, alarm
-				row := ui.Column().Style(s.Of(
-					s.Width(s.Fill), s.Padding(8, 10), s.Gap(4),
-					s.Radius(iui.RadiusMark), s.Background(p.Container.Alpha(0.6)),
+				alarmTone := iui.ToneWarning
+				alarmIcon := iui.WarningIcon
+				if alarm.Kind == "container_down" {
+					alarmTone = iui.ToneDanger
+					alarmIcon = iui.ErrorIcon
+				}
+				row := ui.Row().Style(s.Of(
+					s.Width(s.Fill), s.Padding(10, 12), s.Gap(10), s.Align(s.Center),
+					s.Radius(radiusSm), s.Background(p.Container),
 				))
 				row.Children(func() {
-					head := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)))
-					head.Children(func() {
-						ui.Text(maidcafeAlarmKindLabel(alarm.Kind)).Style(s.Of(
-							s.Grow(1), s.Font(uiFontSans), s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
-						))
-						iui.Button("Edit alarm", iui.ButtonOptions{
-							Kind: iui.KindQuiet, Size: iui.SizeXSmall, Disabled: loading || saving,
-							OnClick: func() { a.openMaidCafeAlarmDialog(ms, idx) },
+					a.containerIconTile(alarmIcon, alarmTone, 30)
+					col := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(3)))
+					col.Children(func() {
+						head := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Wrap(true)))
+						head.Children(func() {
+							ui.Text(maidcafeAlarmKindLabel(alarm.Kind)).Style(s.Of(
+								s.Font(uiFontSans), s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
+							))
+							if alarm.Kind == "container_down" {
+								if alarm.Target != "" {
+									a.containerStatusBadge("target "+alarm.Target, iui.ToneDanger, iui.Icon{})
+								}
+							} else if alarm.Threshold > 0 {
+								a.containerStatusBadge(fmt.Sprintf("%.0f%% threshold", alarm.Threshold), alarmTone, iui.Icon{})
+							}
+							if alarm.CooldownSeconds > 0 {
+								a.containerStatusBadge(fmt.Sprintf("cooldown %ds", alarm.CooldownSeconds), iui.ToneNeutral, iui.ScheduleIcon)
+							}
+							if alarm.Target != "" && alarm.Kind != "container_down" {
+								a.containerStatusBadge("target "+alarm.Target, iui.ToneNeutral, iui.Icon{})
+							}
 						})
-						iui.Button("Delete alarm", iui.ButtonOptions{
-							Kind: iui.KindDanger, Size: iui.SizeXSmall, Disabled: loading || saving,
-							OnClick: func() { a.removeMaidCafeAlarm(ms, idx) },
+						if alarm.Message != "" {
+							ui.Text(alarm.Message).Style(s.Of(
+								s.Font(uiFontSans), s.FontSize(11.5), s.TextColor(p.OnSurfaceVariant),
+							))
+						}
+					})
+					actions := ui.Row().Style(s.Of(s.Gap(4), s.Align(s.Center), s.NoShrink(true)))
+					actions.Children(func() {
+						a.containerIconBtn("Edit alarm", iui.EditIcon, iui.ToneNeutral, loading || saving, func() {
+							a.openMaidCafeAlarmDialog(ms, idx)
+						})
+						a.containerIconBtn("Delete alarm", iui.DeleteIcon, iui.ToneDanger, loading || saving, func() {
+							a.removeMaidCafeAlarm(ms, idx)
 						})
 					})
-					var meta []string
-					if alarm.Kind == "container_down" {
-						if alarm.Target != "" {
-							meta = append(meta, "target "+alarm.Target)
-						}
-					} else if alarm.Threshold > 0 {
-						meta = append(meta, fmt.Sprintf("%.0f%% threshold", alarm.Threshold))
-					}
-					if alarm.CooldownSeconds > 0 {
-						meta = append(meta, fmt.Sprintf("cooldown %ds", alarm.CooldownSeconds))
-					}
-					if alarm.Target != "" && alarm.Kind != "container_down" {
-						meta = append(meta, "target "+alarm.Target)
-					}
-					if len(meta) > 0 {
-						ui.Text(strings.Join(meta, " · ")).Style(s.Of(
-							s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
-						))
-					}
-					if alarm.Message != "" {
-						ui.Text(alarm.Message).Style(s.Of(
-							s.Font(uiFontSans), s.FontSize(11.5), s.TextColor(p.OnSurfaceVariant),
-						))
-					}
 				})
 			}
 		})
@@ -3524,20 +3601,15 @@ func (a *App) maidcafeActionsView(srv model.Server, m *serverMetric, st *serverD
 				a.appSpinner(15)
 			}
 			ui.Box().Style(s.Grow(1))
-			iui.IconButton("Refresh actions", iui.RefreshIcon, iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading || busy != "" || defsSaving,
-				OnClick: func() {
-					a.loadMaidCafeActions(srv, m, st)
-					a.loadMaidCafeActionDefs(srv, m, st)
-				},
+			a.containerIconBtn("Refresh actions", iui.RefreshIcon, iui.ToneNeutral, loading || busy != "" || defsSaving, func() {
+				a.loadMaidCafeActions(srv, m, st)
+				a.loadMaidCafeActionDefs(srv, m, st)
 			})
-			iui.Button("Send test notification", iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: ms.actTestBusy.Get(),
-				OnClick: func() { a.sendMaidCafeTestNotification(srv, m, st) },
+			a.containerPillBtn("Send test notification", iui.NotificationsIcon, iui.ToneNeutral, ms.actTestBusy.Get(), func() {
+				a.sendMaidCafeTestNotification(srv, m, st)
 			})
-			iui.Button("Add action", iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: defsLoading || defsSaving,
-				OnClick: func() { a.openMaidCafeActionDefDialog(ms, -1) },
+			a.containerPillBtn("Add action", iui.AddIcon, iui.TonePrimary, defsLoading || defsSaving, func() {
+				a.openMaidCafeActionDefDialog(ms, -1)
 			})
 		})
 		if busy != "" {
@@ -3557,7 +3629,7 @@ func (a *App) maidcafeActionsView(srv model.Server, m *serverMetric, st *serverD
 			}
 			card := ui.Column().Style(s.Of(
 				s.Width(s.Fill), s.Padding(10, 12), s.Gap(6),
-				s.Radius(iui.RadiusControl), s.Background(bg),
+				s.Radius(radiusMd), s.Background(bg),
 			))
 			card.Children(func() {
 				row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)))
@@ -3572,7 +3644,7 @@ func (a *App) maidcafeActionsView(srv model.Server, m *serverMetric, st *serverD
 				})
 				if output := truncateMaidcafeOutput(result.CombinedOutput()); output != "" {
 					panel := ui.Column().Style(s.Of(
-						s.Width(s.Fill), s.Padding(8, 10), s.Radius(iui.RadiusMark),
+						s.Width(s.Fill), s.Padding(8, 10), s.Radius(radiusSm),
 						s.Background(p.Container.Alpha(0.75)),
 					))
 					panel.Children(func() {
@@ -3596,26 +3668,36 @@ func (a *App) maidcafeActionsView(srv model.Server, m *serverMetric, st *serverD
 			iui.Note(iui.ToneDanger, errMsg)
 		}
 		if len(actions) > 0 {
-			a.maidcafeCard("Daemon actions", iui.ToolsIcon, nil, func() {
+			a.maidcafeCard("Daemon actions", iui.ToolsIcon, func() {
+				a.containerStatusBadge(fmt.Sprintf("%d", len(actions)), iui.TonePrimary, iui.Icon{})
+			}, func() {
 				for _, action := range actions {
 					action := action
 					row := ui.Row().Style(s.Of(
-						s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Align(s.Center),
-						s.Radius(iui.RadiusMark), s.Background(p.Container.Alpha(0.6)),
+						s.Width(s.Fill), s.Padding(10, 12), s.Gap(10), s.Align(s.Center),
+						s.Radius(radiusSm), s.Background(p.Container),
 					))
 					row.Children(func() {
+						tileTone := iui.TonePrimary
+						if !action.Enabled {
+							tileTone = iui.ToneNeutral
+						}
+						a.containerIconTile(iui.BoltIcon, tileTone, 30)
 						col := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2)))
 						col.Children(func() {
 							label := action.Label()
 							if action.DisplayName != "" && action.Name != "" && action.DisplayName != action.Name {
 								label = action.DisplayName + " (" + action.Name + ")"
 							}
-							if !action.Enabled {
-								label += " · disabled"
-							}
-							ui.Text(label).Style(s.Of(
-								s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
-							))
+							nameRow := ui.Row().Style(s.Of(s.Gap(6), s.Align(s.Center), s.Wrap(true)))
+							nameRow.Children(func() {
+								ui.Text(label).Style(s.Of(
+									s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
+								))
+								if !action.Enabled {
+									a.containerStatusBadge("disabled", iui.ToneNeutral, iui.Icon{})
+								}
+							})
 							if action.Description != "" {
 								ui.Text(action.Description).Style(s.Of(
 									s.Font(uiFontSans), s.FontSize(11.5), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.4),
@@ -3631,9 +3713,8 @@ func (a *App) maidcafeActionsView(srv model.Server, m *serverMetric, st *serverD
 								))
 							}
 						})
-						iui.Button("Run "+action.Label(), iui.ButtonOptions{
-							Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: busy != "" || !action.Enabled,
-							OnClick: func() { a.openMaidCafeActionDialog(ms, action) },
+						a.containerPillBtn("Run "+action.Label(), iui.PlayArrowFillIcon, iui.ToneSuccess, busy != "" || !action.Enabled, func() {
+							a.openMaidCafeActionDialog(ms, action)
 						})
 					})
 				}
@@ -3649,21 +3730,22 @@ func (a *App) maidcafeActionsView(srv model.Server, m *serverMetric, st *serverD
 		// Authored action scripts and fragments.
 		a.maidcafeCard("Action definitions", iui.CodeIcon, func() {
 			if defsSource != "" {
-				iui.Chip(defsSource)
+				tone := iui.ToneNeutral
+				icon := iui.TerminalIcon
+				if defsSource == "MaidCafe" || defsSource == "Daemon" {
+					tone = iui.TonePrimary
+					icon = iui.CloudIcon
+				}
+				a.containerStatusBadge(defsSource, tone, icon)
 			}
 			if defsDirty {
-				iui.Chip("Unsaved changes")
-			}
-			ui.Box().Style(s.Grow(1))
-			if defsDirty {
-				iui.Button("Discard action changes", iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeXSmall, Disabled: defsSaving,
-					OnClick: func() { a.discardMaidCafeActionDefs(ms) },
+				a.containerStatusBadge("Unsaved changes", iui.ToneWarning, iui.WarningIcon)
+				a.containerPillBtn("Discard action changes", iui.CloseIcon, iui.ToneNeutral, defsSaving, func() {
+					a.discardMaidCafeActionDefs(ms)
 				})
 			}
-			iui.Button("Save actions", iui.ButtonOptions{
-				Kind: iui.KindPrimary, Size: iui.SizeSmall, Disabled: defsLoading || defsSaving,
-				OnClick: func() { a.saveMaidCafeActionDefs(srv, m, st) },
+			a.containerPillBtn("Save actions", iui.CheckIcon, iui.TonePrimary, defsLoading || defsSaving, func() {
+				a.saveMaidCafeActionDefs(srv, m, st)
 			})
 		}, func() {
 			ui.Text("Action scripts live in /etc/maidcafe/actions/<slug>.sh with a matching .toml fragment. Saving deploys every definition and restarts the daemon.").Style(s.Of(
@@ -3685,68 +3767,77 @@ func (a *App) maidcafeActionsView(srv model.Server, m *serverMetric, st *serverD
 			}
 			for idx, def := range defs {
 				idx, def := idx, def
-				row := ui.Column().Style(s.Of(
-					s.Width(s.Fill), s.Padding(8, 10), s.Gap(3),
-					s.Radius(iui.RadiusMark), s.Background(p.Container.Alpha(0.6)),
+				row := ui.Row().Style(s.Of(
+					s.Width(s.Fill), s.Padding(10, 12), s.Gap(10), s.Align(s.Center),
+					s.Radius(radiusSm), s.Background(p.Container),
 				))
 				row.Children(func() {
-					head := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)))
-					head.Children(func() {
-						label := def.DisplayName
-						if strings.TrimSpace(label) == "" {
-							label = def.Name
-						} else if label != def.Name {
-							label += " (" + def.Name + ")"
-						}
-						if !def.Enabled {
-							label += " · disabled"
-						}
-						ui.Text(label).Style(s.Of(
-							s.Grow(1), s.MinWidth(0), s.Font(uiFontSans), s.FontSize(12.5),
-							s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
-						))
-						if def.NotifyOnSuccess {
-							iui.Chip("notify ok")
-						}
-						if def.NotifyOnFailure {
-							iui.Chip("notify fail")
-						}
-						iui.Button("Edit action", iui.ButtonOptions{
-							Kind: iui.KindQuiet, Size: iui.SizeXSmall, Disabled: defsSaving,
-							OnClick: func() { a.openMaidCafeActionDefDialog(ms, idx) },
+					tileTone := iui.TonePrimary
+					if !def.Enabled {
+						tileTone = iui.ToneNeutral
+					}
+					a.containerIconTile(iui.CodeIcon, tileTone, 28)
+					col := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(3)))
+					col.Children(func() {
+						head := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Wrap(true)))
+						head.Children(func() {
+							label := def.DisplayName
+							if strings.TrimSpace(label) == "" {
+								label = def.Name
+							} else if label != def.Name {
+								label += " (" + def.Name + ")"
+							}
+							ui.Text(label).Style(s.Of(
+								s.Font(uiFontSans), s.FontSize(12.5),
+								s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
+							))
+							if !def.Enabled {
+								a.containerStatusBadge("disabled", iui.ToneNeutral, iui.Icon{})
+							}
+							if def.NotifyOnSuccess {
+								a.containerStatusBadge("notify ok", iui.ToneSuccess, iui.Icon{})
+							}
+							if def.NotifyOnFailure {
+								a.containerStatusBadge("notify fail", iui.ToneDanger, iui.Icon{})
+							}
 						})
-						iui.Button("Remove action", iui.ButtonOptions{
-							Kind: iui.KindDanger, Size: iui.SizeXSmall, Disabled: defsSaving,
-							OnClick: func() { a.removeMaidCafeActionDef(ms, idx) },
+						var meta []string
+						if def.WorkingDirectory != "" {
+							meta = append(meta, "cwd "+def.WorkingDirectory)
+						}
+						if def.User != "" {
+							meta = append(meta, "user "+def.User)
+						}
+						if def.ScriptTimeout != "" {
+							meta = append(meta, "timeout "+def.ScriptTimeout)
+						}
+						if len(def.Environment) > 0 {
+							meta = append(meta, fmt.Sprintf("%d env", len(def.Environment)))
+						}
+						if len(meta) > 0 {
+							ui.Text(strings.Join(meta, " · ")).Style(s.Of(
+								s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
+							))
+						}
+						if vars := maidcafe.ActionTemplateVariables(def.Script); len(vars) > 0 {
+							quoted := make([]string, len(vars))
+							for i, name := range vars {
+								quoted[i] = "{{ " + name + " }}"
+							}
+							ui.Text("Variables: " + strings.Join(quoted, "  ")).Style(s.Of(
+								s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
+							))
+						}
+					})
+					acts := ui.Row().Style(s.Of(s.Gap(4), s.Align(s.Center), s.NoShrink(true)))
+					acts.Children(func() {
+						a.containerIconBtn("Edit action", iui.EditIcon, iui.ToneNeutral, defsSaving, func() {
+							a.openMaidCafeActionDefDialog(ms, idx)
+						})
+						a.containerIconBtn("Remove action", iui.DeleteIcon, iui.ToneDanger, defsSaving, func() {
+							a.removeMaidCafeActionDef(ms, idx)
 						})
 					})
-					var meta []string
-					if def.WorkingDirectory != "" {
-						meta = append(meta, "cwd "+def.WorkingDirectory)
-					}
-					if def.User != "" {
-						meta = append(meta, "user "+def.User)
-					}
-					if def.ScriptTimeout != "" {
-						meta = append(meta, "timeout "+def.ScriptTimeout)
-					}
-					if len(def.Environment) > 0 {
-						meta = append(meta, fmt.Sprintf("%d env", len(def.Environment)))
-					}
-					if len(meta) > 0 {
-						ui.Text(strings.Join(meta, " · ")).Style(s.Of(
-							s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
-						))
-					}
-					if vars := maidcafe.ActionTemplateVariables(def.Script); len(vars) > 0 {
-						quoted := make([]string, len(vars))
-						for i, name := range vars {
-							quoted[i] = "{{ " + name + " }}"
-						}
-						ui.Text("Variables: " + strings.Join(quoted, "  ")).Style(s.Of(
-							s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
-						))
-					}
 				})
 			}
 		})
@@ -3868,29 +3959,31 @@ func (a *App) maidcafeFilesView(srv model.Server, m *serverMetric, st *serverDet
 				s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
 			))
 			if source != "" {
-				iui.Chip(source)
+				tone := iui.ToneNeutral
+				icon := iui.TerminalIcon
+				if source == "MaidCafe" || source == "Daemon" {
+					tone = iui.TonePrimary
+					icon = iui.CloudIcon
+				}
+				a.containerStatusBadge(source, tone, icon)
 			}
 			if loading || listBusy || saving {
 				a.appSpinner(15)
 			}
 			ui.Box().Style(s.Grow(1))
-			iui.IconButton("Refresh files", iui.RefreshIcon, iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading || listBusy || saving,
-				OnClick: func() { a.loadMaidCafeFiles(srv, m, st) },
+			a.containerIconBtn("Refresh files", iui.RefreshIcon, iui.ToneNeutral, loading || listBusy || saving, func() {
+				a.loadMaidCafeFiles(srv, m, st)
 			})
-			iui.Button("Add root", iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading || saving,
-				OnClick: func() { a.openMaidCafeRootDialog(ms, -1) },
+			a.containerPillBtn("Add root", iui.AddIcon, iui.ToneNeutral, loading || saving, func() {
+				a.openMaidCafeRootDialog(ms, -1)
 			})
 			if rootsDirty {
-				iui.Button("Discard roots", iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: saving,
-					OnClick: func() { a.discardMaidCafeRoots(ms) },
+				a.containerPillBtn("Discard roots", iui.CloseIcon, iui.ToneNeutral, saving, func() {
+					a.discardMaidCafeRoots(ms)
 				})
 			}
-			iui.Button("Save roots", iui.ButtonOptions{
-				Kind: iui.KindPrimary, Size: iui.SizeSmall, Disabled: loading || saving || listBusy,
-				OnClick: func() { a.saveMaidCafeRoots(srv, m, st) },
+			a.containerPillBtn("Save roots", iui.CheckIcon, iui.TonePrimary, loading || saving || listBusy, func() {
+				a.saveMaidCafeRoots(srv, m, st)
 			})
 		})
 		if loading && len(roots) == 0 {
@@ -3924,50 +4017,53 @@ func (a *App) maidcafeFilesView(srv model.Server, m *serverMetric, st *serverDet
 		}
 		a.maidcafeCard("File roots", iui.FolderIcon, func() {
 			if source == "SSH" {
-				ui.Text("SSH fallback").Style(s.Of(
-					s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
-				))
+				a.containerStatusBadge("SSH fallback", iui.ToneNeutral, iui.TerminalIcon)
 			}
 			if rootsDirty {
-				iui.Chip("Unsaved changes")
+				a.containerStatusBadge("Unsaved changes", iui.ToneWarning, iui.WarningIcon)
 			}
 		}, func() {
 			ui.Text("File roots declare the directories the daemon file API may serve. A privileged root adds a profile and sudoers rule for the maidkit-priv helper so its writes run as root.").Style(s.Of(
 				s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.4),
 			))
-			row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(6), s.Wrap(true), s.Align(s.Center)))
-			row.Children(func() {
-				for idx, root := range roots {
-					idx, root := idx, root
-					row := ui.Row().Style(s.Of(
-						s.Padding(4, 8), s.Gap(6), s.Align(s.Center), s.Radius(iui.RadiusMark),
-						s.Background(p.Container.Alpha(0.65)),
-					))
-					row.Children(func() {
+			for idx, root := range roots {
+				idx, root := idx, root
+				rrow := ui.Row().Style(s.Of(
+					s.Width(s.Fill), s.Padding(8, 10), s.Gap(8), s.Align(s.Center),
+					s.Radius(radiusSm), s.Background(p.Container),
+				))
+				rrow.Children(func() {
+					tileTone := iui.TonePrimary
+					if root.Privileged {
+						tileTone = iui.ToneWarning
+					}
+					a.containerIconTile(iui.FolderIcon, tileTone, 28)
+					info := ui.Row().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(6), s.Align(s.Center), s.Wrap(true)))
+					info.Children(func() {
 						ui.Text(root.Path).Style(s.Of(
-							s.Font(uiFontMono), s.FontSize(11.5), s.TextColor(p.OnSurface),
+							s.Font(uiFontMono), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
 						))
 						if root.Privileged {
-							iui.Chip("privileged " + root.Profile)
+							a.containerStatusBadge("privileged "+root.Profile, iui.ToneWarning, iui.SecurityIcon)
 							if len(root.Modes) > 0 {
-								iui.Chip(strings.Join(root.Modes, ","))
+								a.containerStatusBadge(strings.Join(root.Modes, ","), iui.ToneNeutral, iui.Icon{})
 							}
 						}
-						iui.Button("Browse "+root.Path, iui.ButtonOptions{
-							Kind: iui.KindQuiet, Size: iui.SizeXSmall, Disabled: listBusy || saving,
-							OnClick: func() { a.browseMaidCafePath(srv, m, st, root.Path) },
+					})
+					acts := ui.Row().Style(s.Of(s.Gap(4), s.Align(s.Center), s.NoShrink(true)))
+					acts.Children(func() {
+						a.containerPillBtn("Browse "+root.Path, iui.FolderIcon, iui.TonePrimary, listBusy || saving, func() {
+							a.browseMaidCafePath(srv, m, st, root.Path)
 						})
-						iui.Button("Edit root", iui.ButtonOptions{
-							Kind: iui.KindQuiet, Size: iui.SizeXSmall, Disabled: saving,
-							OnClick: func() { a.openMaidCafeRootDialog(ms, idx) },
+						a.containerIconBtn("Edit root", iui.EditIcon, iui.ToneNeutral, saving, func() {
+							a.openMaidCafeRootDialog(ms, idx)
 						})
-						iui.Button("Remove root", iui.ButtonOptions{
-							Kind: iui.KindDanger, Size: iui.SizeXSmall, Disabled: saving,
-							OnClick: func() { a.removeMaidCafeRoot(ms, idx) },
+						a.containerIconBtn("Remove root", iui.DeleteIcon, iui.ToneDanger, saving, func() {
+							a.removeMaidCafeRoot(ms, idx)
 						})
 					})
-				}
-			})
+				})
+			}
 			if source == "SSH" {
 				ui.Text("Roots were read from the host config over SSH; listing a directory needs the maidcafe daemon file API.").Style(s.Of(
 					s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.4),
@@ -3977,9 +4073,8 @@ func (a *App) maidcafeFilesView(srv model.Server, m *serverMetric, st *serverDet
 		if path != "" || listErr != "" || len(entries) > 0 {
 			a.maidcafeCard("Directory "+path, iui.FolderIcon, func() {
 				if parent := maidcafeParentPath(path); parent != "" && parent != path {
-					iui.Button("Up", iui.ButtonOptions{
-						Kind: iui.KindQuiet, Size: iui.SizeXSmall,
-						OnClick: func() { a.browseMaidCafePath(srv, m, st, parent) },
+					a.containerPillBtn("Up", iui.ArrowBackIcon, iui.ToneNeutral, false, func() {
+						a.browseMaidCafePath(srv, m, st, parent)
 					})
 				}
 			}, func() {
@@ -3998,8 +4093,8 @@ func (a *App) maidcafeFilesView(srv model.Server, m *serverMetric, st *serverDet
 				for _, entry := range entries {
 					entry := entry
 					row := ui.Row().Style(s.Of(
-						s.Width(s.Fill), s.Padding(5, 8), s.Gap(8), s.Align(s.Center),
-						s.Radius(iui.RadiusMark), s.Background(p.Container.Alpha(0.5)),
+						s.Width(s.Fill), s.Padding(6, 10), s.Gap(8), s.Align(s.Center),
+						s.Radius(radiusSm), s.Background(p.Container),
 					))
 					row.Children(func() {
 						kind := entry.Kind
@@ -4009,19 +4104,25 @@ func (a *App) maidcafeFilesView(srv model.Server, m *serverMetric, st *serverDet
 								kind = "dir"
 							}
 						}
-						iui.Chip(kind)
+						tone := iui.ToneNeutral
+						icon := iui.DescriptionIcon
+						if entry.IsDir {
+							tone = iui.TonePrimary
+							icon = iui.FolderIcon
+						}
+						a.containerIconTile(icon, tone, 24)
+						a.containerStatusBadge(kind, tone, iui.Icon{})
 						ui.Text(entry.Name).Style(s.Of(
 							s.Grow(1), s.MinWidth(0), s.Font(uiFontMono), s.FontSize(12),
-							s.TextColor(p.OnSurface), s.NoWrap(true), s.Overflow(s.Clip),
+							s.TextColor(p.OnSurface), s.NoWrap(true), s.MaxLines(1), s.Overflow(s.Clip),
 						))
 						if entry.IsDir {
 							nextPath := entry.Path
 							if !strings.HasPrefix(nextPath, "/") && path != "" {
 								nextPath = strings.TrimRight(path, "/") + "/" + strings.TrimLeft(entry.Name, "/")
 							}
-							iui.Button("Open", iui.ButtonOptions{
-								Kind: iui.KindQuiet, Size: iui.SizeXSmall,
-								OnClick: func() { a.browseMaidCafePath(srv, m, st, nextPath) },
+							a.containerPillBtn("Open", iui.ChevronRightIcon, iui.TonePrimary, false, func() {
+								a.browseMaidCafePath(srv, m, st, nextPath)
 							})
 						} else {
 							ui.Text(formatMaidcafeBytes(entry.Size)).Style(s.Of(
@@ -4136,14 +4237,13 @@ func (a *App) maidcafeLogsView(srv model.Server, m *serverMetric, st *serverDeta
 			ui.Text("Daemon logs").Style(s.Of(
 				s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
 			))
-			iui.Chip(maidcafe.DaemonUnit)
+			a.containerStatusBadge(maidcafe.DaemonUnit, iui.TonePrimary, iui.DnsIcon)
 			if loading {
 				a.appSpinner(15)
 			}
 			ui.Box().Style(s.Grow(1))
-			iui.IconButton("Refresh daemon logs", iui.RefreshIcon, iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading,
-				OnClick: func() { a.loadMaidCafeLogs(srv, m, st) },
+			a.containerIconBtn("Refresh daemon logs", iui.RefreshIcon, iui.ToneNeutral, loading, func() {
+				a.loadMaidCafeLogs(srv, m, st)
 			})
 		})
 		ui.Text("Recent journal entries for maidcafe-daemon.service (journalctl, up to 200 lines).").Style(s.Of(
@@ -4177,7 +4277,7 @@ func (a *App) maidcafeLogsView(srv model.Server, m *serverMetric, st *serverDeta
 		}, func() {
 			panel := ui.Column().Style(s.Of(
 				s.Width(s.Fill), s.Padding(10, 12), s.Gap(2),
-				s.Radius(iui.RadiusMark), s.Background(p.Container.Alpha(0.75)),
+				s.Radius(radiusSm), s.Background(p.Container.Alpha(0.75)),
 			))
 			panel.Children(func() {
 				ui.Text(output).Style(s.Of(
@@ -4226,25 +4326,22 @@ func (a *App) maidcafeHistorySection(srv model.Server, m *serverMetric, st *serv
 			}
 			sig.Set(!sig.Peek())
 		}
-		row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Align(s.Center)))
+		row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(6), s.Wrap(true), s.Align(s.Center)))
 		row.Children(func() {
-			kindFor := func(on bool) iui.ButtonKind {
+			toneFor := func(on bool, active iui.Tone) iui.Tone {
 				if on {
-					return iui.KindPrimary
+					return active
 				}
-				return iui.KindQuiet
+				return iui.ToneNeutral
 			}
-			iui.Button(fmt.Sprintf("CPU %.1f%%", latest.CPUPercent), iui.ButtonOptions{
-				Kind: kindFor(showCPU), Size: iui.SizeXSmall,
-				OnClick: func() { toggle(ms.histCPU) },
+			a.containerPillBtn(fmt.Sprintf("CPU %.1f%%", latest.CPUPercent), iui.Icon{}, toneFor(showCPU, iui.TonePrimary), false, func() {
+				toggle(ms.histCPU)
 			})
-			iui.Button(fmt.Sprintf("Memory %.1f%%", latest.MemoryUsedPct), iui.ButtonOptions{
-				Kind: kindFor(showMemory), Size: iui.SizeXSmall,
-				OnClick: func() { toggle(ms.histMemory) },
+			a.containerPillBtn(fmt.Sprintf("Memory %.1f%%", latest.MemoryUsedPct), iui.Icon{}, toneFor(showMemory, iui.ToneWarning), false, func() {
+				toggle(ms.histMemory)
 			})
-			iui.Button(fmt.Sprintf("Load %.2f", latest.Load1), iui.ButtonOptions{
-				Kind: kindFor(showLoad), Size: iui.SizeXSmall,
-				OnClick: func() { toggle(ms.histLoad) },
+			a.containerPillBtn(fmt.Sprintf("Load %.2f", latest.Load1), iui.Icon{}, toneFor(showLoad, iui.ToneSuccess), false, func() {
+				toggle(ms.histLoad)
 			})
 		})
 		if errMsg != "" {
@@ -4390,13 +4487,11 @@ func (a *App) maidcafeAuditView(srv model.Server, m *serverMetric, st *serverDet
 				a.appSpinner(15)
 			}
 			ui.Box().Style(s.Grow(1))
-			iui.IconButton("Refresh audit log", iui.RefreshIcon, iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading || busy,
-				OnClick: func() { a.loadMaidCafeAudit(srv, m, st) },
+			a.containerIconBtn("Refresh audit log", iui.RefreshIcon, iui.ToneNeutral, loading || busy, func() {
+				a.loadMaidCafeAudit(srv, m, st)
 			})
-			iui.Button("Clear audit log", iui.ButtonOptions{
-				Kind: iui.KindDanger, Size: iui.SizeSmall, Disabled: loading || busy,
-				OnClick: func() { a.requestClearMaidCafeAudit(srv, m, st) },
+			a.containerPillBtn("Clear audit log", iui.DeleteIcon, iui.ToneDanger, loading || busy, func() {
+				a.requestClearMaidCafeAudit(srv, m, st)
 			})
 		})
 		if loading && len(entries) == 0 {
@@ -4445,33 +4540,39 @@ func (a *App) maidcafeAuditView(srv model.Server, m *serverMetric, st *serverDet
 				return
 			}
 		}
-		a.maidcafeCard("Recent executions", iui.ScheduleIcon, nil, func() {
+		a.maidcafeCard("Recent executions", iui.ScheduleIcon, func() {
+			a.containerStatusBadge(fmt.Sprintf("%d", len(visible)), iui.ToneNeutral, iui.Icon{})
+		}, func() {
 			for _, entry := range visible {
 				entry := entry
+				status := entry.Status
+				if status == "" {
+					if entry.Success {
+						status = "ok"
+					} else {
+						status = "failed"
+					}
+				}
+				statusTone := iui.ToneDanger
+				statusIcon := iui.ErrorIcon
+				if entry.Success || strings.EqualFold(status, "ok") || strings.EqualFold(status, "success") {
+					statusTone = iui.ToneSuccess
+					statusIcon = iui.CheckCircleIcon
+				}
 				row := ui.Column().Style(s.Of(
-					s.Width(s.Fill), s.Padding(7, 10), s.Gap(2),
-					s.Radius(iui.RadiusMark), s.Background(p.Container.Alpha(0.55)),
+					s.Width(s.Fill), s.Padding(8, 10), s.Gap(3),
+					s.Radius(radiusSm), s.Background(p.Container),
 				))
 				row.Children(func() {
 					head := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)))
 					head.Children(func() {
 						action := maidcafeAuditActionName(entry)
 						ui.Text(action).Style(s.Of(
-							s.Font(uiFontMono), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
+							s.Font(uiFontMono), s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
 						))
-						status := entry.Status
-						if status == "" {
-							if entry.Success {
-								status = "ok"
-							} else {
-								status = "failed"
-							}
-						}
-						iui.Chip(status)
+						a.containerStatusBadge(status, statusTone, statusIcon)
 						if entry.Actor != "" {
-							ui.Text(entry.Actor).Style(s.Of(
-								s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
-							))
+							a.containerStatusBadge(entry.Actor, iui.ToneNeutral, iui.UserIcon)
 						}
 						ui.Box().Style(s.Grow(1))
 						if !entry.Time.IsZero() {
@@ -4544,9 +4645,6 @@ func formatMaidcafeHealthValue(chk maidcafe.HealthCheck) string {
 		}
 	default:
 		val = fmt.Sprintf("%.1f", chk.Value)
-	}
-	if chk.Status != "" {
-		return val + " (" + chk.Status + ")"
 	}
 	return val
 }
