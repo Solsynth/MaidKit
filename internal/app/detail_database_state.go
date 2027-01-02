@@ -32,6 +32,7 @@ type databaseTabState struct {
 	backups        *ui.Signal[[]databaseBackupFile]
 	selectedDB     *ui.Signal[string]
 	source         *ui.Signal[string]
+	expandedStanza *ui.Signal[[]string]
 
 	prevMetrics *databaseEngineMetrics
 	prevAt      time.Time
@@ -54,8 +55,35 @@ func databaseStateFor(st *serverDetailState) *databaseTabState {
 			backups:        ui.NewSignalFunc[[]databaseBackupFile](nil, nil),
 			selectedDB:     ui.NewSignal(""),
 			source:         ui.NewSignal(""),
+			expandedStanza: ui.NewSignalFunc[[]string](nil, nil),
 		}
 	}).(*databaseTabState)
+}
+
+func (db *databaseTabState) isStanzaExpanded(name string) bool {
+	for _, s := range db.expandedStanza.Get() {
+		if s == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (db *databaseTabState) toggleStanzaExpanded(name string) {
+	cur := db.expandedStanza.Peek()
+	next := make([]string, 0, len(cur)+1)
+	found := false
+	for _, s := range cur {
+		if s == name {
+			found = true
+			continue
+		}
+		next = append(next, s)
+	}
+	if !found {
+		next = append(next, name)
+	}
+	db.expandedStanza.Set(next)
 }
 
 // loadServerDatabases inspects PostgreSQL/MySQL/MariaDB instances and

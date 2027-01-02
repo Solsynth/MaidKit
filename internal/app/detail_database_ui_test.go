@@ -92,7 +92,7 @@ func TestDetailDatabasesTabInspectAndActions(t *testing.T) {
 	if !tt.HasText("postgresql@15-main") || !tt.HasText("117.7 MB") {
 		t.Fatalf("missing instance/database details: %q", tt.Texts())
 	}
-	if !tt.HasText("Performance") || !tt.HasText("Connections: 3 / 100") || !tt.HasText("Cache hit ratio: 99.5%") {
+	if !tt.HasText("Performance") || !tt.HasText("3 / 100") || !tt.HasText("99.5%") {
 		t.Fatalf("missing performance metrics: %q", tt.Texts())
 	}
 	if !tt.HasText("pgBackRest") || !tt.HasText("20240814-153641F") {

@@ -25,17 +25,25 @@ func (a *App) detailDatabaseTab(srv model.Server, m *serverMetric, st *serverDet
 				s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
 			))
 			ui.Dynamic(func() {
-				if s := db.source.Get(); s != "" {
-					iui.Chip(s)
+				if src := db.source.Get(); src != "" {
+					tone := iui.ToneNeutral
+					icon := iui.TerminalIcon
+					if src == "MaidCafe" {
+						tone = iui.TonePrimary
+						icon = iui.CloudIcon
+					}
+					a.containerStatusBadge(src, tone, icon)
 				}
+			})
+			ui.Box().Style(s.Grow(1))
+			ui.Dynamic(func() {
 				if db.busy.Get() {
 					a.appSpinner(16)
 				}
-				iui.IconButton("Refresh databases", iui.RefreshIcon, iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall,
-					Disabled: db.loading.Get() || db.busy.Get(),
-					OnClick:  func() { a.loadServerDatabases(srv, m, st) },
-				})
+				a.containerIconBtn("Refresh databases", iui.RefreshIcon, iui.ToneNeutral,
+					db.loading.Get() || db.busy.Get(),
+					func() { a.loadServerDatabases(srv, m, st) },
+				)
 			})
 		})
 		iui.ScrollView(iui.ScrollOptions{Color: p.Container}, func() {
@@ -87,22 +95,18 @@ func (a *App) detailDatabaseTab(srv model.Server, m *serverMetric, st *serverDet
 					}
 					engine := databaseEngine(db.engine.Get())
 					if len(result.Instances) > 1 {
-						row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)))
+						row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)))
 						row.Children(func() {
 							for _, item := range result.Instances {
 								item := item
-								kind := iui.KindQuiet
+								tone := iui.ToneNeutral
 								if item.Engine == engine {
-									kind = iui.KindPrimary
+									tone = iui.TonePrimary
 								}
-								iui.Button(item.Engine.label(), iui.ButtonOptions{
-									Kind: kind, Size: iui.SizeSmall,
-									Disabled: db.busy.Get(),
-									OnClick: func() {
-										if item.Engine != engine {
-											a.selectDatabaseEngine(srv, m, st, item.Engine)
-										}
-									},
+								a.containerPillBtn(item.Engine.label(), iui.AccountBalanceIcon, tone, db.busy.Get(), func() {
+									if item.Engine != engine {
+										a.selectDatabaseEngine(srv, m, st, item.Engine)
+									}
 								})
 							}
 						})
@@ -126,35 +130,42 @@ func (a *App) detailDatabaseTab(srv model.Server, m *serverMetric, st *serverDet
 }
 
 func (a *App) dbCard(title string, icon iui.Icon, trailing func(), body func()) ui.Element {
+	return a.containerCard(title, icon, trailing, body)
+}
+
+func (a *App) dbStatTile(label, value string, tone iui.Tone) {
 	p := a.colors
-	card := ui.Column().Style(s.Of(
-		s.Width(s.Fill), s.Padding(12), s.Gap(10),
-		s.Radius(iui.RadiusControl), s.Background(p.ContainerHigh),
+	fg, bg, softBg := a.containerToneColors(tone)
+	cardBg := p.Container
+	valColor := p.OnSurface
+	if tone != iui.ToneNeutral {
+		cardBg = softBg
+		valColor = fg
+	}
+	_ = bg
+	tile := ui.Column().Style(s.Of(
+		s.Grow(1), s.MinWidth(96), s.Padding(8, 10), s.Gap(3),
+		s.Radius(radiusSm), s.Background(cardBg),
 	))
-	card.Children(func() {
-		hdr := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)))
-		hdr.Children(func() {
-			icon.Element(16).Style(s.TextColor(p.OnSurfaceVariant), s.NoShrink(true))
-			ui.Text(title).Style(s.Of(
-				s.Grow(1), s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
-			))
-			if trailing != nil {
-				trailing()
-			}
-		})
-		body()
+	tile.Children(func() {
+		ui.Text(label).Style(s.Of(
+			s.Font(uiFontSans), s.FontSize(10.5), s.FontWeight(s.Medium),
+			s.TextColor(p.OnSurfaceVariant), s.NoWrap(true), s.Overflow(s.Clip),
+		))
+		ui.Text(value).Style(s.Of(
+			s.Font(uiFontMono), s.FontSize(12.5), s.FontWeight(s.Semibold),
+			s.TextColor(valColor), s.NoWrap(true), s.MaxLines(1), s.Overflow(s.Clip),
+		))
 	})
-	return card
 }
 
 func (a *App) databasePerformanceCard(srv model.Server, m *serverMetric, st *serverDetailState, db *databaseTabState) {
 	p := a.colors
 	a.dbCard("Performance", iui.InsightsIcon, func() {
-		iui.IconButton("Refresh database metrics", iui.RefreshIcon, iui.ButtonOptions{
-			Kind: iui.KindQuiet, Size: iui.SizeSmall,
-			Disabled: db.metricsLoading.Get(),
-			OnClick:  func() { a.loadDatabaseMetrics(srv, m, st) },
-		})
+		a.containerIconBtn("Refresh database metrics", iui.RefreshIcon, iui.ToneNeutral,
+			db.metricsLoading.Get(),
+			func() { a.loadDatabaseMetrics(srv, m, st) },
+		)
 	}, func() {
 		loading := db.metricsLoading.Get()
 		mErr := db.metricsError.Get()
@@ -175,135 +186,199 @@ func (a *App) databasePerformanceCard(srv model.Server, m *serverMetric, st *ser
 			return
 		}
 		entry := view.entry
-		rows := []string{}
+		type dbStat struct {
+			label string
+			value string
+			tone  iui.Tone
+		}
+		stats := []dbStat{}
+		extras := []string{}
 		if entry.Version != "" {
-			rows = append(rows, "Version: "+entry.Version)
+			extras = append(extras, entry.Version)
+		}
+		cacheTone := func(ratio float64) iui.Tone {
+			if ratio >= 0.95 {
+				return iui.ToneSuccess
+			}
+			if ratio >= 0.80 {
+				return iui.ToneWarning
+			}
+			return iui.ToneDanger
+		}
+		connTone := func(cur int, max *int) iui.Tone {
+			if max == nil || *max <= 0 {
+				return iui.ToneNeutral
+			}
+			r := float64(cur) / float64(*max)
+			if r >= 0.85 {
+				return iui.ToneDanger
+			}
+			if r >= 0.65 {
+				return iui.ToneWarning
+			}
+			return iui.TonePrimary
 		}
 		if entry.Engine.isPostgres() {
 			if v := view.rates.TransactionsPerSecond; v != nil {
-				rows = append(rows, fmt.Sprintf("Transactions/s: %.1f", *v))
+				stats = append(stats, dbStat{"Transactions/s", fmt.Sprintf("%.1f", *v), iui.TonePrimary})
 			}
 			if entry.Connections != nil {
-				conn := fmt.Sprintf("Connections: %d", *entry.Connections)
+				conn := fmt.Sprintf("%d", *entry.Connections)
 				if entry.MaxConnections != nil {
 					conn += fmt.Sprintf(" / %d", *entry.MaxConnections)
 				}
-				rows = append(rows, conn)
+				stats = append(stats, dbStat{"Connections", conn, connTone(*entry.Connections, entry.MaxConnections)})
 			}
 			if entry.CacheHitRatio != nil {
-				rows = append(rows, fmt.Sprintf("Cache hit ratio: %.1f%%", *entry.CacheHitRatio*100))
+				stats = append(stats, dbStat{"Cache hit ratio", fmt.Sprintf("%.1f%%", *entry.CacheHitRatio*100), cacheTone(*entry.CacheHitRatio)})
 			}
 			if entry.MemoryBytes != nil {
-				rows = append(rows, "Shared buffers: "+formatContainerSize(*entry.MemoryBytes))
+				stats = append(stats, dbStat{"Shared buffers", formatContainerSize(*entry.MemoryBytes), iui.ToneNeutral})
 			}
 			if entry.Commits != nil || entry.Rollbacks != nil {
-				rows = append(rows, fmt.Sprintf("Commits: %s · Rollbacks: %s",
+				extras = append(extras, fmt.Sprintf("Commits: %s · Rollbacks: %s",
 					ptrIntText(entry.Commits), ptrIntText(entry.Rollbacks)))
 			}
 			if entry.BlksHit != nil || entry.BlksRead != nil {
-				rows = append(rows, fmt.Sprintf("Buffer hits: %s · Reads: %s",
+				extras = append(extras, fmt.Sprintf("Buffer hits: %s · Reads: %s",
 					ptrIntText(entry.BlksHit), ptrIntText(entry.BlksRead)))
 			}
 			if entry.Deadlocks != nil || entry.TempBytes != nil {
-				rows = append(rows, fmt.Sprintf("Deadlocks: %s · Temp: %s",
+				extras = append(extras, fmt.Sprintf("Deadlocks: %s · Temp: %s",
 					ptrIntText(entry.Deadlocks), ptrInt64Bytes(entry.TempBytes)))
 			}
 		} else {
 			if v := view.rates.QueriesPerSecond; v != nil {
-				rows = append(rows, fmt.Sprintf("Queries/s: %.1f", *v))
+				stats = append(stats, dbStat{"Queries/s", fmt.Sprintf("%.1f", *v), iui.TonePrimary})
 			}
 			if entry.Connections != nil {
-				conn := fmt.Sprintf("Connections: %d", *entry.Connections)
+				conn := fmt.Sprintf("%d", *entry.Connections)
 				if entry.MaxConnections != nil {
 					conn += fmt.Sprintf(" / %d", *entry.MaxConnections)
 				}
-				rows = append(rows, conn)
+				stats = append(stats, dbStat{"Connections", conn, connTone(*entry.Connections, entry.MaxConnections)})
 			}
 			if entry.CacheHitRatio != nil {
-				rows = append(rows, fmt.Sprintf("Cache hit ratio: %.1f%%", *entry.CacheHitRatio*100))
+				stats = append(stats, dbStat{"Cache hit ratio", fmt.Sprintf("%.1f%%", *entry.CacheHitRatio*100), cacheTone(*entry.CacheHitRatio)})
 			}
 			if entry.MemoryBytes != nil {
-				pool := "Buffer pool: " + formatContainerSize(*entry.MemoryBytes)
+				pool := formatContainerSize(*entry.MemoryBytes)
 				if entry.MemoryUsedBytes != nil {
-					pool = fmt.Sprintf("Buffer pool: %s / %s", formatContainerSize(*entry.MemoryUsedBytes), formatContainerSize(*entry.MemoryBytes))
+					pool = fmt.Sprintf("%s / %s", formatContainerSize(*entry.MemoryUsedBytes), formatContainerSize(*entry.MemoryBytes))
 				}
-				rows = append(rows, pool)
+				stats = append(stats, dbStat{"Buffer pool", pool, iui.ToneNeutral})
+			}
+			if entry.UptimeSeconds != nil {
+				stats = append(stats, dbStat{"Uptime", formatDurationSeconds(*entry.UptimeSeconds), iui.ToneNeutral})
 			}
 			if entry.Queries != nil || entry.SlowQueries != nil {
-				rows = append(rows, fmt.Sprintf("Queries: %s · Slow: %s",
+				extras = append(extras, fmt.Sprintf("Queries: %s · Slow: %s",
 					ptrIntText(entry.Queries), ptrIntText(entry.SlowQueries)))
 			}
 			if entry.ThreadsRunning != nil || entry.MaxUsedConnections != nil {
-				rows = append(rows, fmt.Sprintf("Threads running: %s · Max used: %s",
+				extras = append(extras, fmt.Sprintf("Threads: %s · Max used: %s",
 					ptrIntText(entry.ThreadsRunning), ptrIntText(entry.MaxUsedConnections)))
 			}
-			if entry.UptimeSeconds != nil {
-				rows = append(rows, "Uptime: "+formatDurationSeconds(*entry.UptimeSeconds))
-			}
 			if entry.BytesReceived != nil || entry.BytesSent != nil {
-				rows = append(rows, fmt.Sprintf("Network: %s in / %s out",
+				extras = append(extras, fmt.Sprintf("Network: %s in / %s out",
 					ptrInt64Bytes(entry.BytesReceived), ptrInt64Bytes(entry.BytesSent)))
 			}
 		}
-		if len(rows) == 0 {
+		if len(stats) == 0 && len(extras) == 0 {
 			if entry.Error != "" {
 				iui.Note(iui.ToneDanger, entry.Error)
 			} else {
 				ui.Text("No metrics reported.").Style(s.FontSize(12), s.TextColor(p.OnSurfaceVariant))
 			}
-		} else {
-			ui.Text(strings.Join(rows, " · ")).Style(s.Of(
-				s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.5),
+			return
+		}
+		if len(stats) > 0 {
+			grid := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Wrap(true)))
+			grid.Children(func() {
+				for _, st := range stats {
+					a.dbStatTile(st.label, st.value, st.tone)
+				}
+			})
+		}
+		if len(extras) > 0 {
+			ui.Text(strings.Join(extras, " · ")).Style(s.Of(
+				s.Font(uiFontSans), s.FontSize(11.5), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.45),
 			))
 		}
-		for _, item := range entry.Databases {
-			meta := fmt.Sprintf("%s: %s connections", item.Name, ptrIntText(item.Connections))
-			if item.Commits != nil || item.Rollbacks != nil {
-				meta += fmt.Sprintf(" · %s commits · %s rollbacks", ptrIntText(item.Commits), ptrIntText(item.Rollbacks))
-			}
-			ui.Text(meta).Style(s.Of(s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant)))
+		if len(entry.Databases) > 0 {
+			list := ui.Column().Style(s.Of(
+				s.Width(s.Fill), s.Gap(4), s.Padding(8, 10),
+				s.Radius(radiusSm), s.Background(p.Container),
+			))
+			list.Children(func() {
+				for _, item := range entry.Databases {
+					r := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Overflow(s.Clip)))
+					r.Children(func() {
+						ui.Text(item.Name).Style(s.Of(
+							s.Font(uiFontMono), s.FontSize(11.5), s.FontWeight(s.Medium),
+							s.TextColor(p.OnSurface), s.NoShrink(true),
+						))
+						meta := fmt.Sprintf("%s conn", ptrIntText(item.Connections))
+						if item.Commits != nil || item.Rollbacks != nil {
+							meta += fmt.Sprintf(" · %s commits · %s rollbacks", ptrIntText(item.Commits), ptrIntText(item.Rollbacks))
+						}
+						ui.Text(meta).Style(s.Of(
+							s.Grow(1), s.MinWidth(0), s.Font(uiFontMono), s.FontSize(11),
+							s.TextColor(p.OnSurfaceVariant), s.NoWrap(true), s.MaxLines(1), s.Overflow(s.Clip),
+						))
+					})
+				}
+			})
 		}
 	})
 }
 
 func (a *App) databaseInstanceCard(srv model.Server, m *serverMetric, st *serverDetailState, db *databaseTabState, instance databaseInstance) {
 	p := a.colors
+	status := "stopped"
+	statusTone := iui.ToneNeutral
+	statusIcon := iui.StopIcon
+	if instance.Running == nil {
+		status = "unknown"
+		statusTone = iui.ToneWarning
+		statusIcon = iui.QuestionMarkIcon
+	} else if *instance.Running {
+		status = "running"
+		statusTone = iui.ToneSuccess
+		statusIcon = iui.CheckCircleIcon
+	}
 	a.dbCard(instance.Engine.label(), iui.AccountBalanceIcon, func() {
+		a.containerStatusBadge(status, statusTone, statusIcon)
 		if instance.ServiceName != "" {
-			iui.IconButton("Restart service "+instance.ServiceName, iui.ResetIcon, iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall,
-				Disabled: db.busy.Get(),
-				OnClick:  func() { a.requestRestartDatabaseService(srv, m, st, instance) },
-			})
+			a.containerIconBtn("Restart service "+instance.ServiceName, iui.ResetIcon, iui.ToneWarning,
+				db.busy.Get(),
+				func() { a.requestRestartDatabaseService(srv, m, st, instance) },
+			)
 		}
 	}, func() {
 		if instance.Version != "" {
-			ui.Text(instance.Version).Style(s.Of(s.Font(uiFontSans), s.FontSize(13), s.TextColor(p.OnSurface)))
-		}
-		status := "stopped"
-		if instance.Running == nil {
-			status = "unknown"
-		} else if *instance.Running {
-			status = "running"
+			ui.Text(instance.Version).Style(s.Of(s.Font(uiFontSans), s.FontSize(12.5), s.TextColor(p.OnSurface)))
 		}
 		chips := ui.Row().Style(s.Of(s.Gap(6), s.Align(s.Center), s.Wrap(true)))
 		chips.Children(func() {
-			iui.Chip(status)
 			if instance.Enabled != nil {
 				if *instance.Enabled {
-					iui.Chip("enabled")
+					a.containerStatusBadge("enabled", iui.TonePrimary, iui.CheckIcon)
 				} else {
-					iui.Chip("disabled")
+					a.containerStatusBadge("disabled", iui.ToneNeutral, iui.Icon{})
 				}
 			}
 			if instance.ServiceName != "" {
-				iui.Chip(instance.ServiceName)
+				a.containerStatusBadge(instance.ServiceName, iui.ToneNeutral, iui.DnsIcon)
+			}
+			if instance.Port != "" {
+				a.containerStatusBadge("Port "+instance.Port, iui.ToneNeutral, iui.Icon{})
+			}
+			if instance.Connections != nil {
+				a.containerStatusBadge(fmt.Sprintf("%d connections", *instance.Connections), iui.TonePrimary, iui.Icon{})
 			}
 		})
 		lines := []string{}
-		if instance.Port != "" {
-			lines = append(lines, "Port: "+instance.Port)
-		}
 		if instance.Socket != "" {
 			lines = append(lines, "Socket: "+instance.Socket)
 		}
@@ -319,12 +394,9 @@ func (a *App) databaseInstanceCard(srv model.Server, m *serverMetric, st *server
 		if instance.CLIPath != "" {
 			lines = append(lines, "CLI: "+instance.CLIPath)
 		}
-		if instance.Connections != nil {
-			lines = append(lines, fmt.Sprintf("Connections: %d", *instance.Connections))
-		}
 		if len(lines) > 0 {
 			ui.Text(strings.Join(lines, " · ")).Style(s.Of(
-				s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.45),
+				s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.5),
 			))
 		}
 		if instance.Error != "" {
@@ -336,9 +408,7 @@ func (a *App) databaseInstanceCard(srv model.Server, m *serverMetric, st *server
 func (a *App) databaseListCard(srv model.Server, m *serverMetric, st *serverDetailState, db *databaseTabState, instance databaseInstance) {
 	p := a.colors
 	a.dbCard("Databases", iui.InboxIcon, func() {
-		ui.Text(fmt.Sprintf("%d", len(instance.Databases))).Style(s.Of(
-			s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
-		))
+		a.containerStatusBadge(fmt.Sprintf("%d", len(instance.Databases)), iui.ToneNeutral, iui.Icon{})
 	}, func() {
 		if len(instance.Databases) == 0 {
 			body := "No databases reported."
@@ -352,73 +422,93 @@ func (a *App) databaseListCard(srv model.Server, m *serverMetric, st *serverDeta
 		for _, item := range instance.Databases {
 			item := item
 			isSelected := item.Name == selected
-			row := ui.ButtonBase().Label(item.Name).Style(s.Of(
-				s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Align(s.Center),
-				s.Direction(s.Horizontal), s.Radius(iui.RadiusMark),
-				s.Background(s.Transparent),
-				s.Hover(s.Background(p.ContainerHighest.Alpha(0.5))),
-			))
+			bg := p.Container
+			iconTone := iui.ToneNeutral
 			if isSelected {
-				row.Style(s.Background(p.ContainerHighest.Alpha(0.65)))
+				bg = p.PrimaryContainer.Alpha(0.55)
+				iconTone = iui.TonePrimary
 			}
+			row := ui.ButtonBase().Label(item.Name).Style(s.Of(
+				controlMotion,
+				s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Align(s.Center),
+				s.Direction(s.Horizontal), s.Radius(radiusSm),
+				s.Background(bg),
+				s.Hover(s.Background(blend(p.OnSurface, bg, 0.05))),
+			))
 			row.OnClick(func() { db.selectedDB.Set(item.Name) })
 			row.Children(func() {
-				ui.Text(item.Name).Style(s.Of(
-					s.Font(uiFontMono), s.FontSize(13), s.TextColor(p.OnSurface), s.NoShrink(true),
-				))
-				meta := []string{}
-				if item.Owner != "" {
-					meta = append(meta, item.Owner)
-				}
-				if item.SizeLabel != "" {
-					meta = append(meta, item.SizeLabel)
-				}
-				if item.Encoding != "" {
-					meta = append(meta, item.Encoding)
-				}
+				a.containerIconTile(iui.InboxIcon, iconTone, 28)
+				info := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2), s.Overflow(s.Clip)))
+				info.Children(func() {
+					ui.Text(item.Name).Style(s.Of(
+						s.Width(s.Fill), s.MinWidth(0), s.Font(uiFontMono), s.FontSize(13),
+						s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
+						s.NoWrap(true), s.MaxLines(1), s.Overflow(s.Clip),
+					))
+					meta := []string{}
+					if item.Owner != "" {
+						meta = append(meta, item.Owner)
+					}
+					if item.SizeLabel != "" {
+						meta = append(meta, item.SizeLabel)
+					}
+					if item.Encoding != "" {
+						meta = append(meta, item.Encoding)
+					}
+					if len(meta) > 0 {
+						ui.Text(strings.Join(meta, " · ")).Style(s.Of(
+							s.Width(s.Fill), s.MinWidth(0), s.Font(uiFontSans), s.FontSize(11),
+							s.TextColor(p.OnSurfaceVariant), s.NoWrap(true), s.MaxLines(1), s.Overflow(s.Clip),
+						))
+					}
+				})
 				if isSelected {
-					meta = append(meta, "selected")
+					a.containerStatusBadge("selected", iui.TonePrimary, iui.CheckIcon)
 				}
-				ui.Text(strings.Join(meta, " · ")).Style(s.Of(
-					s.Grow(1), s.MinWidth(0), s.Font(uiFontSans), s.FontSize(12),
-					s.TextColor(p.OnSurfaceVariant), s.NoWrap(true), s.Overflow(s.Clip),
-				))
 			})
 		}
-		actions := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Align(s.Center), s.Padding(4, 0, 0, 0)))
+		actions := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(6), s.Wrap(true), s.Align(s.Center), s.Padding(4, 0, 0, 0)))
 		actions.Children(func() {
 			disabled := db.busy.Get() || selected == ""
-			iui.Button("Backup", iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled,
-				OnClick: func() { a.requestDatabaseBackup(srv, m, st, selected) },
+			a.containerPillBtn("Backup", iui.DownloadIcon, iui.TonePrimary, disabled, func() {
+				a.requestDatabaseBackup(srv, m, st, selected)
 			})
-			iui.Button("Restore", iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled,
-				OnClick: func() { a.requestDatabaseRestore(srv, m, st, selected, "") },
+			a.containerPillBtn("Restore", iui.RestoreIcon, iui.ToneWarning, disabled, func() {
+				a.requestDatabaseRestore(srv, m, st, selected, "")
 			})
-			for _, action := range databaseMaintenanceActionsFor(instance.Engine) {
-				action := action
-				iui.Button(action.label(), iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled,
-					OnClick: func() { a.requestDatabaseMaintenance(srv, m, st, selected, action) },
-				})
+			if maint := databaseMaintenanceActionsFor(instance.Engine); len(maint) > 0 {
+				a.containerActionDivider()
+				for _, action := range maint {
+					action := action
+					a.containerPillBtn(action.label(), iui.AutoFixHighIcon, iui.ToneNeutral, disabled, func() {
+						a.requestDatabaseMaintenance(srv, m, st, selected, action)
+					})
+				}
 			}
 		})
 	})
 }
 
+func pgBackRestTypeTone(kind string) iui.Tone {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "full":
+		return iui.ToneSuccess
+	case "diff":
+		return iui.TonePrimary
+	default:
+		return iui.ToneNeutral
+	}
+}
+
 func (a *App) pgBackRestCard(srv model.Server, m *serverMetric, st *serverDetailState, db *databaseTabState, status pgBackRestStatus, instance databaseInstance) {
 	p := a.colors
-	a.dbCard("pgBackRest", iui.RestoreIcon, nil, func() {
-		lines := []string{}
+	a.dbCard("pgBackRest", iui.RestoreIcon, func() {
 		if status.Version != "" {
-			lines = append(lines, status.Version)
+			a.containerStatusBadge(status.Version, iui.ToneNeutral, iui.Icon{})
 		}
+	}, func() {
 		if status.ConfigFile != "" {
-			lines = append(lines, "Config: "+status.ConfigFile)
-		}
-		if len(lines) > 0 {
-			ui.Text(strings.Join(lines, " · ")).Style(s.FontSize(12), s.TextColor(p.OnSurfaceVariant))
+			ui.Text("Config: "+status.ConfigFile).Style(s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant))
 		}
 		if status.Error != "" {
 			iui.Note(iui.ToneDanger, status.Error)
@@ -429,56 +519,140 @@ func (a *App) pgBackRestCard(srv model.Server, m *serverMetric, st *serverDetail
 		}
 		for _, stanza := range status.Stanzas {
 			stanza := stanza
-			row := ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(4), s.Padding(8), s.Radius(iui.RadiusMark)))
-			row.Children(func() {
-				ui.Text(stanza.Name).Style(s.Of(s.Font(uiFontMono), s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(p.OnSurface)))
-				meta := []string{}
-				if len(stanza.Databases) > 0 {
-					meta = append(meta, "Databases: "+strings.Join(stanza.Databases, ", "))
-				}
-				if stanza.RepositoryPath != "" {
-					meta = append(meta, "Repo: "+stanza.RepositoryPath)
-				}
-				if len(meta) > 0 {
-					ui.Text(strings.Join(meta, " · ")).Style(s.FontSize(11), s.TextColor(p.OnSurfaceVariant))
-				}
-				if latest := stanza.latestBackup(); latest != nil {
-					summary := latest.Label + " · " + latest.Type
-					if latest.Timestamp != nil {
-						summary += " · " + latest.Timestamp.Format("2006-01-02 15:04")
-					}
-					if latest.SizeBytes != nil {
-						summary += " · " + formatContainerSize(*latest.SizeBytes)
-					}
-					ui.Text("Latest backup: " + summary).Style(s.Of(s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant)))
-				} else {
-					ui.Text("No backups yet.").Style(s.FontSize(11), s.TextColor(p.OnSurfaceVariant))
-				}
-				buttons := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(6), s.Wrap(true), s.Align(s.Center)))
-				buttons.Children(func() {
-					disabled := db.busy.Get()
-					for _, bt := range []struct{ id, label string }{
-						{"full", "Full"}, {"incr", "Incremental"}, {"diff", "Differential"},
-					} {
-						bt := bt
-						iui.Button(bt.label, iui.ButtonOptions{
-							Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled,
-							OnClick: func() { a.requestPgBackRestBackup(srv, m, st, stanza.Name, bt.id) },
+			disabled := db.busy.Get()
+			latest := stanza.latestBackup()
+			expanded := db.isStanzaExpanded(stanza.Name)
+
+			box := ui.Column().Style(s.Of(
+				s.Width(s.Fill), s.Gap(10), s.Padding(12),
+				s.Radius(radiusSm), s.Background(p.Container),
+			))
+			box.Children(func() {
+				// Stanza header: icon tile + name + count badge + latest type.
+				hdr := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(10), s.Align(s.Center), s.Wrap(true)))
+				hdr.Children(func() {
+					a.containerIconTile(iui.BackupIcon, iui.TonePrimary, 32)
+					info := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2), s.Overflow(s.Clip)))
+					info.Children(func() {
+						nameRow := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)))
+						nameRow.Children(func() {
+							ui.Text(stanza.Name).Style(s.Of(
+								s.Font(uiFontMono), s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
+							))
+							countLabel := fmt.Sprintf("%d backups", len(stanza.Backups))
+							if len(stanza.Backups) == 1 {
+								countLabel = "1 backup"
+							}
+							countTone := iui.ToneNeutral
+							if len(stanza.Backups) > 0 {
+								countTone = iui.TonePrimary
+							}
+							a.containerStatusBadge(countLabel, countTone, iui.Icon{})
+							if latest != nil && latest.Type != "" {
+								a.containerStatusBadge(latest.Type, pgBackRestTypeTone(latest.Type), iui.Icon{})
+							}
 						})
-					}
-					iui.Button("Restore", iui.ButtonOptions{
-						Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled,
-						OnClick: func() {
-							a.requestPgBackRestRestore(srv, m, st, stanza, "", instance.ServiceName)
-						},
+						meta := []string{}
+						if len(stanza.Databases) > 0 {
+							meta = append(meta, "Databases: "+strings.Join(stanza.Databases, ", "))
+						}
+						if stanza.RepositoryPath != "" {
+							meta = append(meta, "Repo: "+stanza.RepositoryPath)
+						}
+						if len(meta) > 0 {
+							ui.Text(strings.Join(meta, " · ")).Style(s.Of(
+								s.Width(s.Fill), s.MinWidth(0), s.Font(uiFontMono), s.FontSize(11),
+								s.TextColor(p.OnSurfaceVariant), s.NoWrap(true), s.MaxLines(1), s.Overflow(s.Clip),
+							))
+						}
 					})
-					for _, backup := range stanza.Backups {
+				})
+
+				// Primary backup/restore toolbar (4 crisp buttons instead of a wall of labels).
+				actions := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(6), s.Wrap(true), s.Align(s.Center)))
+				actions.Children(func() {
+					a.containerPillBtn("Full", iui.BackupIcon, iui.TonePrimary, disabled, func() {
+						a.requestPgBackRestBackup(srv, m, st, stanza.Name, "full")
+					})
+					a.containerPillBtn("Incremental", iui.AddCircleIcon, iui.ToneSuccess, disabled, func() {
+						a.requestPgBackRestBackup(srv, m, st, stanza.Name, "incr")
+					})
+					a.containerPillBtn("Differential", iui.SyncAltIcon, iui.ToneNeutral, disabled, func() {
+						a.requestPgBackRestBackup(srv, m, st, stanza.Name, "diff")
+					})
+					a.containerActionDivider()
+					a.containerPillBtn("Restore", iui.RestoreIcon, iui.ToneWarning, disabled || latest == nil, func() {
+						a.requestPgBackRestRestore(srv, m, st, stanza, "", instance.ServiceName)
+					})
+				})
+
+				// Restore points list (structured rows, capped to 3 by default).
+				if len(stanza.Backups) == 0 {
+					ui.Text("No backups yet.").Style(s.FontSize(11.5), s.TextColor(p.OnSurfaceVariant))
+					return
+				}
+				const collapsedLimit = 3
+				visibleCount := len(stanza.Backups)
+				if !expanded && visibleCount > collapsedLimit {
+					visibleCount = collapsedLimit
+				}
+				listWrap := ui.Column().Style(s.Of(
+					s.Width(s.Fill), s.Gap(4), s.Padding(8),
+					s.Radius(radiusSm), s.Background(p.ContainerLow),
+				))
+				listWrap.Children(func() {
+					listHdr := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(0, 4, 2, 4)))
+					listHdr.Children(func() {
+						ui.Text("Restore points").Style(s.Of(
+							s.Grow(1), s.Font(uiFontSans), s.FontSize(11), s.FontWeight(s.Semibold),
+							s.TextColor(p.OnSurfaceVariant),
+						))
+						if len(stanza.Backups) > collapsedLimit {
+							toggleLabel := fmt.Sprintf("Show all %d", len(stanza.Backups))
+							toggleIcon := iui.ExpandMoreIcon
+							if expanded {
+								toggleLabel = "Show fewer"
+								toggleIcon = iui.ExpandLessIcon
+							}
+							a.containerPillBtn(toggleLabel, toggleIcon, iui.ToneNeutral, false, func() {
+								db.toggleStanzaExpanded(stanza.Name)
+							})
+						}
+					})
+					for _, backup := range stanza.Backups[:visibleCount] {
 						backup := backup
-						iui.Button("Restore "+backup.Label, iui.ButtonOptions{
-							Kind: iui.KindQuiet, Size: iui.SizeXSmall, Disabled: disabled,
-							OnClick: func() {
+						brow := ui.Row().Style(s.Of(
+							controlMotion,
+							s.Width(s.Fill), s.Padding(5, 6), s.Gap(8), s.Align(s.Center),
+							s.Radius(radiusSm),
+							s.Hover(s.Background(p.ContainerHighest.Alpha(0.5))),
+						))
+						brow.Children(func() {
+							a.containerStatusBadge(backup.Type, pgBackRestTypeTone(backup.Type), iui.Icon{})
+							binfo := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(1), s.Overflow(s.Clip)))
+							binfo.Children(func() {
+								ui.Text(backup.Label).Style(s.Of(
+									s.Width(s.Fill), s.MinWidth(0), s.Font(uiFontMono), s.FontSize(11.5),
+									s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
+									s.NoWrap(true), s.MaxLines(1), s.Overflow(s.Clip),
+								))
+								parts := []string{}
+								if backup.Timestamp != nil {
+									parts = append(parts, backup.Timestamp.Format("2006-01-02 15:04"))
+								}
+								if backup.SizeBytes != nil {
+									parts = append(parts, formatContainerSize(*backup.SizeBytes))
+								}
+								if len(parts) > 0 {
+									ui.Text(strings.Join(parts, " · ")).Style(s.Of(
+										s.Width(s.Fill), s.MinWidth(0), s.Font(uiFontSans), s.FontSize(10.5),
+										s.TextColor(p.OnSurfaceVariant), s.NoWrap(true), s.MaxLines(1), s.Overflow(s.Clip),
+									))
+								}
+							})
+							a.containerIconBtn("Restore "+backup.Label, iui.RestoreIcon, iui.ToneWarning, disabled, func() {
 								a.requestPgBackRestRestore(srv, m, st, stanza, backup.Label, instance.ServiceName)
-							},
+							})
 						})
 					}
 				})
@@ -490,11 +664,18 @@ func (a *App) pgBackRestCard(srv model.Server, m *serverMetric, st *serverDetail
 func (a *App) databaseBackupsCard(srv model.Server, m *serverMetric, st *serverDetailState, db *databaseTabState) {
 	p := a.colors
 	a.dbCard("Backups", iui.FolderIcon, func() {
-		iui.IconButton("Refresh backups", iui.RefreshIcon, iui.ButtonOptions{
-			Kind: iui.KindQuiet, Size: iui.SizeSmall,
-			Disabled: db.backupsLoading.Get() || db.busy.Get(),
-			OnClick:  func() { a.loadDatabaseBackups(srv, st) },
-		})
+		files := db.backups.Get()
+		if len(files) > 0 {
+			label := fmt.Sprintf("%d files", len(files))
+			if len(files) == 1 {
+				label = "1 file"
+			}
+			a.containerStatusBadge(label, iui.TonePrimary, iui.Icon{})
+		}
+		a.containerIconBtn("Refresh backups", iui.RefreshIcon, iui.ToneNeutral,
+			db.backupsLoading.Get() || db.busy.Get(),
+			func() { a.loadDatabaseBackups(srv, st) },
+		)
 	}, func() {
 		row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)))
 		row.Children(func() {
@@ -502,9 +683,8 @@ func (a *App) databaseBackupsCard(srv model.Server, m *serverMetric, st *serverD
 				Placeholder: "/var/backups/…", Size: iui.SizeSmall,
 			})
 			field.Style(s.Grow(1), s.MinWidth(0))
-			iui.Button("List", iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: db.backupsLoading.Get(),
-				OnClick: func() { a.loadDatabaseBackups(srv, st) },
+			a.containerPillBtn("List", iui.SearchIcon, iui.TonePrimary, db.backupsLoading.Get(), func() {
+				a.loadDatabaseBackups(srv, st)
 			})
 		})
 		if db.backupsLoading.Get() && len(db.backups.Peek()) == 0 {
@@ -525,17 +705,20 @@ func (a *App) databaseBackupsCard(srv model.Server, m *serverMetric, st *serverD
 		}
 		for _, file := range files {
 			file := file
-			row := ui.Row().Style(s.Of(
-				s.Width(s.Fill), s.Padding(6, 8), s.Gap(10), s.Align(s.Center),
-				s.Radius(iui.RadiusMark),
+			frow := ui.Row().Style(s.Of(
+				controlMotion,
+				s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Align(s.Center),
+				s.Radius(radiusSm), s.Background(p.Container),
+				s.Hover(s.Background(blend(p.OnSurface, p.Container, 0.04))),
 			))
-			row.Children(func() {
-				iui.DescriptionIcon.Element(16).Style(s.TextColor(p.OnSurfaceVariant), s.NoShrink(true))
-				info := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2)))
+			frow.Children(func() {
+				a.containerIconTile(iui.DescriptionIcon, iui.TonePrimary, 28)
+				info := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2), s.Overflow(s.Clip)))
 				info.Children(func() {
 					ui.Text(file.Name).Style(s.Of(
-						s.Font(uiFontMono), s.FontSize(12), s.TextColor(p.OnSurface),
-						s.NoWrap(true), s.Overflow(s.Clip),
+						s.Width(s.Fill), s.MinWidth(0), s.Font(uiFontMono), s.FontSize(12),
+						s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
+						s.NoWrap(true), s.MaxLines(1), s.Overflow(s.Clip),
 					))
 					meta := []string{}
 					if file.SizeBytes != nil {
@@ -544,17 +727,21 @@ func (a *App) databaseBackupsCard(srv model.Server, m *serverMetric, st *serverD
 					if file.ModifiedLabel != "" {
 						meta = append(meta, file.ModifiedLabel)
 					}
-					ui.Text(strings.Join(meta, " · ")).Style(s.FontSize(11), s.TextColor(p.OnSurfaceVariant))
+					if len(meta) > 0 {
+						ui.Text(strings.Join(meta, " · ")).Style(s.Of(
+							s.Width(s.Fill), s.MinWidth(0), s.Font(uiFontSans), s.FontSize(11),
+							s.TextColor(p.OnSurfaceVariant), s.NoWrap(true), s.MaxLines(1), s.Overflow(s.Clip),
+						))
+					}
 				})
-				iui.IconButton("Restore "+file.Name, iui.RestoreIcon, iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: db.busy.Get(),
-					OnClick: func() {
+				actions := ui.Row().Style(s.Of(s.Gap(4), s.Align(s.Center), s.NoShrink(true)))
+				actions.Children(func() {
+					a.containerIconBtn("Restore "+file.Name, iui.RestoreIcon, iui.ToneWarning, db.busy.Get(), func() {
 						a.requestDatabaseRestore(srv, m, st, db.selectedDB.Peek(), file.Path)
-					},
-				})
-				iui.IconButton("Delete "+file.Name, iui.DeleteIcon, iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: db.busy.Get(),
-					OnClick: func() { a.requestDeleteDatabaseBackup(srv, m, st, file) },
+					})
+					a.containerIconBtn("Delete "+file.Name, iui.DeleteIcon, iui.ToneDanger, db.busy.Get(), func() {
+						a.requestDeleteDatabaseBackup(srv, m, st, file)
+					})
 				})
 			})
 		}
