@@ -44,6 +44,7 @@ func (a *App) dashboardPage() {
 			a.dashboardGrid()
 		})
 	})
+	a.maidcafeCheckDialogView()
 }
 
 // restoreWorkspaceCard offers to reopen the previous session's tabs.
@@ -408,7 +409,17 @@ func (a *App) serverCard(srv model.Server, compact bool) {
 	card.ContextMenu(func(menu *ui.Menu) {
 		menu.Item("Open details").OnClick(func() { a.openServerDetail(srv) })
 		menu.Item("New terminal").OnClick(func() { a.connectServer(srv) })
+		menu.Item("Background tmux sessions…").OnClick(func() { a.openTmuxBrowser(srv) })
 		menu.Item("Refresh statistics").OnClick(func() { a.refreshMetrics(srv) })
+		menu.Separator()
+		menu.Item("Open via MaidCafe daemon").Disabled(!hasMaidCafeTerminalRoute(srv)).OnClick(func() {
+			a.openMaidCafeViaDaemon(srv)
+		})
+		menu.Item("Open via MaidCafe relay").Disabled(!hasMaidCafeDaemonID(srv)).OnClick(func() {
+			a.openMaidCafeViaRelay(srv)
+		})
+		menu.Item("Check MaidCafe").OnClick(func() { a.checkMaidCafeFromCard(srv) })
+		menu.Separator()
 		menu.Item("Edit server").OnClick(func() {
 			copy := srv
 			a.openServerEditor(&copy)

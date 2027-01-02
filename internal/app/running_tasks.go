@@ -2,8 +2,6 @@ package app
 
 import (
 	"fmt"
-	"path/filepath"
-	"strings"
 
 	"src.solsynth.dev/islandui/iuf/blueprints/iui"
 	s "src.solsynth.dev/islandui/iuf/style"
@@ -11,6 +9,7 @@ import (
 )
 
 type activeForwardEntry struct {
+	ServerID   int64
 	ServerName string
 	Item       portForwardItem
 }
@@ -25,6 +24,7 @@ func (a *App) activeForwardsSnapshot() []activeForwardEntry {
 		}
 		for _, item := range m.forwards.Get() {
 			out = append(out, activeForwardEntry{
+				ServerID:   srv.ID,
 				ServerName: srv.Name,
 				Item:       item,
 			})
@@ -34,9 +34,7 @@ func (a *App) activeForwardsSnapshot() []activeForwardEntry {
 }
 
 func (a *App) activeTaskCounts() (tasks int, forwards int) {
-	if fm := a.fileManager; fm != nil && fm.transferBusy.Get() {
-		tasks++
-	}
+	tasks = a.filesTasksActive()
 	forwards = len(a.activeForwardsSnapshot())
 	return tasks, forwards
 }
@@ -99,7 +97,6 @@ func (a *App) runningTasksDialog() {
 	}, func() {
 		ui.Dynamic(func() {
 			forwards := a.activeForwardsSnapshot()
-			hasTransfer := a.fileManager != nil && a.fileManager.transferBusy.Get()
 			ui.Column().Style(s.Width(s.Fill), s.Gap(16)).Children(func() {
 				// Running tasks section.
 				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
@@ -107,51 +104,7 @@ func (a *App) runningTasksDialog() {
 						s.Font(uiFontSans), s.FontSize(12.5), s.FontWeight(s.Semibold),
 						s.TextColor(p.OnSurface),
 					))
-					if !hasTransfer {
-						ui.Text("No active transfers or background jobs.").Style(s.Of(
-							s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant),
-						))
-					} else {
-						fm := a.fileManager
-						kind := fm.transferKind.Get()
-						name := filepath.Base(fm.transferSource.Get())
-						if name == "" || name == "." {
-							name = fm.transferRemote.Get()
-						}
-						done := fm.transferDone.Get()
-						total := fm.transferTotal.Get()
-						detail := formatMaidcafeBytes(done)
-						if total > 0 {
-							pct := float64(done) / float64(total) * 100
-							detail = fmt.Sprintf("%s / %s (%.0f%%)", formatMaidcafeBytes(done), formatMaidcafeBytes(total), pct)
-						}
-						row := ui.Row().Style(s.Of(
-							s.Width(s.Fill), s.Padding(10, 12), s.Gap(10), s.Align(s.Center),
-							s.Radius(iui.RadiusControl), s.Background(p.Container),
-						))
-						row.Children(func() {
-							a.appSpinner(14)
-							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-								title := strings.Title(kind)
-								if name != "" {
-									title += " · " + name
-								}
-								ui.Text(title).Style(s.Of(
-									s.Font(uiFontSans), s.FontSize(12.5), s.FontWeight(s.Semibold),
-									s.TextColor(p.OnSurface), s.NoWrap(true), s.Overflow(s.Clip),
-								))
-								ui.Text(detail).Style(s.Of(
-									s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
-								))
-							})
-							if fm.transferCancel != nil {
-								iui.Button("Cancel", iui.ButtonOptions{
-									Kind: iui.KindQuiet, Size: iui.SizeXSmall,
-									OnClick: func() { fm.transferCancel() },
-								})
-							}
-						})
-					}
+					a.filesTaskQueueList()
 				})
 
 				// Port forwarding section.
@@ -196,6 +149,14 @@ func (a *App) runningTasksDialog() {
 											s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
 										))
 									})
+									if !item.System {
+										forwardID := item.ID
+										serverID := entry.ServerID
+										iui.Button("Stop forward", iui.ButtonOptions{
+											Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+											OnClick: func() { a.stopUserPortForward(serverID, forwardID) },
+										})
+									}
 								})
 							}
 						})

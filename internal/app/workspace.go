@@ -39,6 +39,12 @@ type workspaceContentSnapshot struct {
 	FileName   string `json:"fileName,omitempty"`
 	IsRemote   bool   `json:"isRemote,omitempty"`
 	InitialTab int    `json:"initialTab,omitempty"`
+
+	// Cwd is the working directory the terminal's shell last reported (OSC 7)
+	// and History its scrollback as VT sequences. Both are optional so older
+	// snapshots without them still load; tmux terminals restore from the host.
+	Cwd     string `json:"cwd,omitempty"`
+	History string `json:"history,omitempty"`
 }
 
 // legacyWorkspaceSnapshot is the version 1 shape: a flat list of open
@@ -231,6 +237,8 @@ func (a *App) captureWorkspaceSnapshot() *workspaceSnapshot {
 						if sess.ServerID != nil {
 							content.ServerID = cloneInt64Ptr(sess.ServerID)
 						}
+						content.Cwd = sess.currentDir()
+						content.History = sess.captureHistory()
 					}
 				}
 				item.Panes[paneID] = content
@@ -294,7 +302,9 @@ func (a *App) resolveRestoredContent(tabID, paneID string, spec *workspaceConten
 			ServerID: cloneInt64Ptr(spec.ServerID),
 			Path:     spec.Path,
 		}, nil
-	case contentProjects, contentAgent, contentSettings, contentHistory, contentVault, contentSnippets, contentCredentials, contentMaidCafeCloud:
+	case contentAssets:
+		return &workspaceContent{Kind: contentAssets, InitialTab: spec.InitialTab}, nil
+	case contentAgent, contentSettings, contentHistory, contentVault, contentSnippets, contentCredentials, contentMaidCafeCloud:
 		return &workspaceContent{Kind: kind}, nil
 	case contentFileEditor:
 		// The native file editor is a dialog rather than a pane destination;
@@ -414,7 +424,9 @@ func (a *App) restoreWorkspace() bool {
 		item := item
 		target := &paneRef{TabID: item.tabID, PaneID: item.paneID}
 		if item.content.Local {
-			a.withPaneTarget(target, a.openLocalTerminal)
+			a.withPaneTarget(target, func() {
+				a.openLocalTerminalWith(item.content.Cwd, item.content.History)
+			})
 			opened++
 			continue
 		}
@@ -426,8 +438,31 @@ func (a *App) restoreWorkspace() bool {
 			continue
 		}
 		tmux := item.content.Tmux
+		cwd, history := item.content.Cwd, item.content.History
+		if tmux != "" && server.ConnectionType != model.ConnectionSerial {
+			fallback := func(error) {
+				a.withPaneTarget(target, func() {
+					if server.ConnectionType == model.ConnectionMaidCafe {
+						a.connectMaidCafeTmux(server, tmux)
+					} else {
+						a.connectPlainSSHTerminal(server, tmux)
+					}
+					if sess := a.sessionByID(a.activeSession.Peek()); sess != nil {
+						sess.restoreDir = cwd
+						sess.restoreHistory = history
+					}
+				})
+			}
+			a.openTmuxSession(server, tmux, target, fallback)
+			opened++
+			continue
+		}
 		a.withPaneTarget(target, func() {
 			a.connectServerWithTmux(server, tmux)
+			if sess := a.sessionByID(a.activeSession.Peek()); sess != nil {
+				sess.restoreDir = cwd
+				sess.restoreHistory = history
+			}
 		})
 		opened++
 	}

@@ -48,11 +48,19 @@ func (a *App) View() {
 		a.snippetDialog()
 		a.credentialDialog()
 		a.filesDialogs()
-		a.projectsDialogs()
+		a.vaultManagementDialogs()
 		a.cloudDialogs()
+		a.cloudCenterDialogs()
 		a.notificationsDialog()
 		a.runningTasksDialog()
 		a.authChallengeDialog()
+		ui.Dynamic(func() {
+			if id := a.activeDetailServer.Get(); id != 0 {
+				if srv, ok := a.serverByID(id); ok {
+					a.containerSudoGuideDialog(srv, a.detailStateFor(id))
+				}
+			}
+		})
 	})
 }
 
@@ -88,7 +96,7 @@ func (a *App) workspace() {
 			s.Background(p.ContainerLowest),
 		))
 		content.Children(func() {
-			a.workspaceTabsView()
+			a.workspaceWithSidebar()
 		})
 	})
 }
@@ -134,8 +142,9 @@ func (a *App) workspaceTabBar() {
 				a.workspaceTabChip(tab)
 			})
 		})
-		// Right rail: running tasks & forwards, notifications, appearance switch and session actions.
+		// Right rail: sidebar toggle, running tasks & forwards, notifications, appearance switch and session actions.
 		ui.Row().Style(s.Of(s.Gap(2), s.Align(s.Center), s.NoShrink(true))).Children(func() {
+			a.sidebarToggleButton()
 			a.runningTasksButton()
 			a.notificationBell()
 			ui.Dynamic(func() {
@@ -185,10 +194,10 @@ func auxTabInfo(key string) (string, iui.Icon) {
 		return "Snippets", iui.MenuBookIcon
 	case "credentials":
 		return "Credentials", iui.KeyIcon
+	case "assets":
+		return "Assets", iui.CategoryIcon
 	case "files":
 		return "File manager", iui.FolderIcon
-	case "projects":
-		return "Projects", iui.RocketLaunchIcon
 	case "maidcafe-cloud":
 		return "MaidCafe Cloud", iui.CloudIcon
 	default:
@@ -198,6 +207,9 @@ func auxTabInfo(key string) (string, iui.Icon) {
 
 // openAuxPage opens one of the auxiliary pages in a workspace tab.
 func (a *App) openAuxPage(key string) {
+	if key == "vault" && a.vaultUI != nil {
+		a.vaultUI.loadVaultBindings()
+	}
 	a.workspaceOpenAux(key)
 }
 
@@ -232,10 +244,10 @@ func (a *App) sessionActionsDialog() {
 		items := []iui.GroupedListItem{
 			{Icon: iui.AddIcon, Title: "Add server", OnClick: closeThen(func() { a.openServerEditor(nil) })},
 			{Icon: iui.TerminalIcon, Title: "Local shell", OnClick: closeThen(a.openLocalTerminal)},
+			{Icon: iui.CategoryIcon, Title: "Assets", OnClick: closeThen(func() { a.openAuxPage("assets") })},
 			{Icon: iui.SmartToyIcon, Title: "Agent chat", OnClick: closeThen(a.openAgentTab)},
 			{Icon: iui.MenuBookIcon, Title: "Snippets", OnClick: closeThen(func() { a.openAuxPage("snippets") })},
 			{Icon: iui.KeyIcon, Title: "Credentials", OnClick: closeThen(func() { a.openAuxPage("credentials") })},
-			{Icon: iui.RocketLaunchIcon, Title: "Projects", OnClick: closeThen(a.openProjects)},
 			{Icon: iui.FolderIcon, Title: "File manager", OnClick: closeThen(a.openFilesTab)},
 			{Icon: iui.CloudIcon, Title: "MaidCafe Cloud", OnClick: closeThen(func() { a.openAuxPage("maidcafe-cloud") })},
 			{Icon: iui.HistoryIcon, Title: "History", OnClick: closeThen(func() { a.openAuxPage("history") })},
@@ -305,7 +317,9 @@ func (a *App) gate() {
 					})
 				})
 				ui.Box().Style(s.Height(20))
-				ui.Show(a.hasVault, func() { a.unlockGateBody() }, func() { a.createGateBody() })
+				ui.Show(a.vaultUI.pendingCloud, func() { a.downloadGateBody() }, func() {
+					ui.Show(a.hasVault, func() { a.unlockGateBody() }, func() { a.createGateBody() })
+				})
 			})
 		})
 		// Footer build label anchored at the bottom center.
@@ -477,6 +491,58 @@ func (a *App) createGateBody() {
 		ui.Box().Style(s.Height(4))
 		ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
 			a.gatePrimaryButton("Create vault", a.CreateVaultFromGate)
+			a.gateOpenFileButton()
+		})
+	})
+}
+
+// downloadGateBody is the locked gate for a vault created for a cloud
+// download: the cloud vault's own password both creates the local file and
+// decrypts the remote archive.
+func (a *App) downloadGateBody() {
+	p := a.colors
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(12), s.Align(s.Stretch))).Children(func() {
+		label := a.vaultLabel.Peek()
+		if label == "" {
+			label = "cloud vault"
+		}
+		a.gateHeading("Download cloud vault", "Enter the password of \""+label+"\". It creates the local vault and decrypts the cloud archive.")
+		ui.Box().Style(s.Height(12))
+		pw := iui.TextField(a.gatePassword, iui.FieldOptions{Label: "Cloud vault password", Password: true})
+		pw.Input.OnSubmit(a.confirmPendingCloudDownload)
+		pw.Focus()
+		confirm := iui.TextField(a.gateConfirm, iui.FieldOptions{Label: "Confirm password", Password: true})
+		confirm.Input.OnSubmit(a.confirmPendingCloudDownload)
+		ui.Show(func() bool { return a.gateError.Get() != "" }, func() {
+			ui.Text(a.gateError.Get()).Style(
+				s.Font(uiFontSans), s.FontSize(13), s.TextColor(p.Error),
+				s.PaddingTop(4),
+			)
+		})
+		ui.Dynamic(func() {
+			if a.vaultUI.pendingBusy.Get() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					a.appSpinner(16)
+					ui.Text("Downloading cloud vault…").Style(s.Font(uiFontSans), s.FontSize(13), s.TextColor(p.OnSurfaceVariant))
+				})
+			}
+		})
+		ui.Box().Style(s.Height(4))
+		ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
+			a.gatePrimaryButton("Download vault", a.confirmPendingCloudDownload)
+			btn := ui.ButtonBase().Label("Cancel download").Style(s.Of(
+				s.Width(s.Fill), s.Height(40), s.Radius(radiusPill),
+				s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(p.OutlineVariant),
+				s.Align(s.Center), s.Justify(s.Center),
+				s.Hover(s.Background(p.ContainerHigh.Alpha(0.5))),
+			))
+			btn.OnClick(a.cancelPendingCloudVault)
+			btn.Children(func() {
+				ui.Text("Cancel download").Style(
+					s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Medium),
+					s.TextColor(p.Primary), s.NoWrap(true),
+				)
+			})
 			a.gateOpenFileButton()
 		})
 	})

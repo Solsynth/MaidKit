@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"maidkit/internal/model"
@@ -56,14 +57,16 @@ func (a *App) confirmDialog() {
 				ui.Text(body).Style(s.FontSize(iui.FontBodySize), s.TextColor(iui.Dim), s.LineHeight(1.55))
 			})
 			ui.DynamicOn(a.confirmTone.Get, func(tone iui.Tone) {
-				label := a.confirmLabel.Peek()
-				dialogActions("Cancel", func() {
-					a.confirmOpen.Set(false)
-				}, label, tone, func() {
-					if action := a.confirmAction.Get(); action != nil {
-						action()
-					}
-				}, nil)
+				ui.Dynamic(func() {
+					label := a.confirmLabel.Get()
+					dialogActions("Cancel", func() {
+						a.confirmOpen.Set(false)
+					}, label, tone, func() {
+						if action := a.confirmAction.Get(); action != nil {
+							action()
+						}
+					}, nil)
+				})
 			})
 		})
 	})
@@ -86,6 +89,11 @@ func (a *App) serverEditorDialog() {
 			a.serverFormBody(form)
 			a.agentKeyPickerDialog(form)
 			a.tailscalePickerDialog(form)
+			ui.Watch(func() string { return form.connectionType.Get() }, func(next, prev string) {
+				if next == string(model.ConnectionSerial) && prev != string(model.ConnectionSerial) {
+					a.scanSerialDevices(form)
+				}
+			})
 		})
 	})
 }
@@ -128,12 +136,44 @@ func (a *App) serverFormBody(form *serverForm) {
 			})
 		})
 		ui.Show(func() bool { return form.connectionType.Get() == string(model.ConnectionSerial) }, func() {
-			ui.Row().Style(s.Gap(12)).Children(func() {
+			ui.Row().Style(s.Gap(12), s.Align(s.End)).Children(func() {
 				ui.Column().Style(s.Grow(1)).Children(func() {
 					iui.TextField(form.serialDevice, iui.FieldOptions{Label: "Serial device", Placeholder: "/dev/tty.usbserial"}).Style(s.Width(s.Fill))
 				})
 				ui.Column().Style(s.Width(120)).Children(func() {
 					iui.TextField(form.serialBaud, iui.FieldOptions{Label: "Baud"}).Style(s.Width(s.Fill))
+				})
+				ui.Dynamic(func() {
+					busy := form.serialScanBusy.Get()
+					label := "Scan serial devices"
+					if busy {
+						label = "Scanning…"
+					}
+					iui.Button(label, iui.ButtonOptions{
+						Kind: iui.KindNeutral, Disabled: busy,
+						OnClick: func() { a.scanSerialDevices(form) },
+					})
+				})
+			})
+			ui.DynamicOn(form.serialScanError.Get, func(msg string) {
+				if msg != "" {
+					iui.Note(iui.ToneDanger, msg)
+				}
+			})
+			ui.Dynamic(func() {
+				devices := form.serialDevices.Get()
+				if len(devices) == 0 {
+					return
+				}
+				ui.Column().Style(s.Gap(6), s.Width(s.Fill)).Children(func() {
+					ui.Text("Detected serial devices").Style(iui.EyebrowStyle)
+					ui.Row().Style(s.Gap(6), s.Wrap(true), s.Align(s.Center)).Children(func() {
+						for _, device := range devices {
+							dev := device
+							selected := form.serialDevice.Get() == dev
+							a.dashboardTagChip(dev, selected, func() { form.serialDevice.Set(dev) })
+						}
+					})
 				})
 			})
 			ui.Row().Style(s.Gap(12)).Children(func() {
@@ -177,28 +217,104 @@ func (a *App) serverFormBody(form *serverForm) {
 			})
 		})
 
-		ui.Text("Authentication").Style(iui.EyebrowStyle)
-		iui.Select(form.authType, []string{"password", "privateKey", "sshAgent", "none"},
-			iui.SelectOptions{Label: "Type"}).Style(s.Width(s.Fill))
-		ui.Show(func() bool { return form.authType.Get() == string(model.CredentialPassword) }, func() {
-			iui.TextField(form.password, iui.FieldOptions{Label: "Password", Password: true, Placeholder: "Leave blank to keep the saved password"}).Style(s.Width(s.Fill))
-		})
-		ui.Show(func() bool { return form.authType.Get() == string(model.CredentialPrivateKey) }, func() {
-			iui.TextArea(form.privateKey, iui.FieldOptions{Label: "Private key", Placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----"}).Style(s.Of(s.Width(s.Fill), s.MinHeight(96)))
-			iui.TextField(form.passphrase, iui.FieldOptions{Label: "Key passphrase", Password: true}).Style(s.Width(s.Fill))
-		})
-		ui.Show(func() bool { return form.authType.Get() == string(model.CredentialAgent) }, func() {
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Text("SSH agent identity").Style(s.FontSize(iui.FontBodySize), s.TextColor(iui.Dim), s.Grow(1))
-				iui.Button("Pick from agent", iui.ButtonOptions{Kind: iui.KindNeutral, OnClick: func() { a.openAgentKeyPicker(form) }})
-			})
-			ui.DynamicOn(form.agentComment.Get, func(comment string) {
-				if strings.TrimSpace(comment) != "" {
-					iui.Note(iui.ToneInfo, "Using "+comment)
+		ui.Show(func() bool { return form.connectionType.Get() == string(model.ConnectionSSH) }, func() {
+			ui.Text("Credential").Style(iui.EyebrowStyle)
+			ui.Dynamic(func() {
+				creds := a.credentials.Get()
+				options := []string{"none", "new"}
+				names := map[string]string{"none": "None", "new": "New credential"}
+				for _, cred := range creds {
+					key := "id:" + strconv.FormatInt(cred.ID, 10)
+					options = append(options, key)
+					names[key] = cred.Name + " · " + credentialTypeLabel(cred.Type)
 				}
+				iui.SelectNamed(form.credentialChoice, options, func(key string) string {
+					if label, ok := names[key]; ok {
+						return label
+					}
+					return key
+				}, iui.SelectOptions{
+					Label: "Saved credential",
+					Hint:  "Share one saved credential across servers, or create a new one for this server.",
+				}).Style(s.Width(s.Fill))
 			})
-			iui.TextField(form.agentPublicKey, iui.FieldOptions{Label: "Agent public key (base64 wire blob)"}).Style(s.Width(s.Fill))
-			iui.TextField(form.agentComment, iui.FieldOptions{Label: "Agent comment"}).Style(s.Width(s.Fill))
+			ui.Show(func() bool { return form.credentialChoice.Get() == "new" }, func() {
+				ui.Text("Authentication").Style(iui.EyebrowStyle)
+				iui.Select(form.authType, []string{"password", "privateKey", "sshAgent", "none"},
+					iui.SelectOptions{Label: "Type"}).Style(s.Width(s.Fill))
+				ui.Show(func() bool { return form.authType.Get() == string(model.CredentialPassword) }, func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.End)).Children(func() {
+						ui.Column().Style(s.Grow(1)).Children(func() {
+							iui.TextField(form.password, iui.FieldOptions{Label: "Password", Password: true}).Style(s.Width(s.Fill))
+						})
+						a.outlinedActionButton("Generate password", iui.AutoFixHighIcon, func() {
+							pw, err := generatePassword(20, true, true, true, true)
+							if err != nil {
+								form.formError.Set(err.Error())
+								return
+							}
+							form.password.Set(pw)
+						})
+					})
+				})
+				ui.Show(func() bool { return form.authType.Get() == string(model.CredentialPrivateKey) }, func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Text("Private key").Style(s.FontSize(iui.FontBodySize), s.TextColor(iui.Dim), s.Grow(1))
+						a.outlinedActionButton("Import key file", iui.UploadIcon, func() { a.importServerKeyFile(form) })
+					})
+					iui.TextArea(form.privateKey, iui.FieldOptions{Label: "Private key", Placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----"}).Style(s.Of(s.Width(s.Fill), s.MinHeight(96)))
+					iui.TextField(form.passphrase, iui.FieldOptions{Label: "Key passphrase", Password: true}).Style(s.Width(s.Fill))
+				})
+				ui.Show(func() bool { return form.authType.Get() == string(model.CredentialAgent) }, func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Text("SSH agent identity").Style(s.FontSize(iui.FontBodySize), s.TextColor(iui.Dim), s.Grow(1))
+						iui.Button("Pick from agent", iui.ButtonOptions{Kind: iui.KindNeutral, OnClick: func() { a.openAgentKeyPicker(form) }})
+					})
+					ui.DynamicOn(form.agentComment.Get, func(comment string) {
+						if strings.TrimSpace(comment) != "" {
+							iui.Note(iui.ToneInfo, "Using "+comment)
+						}
+					})
+					iui.TextField(form.agentPublicKey, iui.FieldOptions{Label: "Agent public key (base64 wire blob)"}).Style(s.Width(s.Fill))
+					iui.TextField(form.agentComment, iui.FieldOptions{Label: "Agent comment"}).Style(s.Width(s.Fill))
+				})
+			})
+		})
+		ui.Show(func() bool { return form.connectionType.Get() == string(model.ConnectionSSH) }, func() {
+			ui.Text("Jump host").Style(iui.EyebrowStyle)
+			ui.Dynamic(func() {
+				servers := a.servers.Get()
+				options := []string{"none"}
+				names := map[string]string{"none": "No jump host"}
+				known := false
+				for _, srv := range servers {
+					key := strconv.FormatInt(srv.ID, 10)
+					if form.id != 0 && srv.ID == form.id {
+						continue
+					}
+					if srv.ConnectionType != model.ConnectionSSH {
+						continue
+					}
+					options = append(options, key)
+					names[key] = srv.Name
+					if form.jumpHost.Peek() == key {
+						known = true
+					}
+				}
+				if current := form.jumpHost.Peek(); current != "none" && current != "" && !known {
+					options = append(options, current)
+					names[current] = "Missing jump host (#" + current + ")"
+				}
+				iui.SelectNamed(form.jumpHost, options, func(key string) string {
+					if label, ok := names[key]; ok {
+						return label
+					}
+					return key
+				}, iui.SelectOptions{
+					Label: "Jump host",
+					Hint:  "Connect to this server through another saved SSH server.",
+				}).Style(s.Width(s.Fill))
+			})
 		})
 
 		ui.Text("Proxy").Style(iui.EyebrowStyle)
@@ -237,6 +353,29 @@ func (a *App) serverFormBody(form *serverForm) {
 		ui.Row().Style(s.Gap(16), s.Align(s.Center)).Children(func() {
 			ui.Switch(form.collectStats, "Collect stats")
 			ui.Switch(form.collectSystem, "Collect system info")
+		})
+		ui.Show(func() bool { return form.connectionType.Get() == string(model.ConnectionSSH) }, func() {
+			ui.Text("Initial snippets").Style(iui.EyebrowStyle)
+			ui.Text("Snippets typed into a new interactive SSH shell after the connection opens.").Style(
+				s.FontSize(iui.FontLabelSize), s.TextColor(iui.Faint), s.LineHeight(1.4),
+			)
+			ui.Dynamic(func() {
+				snippets := a.snippets.Get()
+				if len(snippets) == 0 {
+					ui.Text("No snippets saved yet.").Style(s.FontSize(iui.FontLabelSize), s.TextColor(iui.Faint))
+					return
+				}
+				ui.Column().Style(s.Gap(4), s.Width(s.Fill)).Children(func() {
+					for _, snippet := range snippets {
+						toggle, ok := form.snippetToggles[snippet.ID]
+						if !ok {
+							toggle = ui.NewSignal(false)
+							form.snippetToggles[snippet.ID] = toggle
+						}
+						ui.Checkbox(toggle, snippet.Name)
+					}
+				})
+			})
 		})
 
 		ui.DynamicOn(form.formError.Get, func(msg string) {

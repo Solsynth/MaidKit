@@ -26,13 +26,13 @@ const (
 	contentServerDetail   workspaceContentKind = "serverDetail"
 	contentFileManagement workspaceContentKind = "fileManagement"
 	contentFileEditor     workspaceContentKind = "fileEditor"
-	contentProjects       workspaceContentKind = "projects"
 	contentAgent          workspaceContentKind = "agent"
 	contentSettings       workspaceContentKind = "settings"
 	contentHistory        workspaceContentKind = "history"
 	contentVault          workspaceContentKind = "vault"
 	contentSnippets       workspaceContentKind = "snippets"
 	contentCredentials    workspaceContentKind = "credentials"
+	contentAssets         workspaceContentKind = "assets"
 	contentMaidCafeCloud  workspaceContentKind = "maidcafe-cloud"
 )
 
@@ -318,6 +318,11 @@ func (a *App) workspaceFocusPane(tabID, paneID string) bool {
 	if tab == nil || data == nil || data.Panes[paneID] == nil {
 		return false
 	}
+	if pane := data.Panes[paneID]; pane != nil && pane.Content != nil && pane.Content.Kind == contentTerminal {
+		if sess := a.sessionByID(pane.Content.SessionID); sess != nil && sess.tmuxBinding != nil && !sess.tmuxBinding.isDestroyed() {
+			sess.tmuxBinding.selectPane(sess.tmuxPaneID)
+		}
+	}
 	changed := false
 	if tab.focusedPaneID() != paneID {
 		tab.focused.Set(paneID)
@@ -341,6 +346,85 @@ func (a *App) workspaceSelectTabAt(position int) {
 		return
 	}
 	a.workspaceSelectTab(tabs[position-1].ID)
+}
+
+// workspaceMoveTab moves the tab at fromIndex so it sits before toIndex,
+// mirroring Flutter's TerminalTabsNotifier.moveTab: toIndex is the insertion
+// point in the list before the move, so moving a tab onto its own next slot is
+// a no-op and the persisted order is what the tab bar shows next launch.
+func (a *App) workspaceMoveTab(fromIndex, toIndex int) {
+	tabs := a.workspaceTabs.Peek()
+	if fromIndex < 0 || fromIndex >= len(tabs) {
+		return
+	}
+	if toIndex < 0 || toIndex > len(tabs) {
+		return
+	}
+	if fromIndex == toIndex || fromIndex+1 == toIndex {
+		return
+	}
+	next := slices.Clone(tabs)
+	moved := next[fromIndex]
+	next = append(next[:fromIndex], next[fromIndex+1:]...)
+	insert := toIndex
+	if toIndex > fromIndex {
+		insert--
+	}
+	next = slices.Insert(next, insert, moved)
+	a.workspaceTabs.Set(next)
+	a.finishWorkspaceMutation(true)
+}
+
+// workspaceMoveTabBefore drags the tab fromID so it sits where beforeID is,
+// moving before it when dragged left and after it when dragged right, which
+// is what dropping a tab onto another tab reads as.
+func (a *App) workspaceMoveTabBefore(fromID, beforeID string) {
+	if fromID == beforeID {
+		return
+	}
+	tabs := a.workspaceTabs.Peek()
+	fromIndex, beforeIndex := -1, -1
+	for i, tab := range tabs {
+		switch tab.ID {
+		case fromID:
+			fromIndex = i
+		case beforeID:
+			beforeIndex = i
+		}
+	}
+	if fromIndex < 0 || beforeIndex < 0 {
+		return
+	}
+	target := beforeIndex
+	if fromIndex < beforeIndex {
+		target = beforeIndex + 1
+	}
+	a.workspaceMoveTab(fromIndex, target)
+}
+
+// workspaceReorderTabBy moves a tab one slot in direction (-1 left, +1 right),
+// for the tab chip's context menu where dragging is awkward.
+func (a *App) workspaceReorderTabBy(tabID string, direction int) {
+	tabs := a.workspaceTabs.Peek()
+	index := -1
+	for i, tab := range tabs {
+		if tab.ID == tabID {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return
+	}
+	target := index + direction
+	if target < 0 || target >= len(tabs) {
+		return
+	}
+	if direction < 0 {
+		a.workspaceMoveTab(index, target)
+	} else {
+		a.workspaceMoveTab(index, target+1)
+	}
 }
 
 func (a *App) workspaceCycleTab(step int) {
@@ -404,6 +488,18 @@ func (a *App) workspaceSplitPane(tabID, paneID string, axis splitAxis) {
 	data := tab.dataPeek()
 	if data == nil || data.Panes[paneID] == nil {
 		return
+	}
+	// A tmux pane splits on the host; the new leaf arrives through
+	// %layout-change rather than being created optimistically here.
+	if pane := data.Panes[paneID]; pane != nil && pane.Content != nil && pane.Content.Kind == contentTerminal {
+		if sess := a.sessionByID(pane.Content.SessionID); sess != nil && sess.tmuxBinding != nil && !sess.tmuxBinding.isDestroyed() {
+			if sess.tmuxBinding.isTransportLost() {
+				a.notify(iui.ToneWarning, "tmux session \""+sess.tmuxBinding.sessionName+"\" is disconnected; reattach it before splitting panes.")
+				return
+			}
+			sess.tmuxBinding.splitPane(sess.tmuxPaneID, axis)
+			return
+		}
 	}
 	newPaneID := "pane-" + uuid.NewString()[:8]
 	splitID := "split-" + uuid.NewString()[:8]
@@ -474,6 +570,9 @@ func (a *App) workspaceSplitRatioChanged(tab *workspaceTab, splitID string, rati
 	if current, ok := layoutSplitRatio(data.Layout, splitID); ok && math.Abs(current-clamped) < 1e-4 {
 		return
 	}
+	if binding := a.tmuxBindingForTab(tab.ID); binding != nil && binding.hasSplit(splitID) {
+		binding.applySplitRatio(splitID, clamped)
+	}
 	nextLayout := applySplitRatio(data.Layout, splitID, clamped)
 	if nextLayout == nil {
 		return
@@ -491,6 +590,9 @@ func (a *App) workspaceSetSplitRatio(tabID, splitID string, ratio float64) {
 	data := tab.dataPeek()
 	if data == nil {
 		return
+	}
+	if binding := a.tmuxBindingForTab(tab.ID); binding != nil && binding.hasSplit(splitID) {
+		binding.applySplitRatio(splitID, clamped)
 	}
 	data.Layout = applySplitRatio(data.Layout, splitID, clamped)
 	if sig := tab.ratioFor(splitID); sig != nil {
@@ -639,8 +741,6 @@ func auxKeyForKind(kind workspaceContentKind) (string, bool) {
 	switch kind {
 	case contentFileManagement:
 		return "files", true
-	case contentProjects:
-		return "projects", true
 	case contentAgent:
 		return "agent", true
 	case contentSettings:
@@ -653,6 +753,8 @@ func auxKeyForKind(kind workspaceContentKind) (string, bool) {
 		return "snippets", true
 	case contentCredentials:
 		return "credentials", true
+	case contentAssets:
+		return "assets", true
 	case contentMaidCafeCloud:
 		return "maidcafe-cloud", true
 	}
@@ -663,8 +765,6 @@ func kindForAuxKey(key string) (workspaceContentKind, bool) {
 	switch key {
 	case "files":
 		return contentFileManagement, true
-	case "projects":
-		return contentProjects, true
 	case "agent":
 		return contentAgent, true
 	case "settings":
@@ -677,6 +777,8 @@ func kindForAuxKey(key string) (workspaceContentKind, bool) {
 		return contentSnippets, true
 	case "credentials":
 		return contentCredentials, true
+	case "assets":
+		return contentAssets, true
 	case "maidcafe-cloud":
 		return contentMaidCafeCloud, true
 	}
@@ -763,6 +865,33 @@ func (a *App) workspaceConfirmClose(title, body string, action func()) {
 	})
 }
 
+// workspaceCloseConfirmTab asks before abandoning a tab's in-flight work.
+// tmux tabs name the session and say whether closing detaches or kills it.
+func (a *App) workspaceCloseConfirmTab(tab *workspaceTab, name, tabID string) {
+	binding := a.tmuxBindingForTab(tabID)
+	if binding == nil {
+		a.workspaceConfirmClose(
+			"Close tab?",
+			fmt.Sprintf("\"%s\" still has work running or replying. Closing the tab ends it.", name),
+			func() { a.workspaceCloseTab(tabID, false) },
+		)
+		return
+	}
+	if a.prefs.Snapshot().TmuxDetachOnClose {
+		a.workspaceConfirmClose(
+			"Close tmux terminal?",
+			fmt.Sprintf("tmux session \"%s\" keeps running on the host; closing this tab detaches it.", binding.sessionName),
+			func() { a.closeTmuxTabByUser(tabID) },
+		)
+		return
+	}
+	a.workspaceConfirmClose(
+		"Close tmux terminal?",
+		fmt.Sprintf("Closing this tab kills tmux session \"%s\" and every process in it.", binding.sessionName),
+		func() { a.closeTmuxTabByUser(tabID) },
+	)
+}
+
 func (a *App) workspaceCloseTab(tabID string, guarded bool) {
 	if tabID == "dashboard" {
 		return
@@ -776,11 +905,11 @@ func (a *App) workspaceCloseTab(tabID string, guarded bool) {
 		if content := tab.primaryContent(); content != nil && content.Title != "" {
 			name = content.Title
 		}
-		a.workspaceConfirmClose(
-			"Close tab?",
-			fmt.Sprintf("\"%s\" still has work running or replying. Closing the tab ends it.", name),
-			func() { a.workspaceCloseTab(tabID, false) },
-		)
+		a.workspaceCloseConfirmTab(tab, name, tabID)
+		return
+	}
+	if a.tmuxBindingForTab(tabID) != nil {
+		a.closeTmuxTabByUser(tabID)
 		return
 	}
 	// Tear down every terminal session the tab owns, then drop whatever
@@ -1289,6 +1418,9 @@ func (a *App) resetWorkspace() {
 	if a.paneLaunchers != nil {
 		a.paneLaunchers = map[string]*paneLauncherState{}
 	}
+	if a.assetsTabs != nil {
+		a.assetsTabs = map[*workspaceContent]*ui.Signal[string]{}
+	}
 	a.syncWorkspaceLegacy()
 }
 
@@ -1313,16 +1445,19 @@ func (a *App) workspaceTabContentView(tab *workspaceTab) {
 		if data == nil || data.Layout == nil {
 			return
 		}
-		if len(data.Panes) > 1 {
-			ui.Box().Style(s.Of(
-				s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
-				s.Padding(0, 8, 8, 8),
-			)).Children(func() {
-				a.workspaceLayoutView(tab, data.Layout)
-			})
-			return
-		}
-		a.workspaceLayoutView(tab, data.Layout)
+		multi := len(data.Panes) > 1
+		ui.Box().Style(s.Of(
+			paneFloatMotion,
+			s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
+			s.Dynamic(func() s.Attr {
+				if multi || (a.sidebar != nil && a.sidebar.visible.Get()) {
+					return s.Padding(0, 8, 8, 8)
+				}
+				return s.Padding(0)
+			}),
+		)).Children(func() {
+			a.workspaceLayoutView(tab, data.Layout)
+		})
 	})
 }
 
@@ -1369,23 +1504,38 @@ func (a *App) workspacePaneSheet(tab *workspaceTab, paneID string) {
 	multi := len(data.Panes) > 1
 	isTerminal := pane != nil && pane.Content != nil && pane.Content.Kind == contentTerminal &&
 		pane.Content.SessionID != "" && a.sessionByID(pane.Content.SessionID) != nil
-	var radius float32
-	if multi {
-		radius = radiusLg
-	}
 	focused := func() bool {
 		return tab.focused.Get() == paneID && a.workspaceSelected.Get() == tab.ID
 	}
 	sheet := ui.Column().Style(s.Of(
-		cardMotion,
+		paneFloatMotion,
 		s.Grow(1), s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
-		s.Background(p.ContainerLow), s.Radius(radius), s.Overflow(s.Clip),
+		s.Background(p.ContainerLow), s.Overflow(s.Clip),
+		s.Dynamic(func() s.Attr {
+			if multi || (a.sidebar != nil && a.sidebar.visible.Get()) {
+				return s.Of(
+					s.Radius(radiusLg),
+					s.BorderWidth(1), s.BorderColor(p.OutlineVariant.Alpha(0.32)),
+				)
+			}
+			return s.Of(s.Radius(0), s.BorderWidth(0))
+		}),
 	))
 	sheet.OnPointer(func(ev ui.PointerEvent) {
 		if ev.Kind == ui.PointerPress && ev.Button == 0 && !focused() {
 			a.workspaceFocusPane(tab.ID, paneID)
 		}
 	})
+	if multi {
+		// Dropping a dragged pane onto a sibling swaps their slots, matching
+		// Flutter's pane drag handle: the handle carries the pane, the drop
+		// exchanges the leaves so each pane keeps its content.
+		sheet.OnDrop(func(fromPaneID string, _ ui.Point) {
+			if fromPaneID != "" && fromPaneID != paneID {
+				a.workspaceSwapPanes(tab.ID, fromPaneID, paneID)
+			}
+		})
+	}
 	sheet.Children(func() {
 		if multi && !isTerminal {
 			a.workspacePaneHeader(tab, paneID)
@@ -1403,14 +1553,14 @@ func (a *App) workspacePaneSheet(tab *workspaceTab, paneID string) {
 		// Unfocused pane dimming overlay (matching Flutter's MaidKitPanel idle
 		// brightness): darkens slightly without blocking pointer events.
 		if multi {
-			dimColor := s.RGBA(0, 0, 0, 0.08)
+			dimColor := s.RGBA(0, 0, 0, 0.16)
 			if a.dark.Get() {
-				dimColor = s.RGBA(0, 0, 0, 0.24)
+				dimColor = s.RGBA(0, 0, 0, 0.30)
 			}
 			ui.Box().Style(s.Of(
 				dimOverlayMotion,
 				s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
-				s.Radius(radius), s.ZIndex(5),
+				s.Radius(radiusLg), s.ZIndex(5),
 				s.Dynamic(func() s.Attr {
 					if focused() {
 						return s.Background(s.Transparent)
@@ -1441,6 +1591,7 @@ func (a *App) workspacePaneHeader(tab *workspaceTab, paneID string) {
 			s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center),
 		))
 		handle.Label("Pane handle")
+		handle.Drag(paneID)
 		handle.OnClick(func() { a.workspaceFocusPane(tab.ID, paneID) })
 		handle.OnPointer(func(ev ui.PointerEvent) {
 			if ev.Kind != ui.PointerPress {
@@ -1532,8 +1683,6 @@ func (a *App) workspacePaneContent(tab *workspaceTab, paneID string, content *wo
 		a.filesPage()
 	case contentFileEditor:
 		a.fileEditorPaneView(content)
-	case contentProjects:
-		a.projectsPage()
 	case contentAgent:
 		a.agentPage()
 	case contentSettings:
@@ -1546,6 +1695,8 @@ func (a *App) workspacePaneContent(tab *workspaceTab, paneID string, content *wo
 		a.snippetsPage()
 	case contentCredentials:
 		a.credentialsPage()
+	case contentAssets:
+		a.assetsPage(content)
 	case contentMaidCafeCloud:
 		a.maidcafeCloudPage()
 	default:
@@ -1720,8 +1871,6 @@ func (a *App) workspaceTabDisplay(tab *workspaceTab) (string, iui.Icon) {
 			}
 		}
 		return name, iui.DescriptionIcon
-	case contentProjects:
-		return "Projects", iui.RocketLaunchIcon
 	case contentAgent:
 		return "Agent", iui.SmartToyIcon
 	case contentSettings:
@@ -1734,6 +1883,8 @@ func (a *App) workspaceTabDisplay(tab *workspaceTab) (string, iui.Icon) {
 		return "Snippets", iui.MenuBookIcon
 	case contentCredentials:
 		return "Credentials", iui.KeyIcon
+	case contentAssets:
+		return "Assets", iui.CategoryIcon
 	case contentMaidCafeCloud:
 		return "MaidCafe Cloud", iui.CloudIcon
 	default:
@@ -1779,7 +1930,22 @@ func (a *App) workspaceTabChip(tab *workspaceTab) {
 			a.workspaceCloseTab(tab.ID, true)
 		}
 	})
+	// Dragging a tab onto another reorders the strip; the dashboard floor keeps
+	// its first slot so it never becomes a drop target.
+	chip.Drag(tab.ID)
+	if tab.ID != "dashboard" {
+		chip.OnDrop(func(fromTabID string, _ ui.Point) {
+			if fromTabID != "" && fromTabID != tab.ID {
+				a.workspaceMoveTabBefore(fromTabID, tab.ID)
+			}
+		})
+	}
 	chip.ContextMenu(func(menu *ui.Menu) {
+		if tab.ID != "dashboard" {
+			menu.Item("Move tab left").OnClick(func() { a.workspaceReorderTabBy(tab.ID, -1) })
+			menu.Item("Move tab right").OnClick(func() { a.workspaceReorderTabBy(tab.ID, 1) })
+			menu.Separator()
+		}
 		canSplit := tab.ID != "dashboard"
 		menu.Item("Split right").Disabled(!canSplit).OnClick(func() {
 			a.workspaceSelectTab(tab.ID)
@@ -1950,14 +2116,14 @@ func (a *App) paneLauncherEntries(tab *workspaceTab, paneID, query string) []wor
 		{"File manager", "SFTP browser", iui.FolderIcon, []string{"files", "sftp"}, func() {
 			a.workspaceMountFiles(tab.ID, paneID, nil)
 		}},
+		{"Assets", "Connections, credentials & snippets", iui.CategoryIcon, []string{"assets", "connections", "library", "resources"}, func() {
+			a.workspaceMountKind(tab.ID, paneID, contentAssets)
+		}},
 		{"Snippets", "Scripts", iui.MenuBookIcon, []string{"scripts", "assets"}, func() {
 			a.workspaceMountKind(tab.ID, paneID, contentSnippets)
 		}},
 		{"Credentials", "Saved logins", iui.KeyIcon, []string{"assets", "keys"}, func() {
 			a.workspaceMountKind(tab.ID, paneID, contentCredentials)
-		}},
-		{"Projects", "Deployments", iui.RocketLaunchIcon, []string{"deploy"}, func() {
-			a.workspaceMountKind(tab.ID, paneID, contentProjects)
 		}},
 		{"Agent chat", "Assistant", iui.SmartToyIcon, []string{"agent", "chat", "ai"}, func() {
 			a.workspaceMountKind(tab.ID, paneID, contentAgent)

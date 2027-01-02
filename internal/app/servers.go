@@ -18,15 +18,17 @@ import (
 
 // serverForm holds the editable fields of the server dialog.
 type serverForm struct {
-	id               int64
-	existingCredID   *int64
-	existingCredType string
+	id int64
 
-	connectionType *ui.Signal[string]
-	name           *ui.Signal[string]
-	host           *ui.Signal[string]
-	port           *ui.Signal[string]
-	username       *ui.Signal[string]
+	connectionType   *ui.Signal[string]
+	name             *ui.Signal[string]
+	host             *ui.Signal[string]
+	port             *ui.Signal[string]
+	username         *ui.Signal[string]
+	credentialChoice *ui.Signal[string] // none | new | id:<credential id>
+	credentialTypes  map[int64]string
+	jumpHost         *ui.Signal[string] // none | <server id>
+	snippetToggles   map[int64]*ui.Signal[bool]
 
 	authType       *ui.Signal[string]
 	password       *ui.Signal[string]
@@ -53,12 +55,15 @@ type serverForm struct {
 	collectStats  *ui.Signal[bool]
 	collectSystem *ui.Signal[bool]
 
-	serialDevice *ui.Signal[string]
-	serialBaud   *ui.Signal[string]
-	serialParity *ui.Signal[string]
-	serialBits   *ui.Signal[string]
-	serialStop   *ui.Signal[string]
-	serialFlow   *ui.Signal[string]
+	serialDevice    *ui.Signal[string]
+	serialBaud      *ui.Signal[string]
+	serialParity    *ui.Signal[string]
+	serialBits      *ui.Signal[string]
+	serialStop      *ui.Signal[string]
+	serialFlow      *ui.Signal[string]
+	serialDevices   *ui.Signal[[]string]
+	serialScanBusy  *ui.Signal[bool]
+	serialScanError *ui.Signal[string]
 
 	maidCafeURL      *ui.Signal[string]
 	maidCafeSecret   *ui.Signal[string]
@@ -81,6 +86,10 @@ func newServerForm(server *model.Server) *serverForm {
 		host:             ui.NewSignal(""),
 		port:             ui.NewSignal("22"),
 		username:         ui.NewSignal(""),
+		credentialChoice: ui.NewSignal("new"),
+		credentialTypes:  map[int64]string{},
+		jumpHost:         ui.NewSignal("none"),
+		snippetToggles:   map[int64]*ui.Signal[bool]{},
 		authType:         ui.NewSignal("password"),
 		password:         ui.NewSignal(""),
 		privateKey:       ui.NewSignal(""),
@@ -109,6 +118,9 @@ func newServerForm(server *model.Server) *serverForm {
 		serialBits:       ui.NewSignal("8"),
 		serialStop:       ui.NewSignal("1"),
 		serialFlow:       ui.NewSignal("none"),
+		serialDevices:    ui.NewSignalFunc[[]string](nil, nil),
+		serialScanBusy:   ui.NewSignal(false),
+		serialScanError:  ui.NewSignal(""),
 		maidCafeURL:      ui.NewSignal(""),
 		maidCafeSecret:   ui.NewSignal(""),
 		maidCafeDaemonID: ui.NewSignal(""),
@@ -124,7 +136,14 @@ func newServerForm(server *model.Server) *serverForm {
 	}
 	if server != nil {
 		f.id = server.ID
-		f.existingCredID = server.CredentialID
+		if server.CredentialID != nil {
+			f.credentialChoice.Set("id:" + strconv.FormatInt(*server.CredentialID, 10))
+		} else {
+			f.credentialChoice.Set("none")
+		}
+		if server.JumpHostServerID != nil {
+			f.jumpHost.Set(strconv.FormatInt(*server.JumpHostServerID, 10))
+		}
 		f.connectionType.Set(string(server.ConnectionType))
 		f.name.Set(server.Name)
 		f.host.Set(server.Host)
@@ -217,20 +236,36 @@ func splitCommaList(text string) []string {
 // openServerEditor opens the editor for server, or a blank form when nil.
 func (a *App) openServerEditor(server *model.Server) {
 	form := newServerForm(server)
+	for _, cred := range a.credentials.Peek() {
+		form.credentialTypes[cred.ID] = string(cred.Type)
+	}
 	if server != nil && server.CredentialID != nil {
 		if cred, err := a.store.CredentialByID(a.ctx, *server.CredentialID); err == nil {
-			form.existingCredType = string(cred.Type)
 			form.authType.Set(string(cred.Type))
+			form.credentialTypes[cred.ID] = string(cred.Type)
+		} else {
+			form.credentialChoice.Set("none")
 		}
-	} else if server != nil {
-		form.authType.Set("none")
+	}
+	selected := map[int64]bool{}
+	if server != nil {
+		for _, id := range server.InitialSnippets {
+			selected[id] = true
+		}
+	}
+	for id := range selected {
+		form.snippetToggles[id] = ui.NewSignal(true)
+	}
+	for _, snippet := range a.snippets.Peek() {
+		if _, ok := form.snippetToggles[snippet.ID]; !ok {
+			form.snippetToggles[snippet.ID] = ui.NewSignal(false)
+		}
 	}
 	a.serverForm.Set(form)
-	if server != nil {
-		a.serverFormOpen.Set(true)
-		return
-	}
 	a.serverFormOpen.Set(true)
+	if form.connectionType.Peek() == string(model.ConnectionSerial) {
+		a.scanSerialDevices(form)
+	}
 }
 
 // saveServerForm validates the form and creates or updates the server.
@@ -311,67 +346,95 @@ func (a *App) saveServerForm() {
 		draft.Serial = &serial
 	}
 
-	// Credential resolution.
-	authType := model.CredentialType(form.authType.Peek())
-	credName := name
-	if form.id != 0 {
-		draft.CredentialID = form.existingCredID
+	// Initial snippets.
+	draft.InitialSnippets = form.selectedSnippetIDs()
+	// Jump host (SSH only; Normalize drops it for other transports).
+	if connType == model.ConnectionSSH {
+		if raw := strings.TrimSpace(form.jumpHost.Peek()); raw != "" && raw != "none" {
+			jumpID, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil {
+				form.formError.Set("Choose a valid jump host.")
+				return
+			}
+			if err := a.validateJumpHost(form.id, jumpID); err != nil {
+				form.formError.Set(err.Error())
+				return
+			}
+			draft.JumpHostID = &jumpID
+		}
 	}
-	switch authType {
-	case model.CredentialNone, "":
-		if form.id != 0 {
-			draft.ClearCredential = true
+
+	// Credential resolution: share an existing saved credential, create a new
+	// one, or clear it. Serial and MaidCafe transports do not use SSH
+	// credentials.
+	if connType == model.ConnectionSSH {
+		choice := form.credentialChoice.Peek()
+		if choice == "" {
+			choice = "new"
+		}
+		switch {
+		case choice == "none":
+			if form.id != 0 {
+				draft.ClearCredential = true
+			}
 			draft.CredentialID = nil
+		case strings.HasPrefix(choice, "id:"):
+			credID, err := strconv.ParseInt(strings.TrimPrefix(choice, "id:"), 10, 64)
+			_, ok := form.credentialTypes[credID]
+			if err != nil || !ok {
+				form.formError.Set("Choose a saved credential or create a new one.")
+				return
+			}
+			draft.CredentialID = &credID
+			draft.ClearCredential = false
+		case choice == "new":
+			form.formError.Set("")
+			authType := model.CredentialType(form.authType.Peek())
+			credName := name
+			switch authType {
+			case model.CredentialNone, "":
+				if form.id != 0 {
+					draft.ClearCredential = true
+					draft.CredentialID = nil
+				}
+			case model.CredentialPassword:
+				pw := form.password.Peek()
+				if pw == "" {
+					form.formError.Set("Enter a password or choose another authentication type.")
+					return
+				}
+				cred := model.NewPasswordCredential(pw)
+				if !a.resolveFormCredential(&draft, form, credName, cred) {
+					return
+				}
+			case model.CredentialPrivateKey:
+				key := form.privateKey.Peek()
+				if strings.TrimSpace(key) == "" {
+					form.formError.Set("Paste a private key or choose another authentication type.")
+					return
+				}
+				cred := model.NewKeyCredential(key, form.passphrase.Peek())
+				if !a.resolveFormCredential(&draft, form, credName, cred) {
+					return
+				}
+			case model.CredentialAgent:
+				public := strings.TrimSpace(form.agentPublicKey.Peek())
+				if public == "" {
+					form.formError.Set("Enter the SSH-agent public key (base64).")
+					return
+				}
+				cred := model.AgentCredential(public, strings.TrimSpace(form.agentComment.Peek()))
+				if !a.resolveFormCredential(&draft, form, credName, cred) {
+					return
+				}
+			default:
+				form.formError.Set("Unsupported authentication type.")
+				return
+			}
+		default:
+			form.formError.Set("Choose a saved credential or create a new one.")
+			return
 		}
-	case model.CredentialPassword:
-		pw := form.password.Peek()
-		if pw == "" {
-			if form.id != 0 && form.existingCredID != nil && form.existingCredType == string(model.CredentialPassword) {
-				// Blank keeps the stored password.
-				draft.CredentialID = form.existingCredID
-			} else {
-				form.formError.Set("Enter a password or choose another authentication type.")
-				return
-			}
-		} else {
-			cred := model.NewPasswordCredential(pw)
-			if !a.resolveFormCredential(&draft, form, credName, cred) {
-				return
-			}
-		}
-	case model.CredentialPrivateKey:
-		key := form.privateKey.Peek()
-		if strings.TrimSpace(key) == "" {
-			if form.id != 0 && form.existingCredID != nil && form.existingCredType == string(model.CredentialPrivateKey) {
-				draft.CredentialID = form.existingCredID
-			} else {
-				form.formError.Set("Paste a private key or choose another authentication type.")
-				return
-			}
-		} else {
-			cred := model.NewKeyCredential(key, form.passphrase.Peek())
-			if !a.resolveFormCredential(&draft, form, credName, cred) {
-				return
-			}
-		}
-	case model.CredentialAgent:
-		public := strings.TrimSpace(form.agentPublicKey.Peek())
-		if public == "" {
-			if form.id != 0 && form.existingCredID != nil && form.existingCredType == string(model.CredentialAgent) {
-				draft.CredentialID = form.existingCredID
-			} else {
-				form.formError.Set("Enter the SSH-agent public key (base64).")
-				return
-			}
-		} else {
-			cred := model.AgentCredential(public, strings.TrimSpace(form.agentComment.Peek()))
-			if !a.resolveFormCredential(&draft, form, credName, cred) {
-				return
-			}
-		}
-	default:
-		form.formError.Set("Unsupported authentication type.")
-		return
 	}
 
 	if err := draft.Normalize(); err != nil {
@@ -406,19 +469,11 @@ func (a *App) saveServerForm() {
 	a.refreshData()
 }
 
-// resolveFormCredential creates or updates the credential for the form draft.
+// resolveFormCredential creates the new credential for the form draft.
 func (a *App) resolveFormCredential(draft *model.ServerDraft, form *serverForm, name string, cred model.ServerCredential) bool {
 	if err := cred.Validate(); err != nil {
 		form.formError.Set(friendlyError(err))
 		return false
-	}
-	if form.id != 0 && form.existingCredID != nil && form.existingCredType == string(cred.Type) {
-		if _, err := a.store.UpdateCredential(a.ctx, *form.existingCredID, name, &cred); err != nil {
-			form.formError.Set(friendlyError(err))
-			return false
-		}
-		draft.CredentialID = form.existingCredID
-		return true
 	}
 	row, err := a.store.CreateCredential(a.ctx, name, cred)
 	if err != nil {
@@ -426,10 +481,52 @@ func (a *App) resolveFormCredential(draft *model.ServerDraft, form *serverForm, 
 		return false
 	}
 	draft.CredentialID = &row.ID
-	if form.id != 0 {
-		draft.ClearCredential = false
-	}
+	draft.ClearCredential = false
 	return true
+}
+
+// selectedSnippetIDs returns the checked initial snippets in a stable order.
+func (f *serverForm) selectedSnippetIDs() []int64 {
+	var ids []int64
+	for id, toggle := range f.snippetToggles {
+		if toggle.Peek() {
+			ids = append(ids, id)
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
+// validateJumpHost rejects a jump host that points at the edited server or
+// closes a loop through the saved jump-host chain.
+func (a *App) validateJumpHost(editedID, targetID int64) error {
+	if targetID == 0 {
+		return nil
+	}
+	if editedID != 0 && targetID == editedID {
+		return errors.New("a server cannot use itself as a jump host")
+	}
+	byID := map[int64]model.Server{}
+	for _, srv := range a.servers.Peek() {
+		byID[srv.ID] = srv
+	}
+	visited := map[int64]bool{}
+	current := targetID
+	for current != 0 {
+		if editedID != 0 && current == editedID {
+			return errors.New("jump host chain would form a loop")
+		}
+		if visited[current] {
+			return errors.New("jump host chain would form a loop")
+		}
+		visited[current] = true
+		next, ok := byID[current]
+		if !ok || next.JumpHostServerID == nil {
+			break
+		}
+		current = *next.JumpHostServerID
+	}
+	return nil
 }
 
 func capitalize(s string) string {

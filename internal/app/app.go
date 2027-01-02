@@ -27,6 +27,7 @@ import (
 	"maidkit/internal/store"
 	"maidkit/internal/vault"
 
+	"src.solsynth.dev/islandui/iuf"
 	"src.solsynth.dev/islandui/iuf/blueprints/iui"
 	"src.solsynth.dev/islandui/iuf/plugins/biometrics"
 	"src.solsynth.dev/islandui/iuf/ui"
@@ -48,6 +49,8 @@ type Options struct {
 	MetoerAPI string
 	// CloudHTTP overrides the HTTP client used by cloud requests (tests).
 	CloudHTTP *http.Client
+	// PersonalityAPI overrides the PersonalityCore API base URL (tests).
+	PersonalityAPI string
 	// Tailscale opens the embedded Tailscale service; nil uses tsnet
 	// (tests inject an in-memory fake).
 	Tailscale func() (TailscaleService, error)
@@ -120,9 +123,6 @@ type App struct {
 	// File manager workspace state and cached SFTP connections.
 	fileManager *filesState
 
-	// Deployment projects workspace state and catalog.
-	projects *projectsState
-
 	// serialOpener opens a serial device for a terminal; tests inject a pipe.
 	serialOpener func(model.SerialConfig) (io.ReadWriteCloser, error)
 
@@ -194,11 +194,15 @@ type App struct {
 
 	// Pane/tab workspace model. Tabs own their pane layout; the legacy
 	// session/detail/aux signals above stay synchronized for existing pages.
-	workspaceTabs     *ui.Signal[[]*workspaceTab]
-	workspaceSelected *ui.Signal[string]
-	paneLaunchers     map[string]*paneLauncherState
-	paneTarget        *paneRef
-	pageGuard         bool
+	workspaceTabs       *ui.Signal[[]*workspaceTab]
+	workspaceSelected   *ui.Signal[string]
+	paneLaunchers       map[string]*paneLauncherState
+	paneTarget          *paneRef
+	sidebar             *workspaceSidebarState
+	pageGuard           bool
+	assetsTabs          map[*workspaceContent]*ui.Signal[string]
+	tmuxBindings        map[string]*tmuxBinding
+	tmuxTransportOpener func(context.Context, model.Server, string) (io.ReadWriteCloser, func(), error)
 
 	// Server detail workspace tabs.
 	detailTabs         *ui.Signal[[]int64]
@@ -210,7 +214,9 @@ type App struct {
 	metrics map[int64]*serverMetric
 
 	// Solarpass session, MaidCafe Cloud console, Metoer feed and cloud sync.
-	cloud *cloudState
+	cloud    *cloudState
+	vaultUI  *vaultUIState
+	focusOff func()
 
 	// Embedded Tailscale node lifecycle, settings state and SSH transport.
 	tailscale *tailscaleState
@@ -262,8 +268,8 @@ func New(opts Options) *App {
 		snippets:    ui.NewSignalFunc[[]model.Snippet](nil, nil),
 		notices:     ui.NewSignalFunc[[]iui.Notice](nil, slices.Equal),
 
-		projects:  newProjectsState(),
 		tasksOpen: ui.NewSignal(false),
+		sidebar:   newWorkspaceSidebarState(),
 
 		agentProviders:  ui.NewSignalFunc[[]model.AgentProvider](nil, nil),
 		agentSkills:     ui.NewSignalFunc[[]model.AgentSkill](nil, nil),
@@ -326,6 +332,7 @@ func New(opts Options) *App {
 		workspaceTabs:     ui.NewSignalFunc[[]*workspaceTab]([]*workspaceTab{newWorkspaceTab("dashboard", "main", &workspaceContent{Kind: contentDashboard})}, workspaceTabsEqual),
 		workspaceSelected: ui.NewSignal("dashboard"),
 		paneLaunchers:     map[string]*paneLauncherState{},
+		assetsTabs:        map[*workspaceContent]*ui.Signal[string]{},
 
 		detailTabs:         ui.NewSignalFunc[[]int64](nil, slices.Equal),
 		activeDetailServer: ui.NewSignal(int64(0)),
@@ -338,6 +345,12 @@ func New(opts Options) *App {
 	a.agent = newAgentState(a)
 	a.fileManager = newFilesState(a)
 	a.cloud = newCloudState(a, opts)
+	a.vaultUI = a.cloud.vaultUI
+	a.focusOff = iuf.App.OnDidBecomeActive(func() {
+		if a.cloud != nil {
+			a.cloud.onAppFocus()
+		}
+	})
 	a.authChallenge = newAuthChallengeState()
 	a.tailscale = newTailscaleState(a, opts)
 	a.serialOpener = func(cfg model.SerialConfig) (io.ReadWriteCloser, error) {
@@ -348,6 +361,7 @@ func New(opts Options) *App {
 		a.dark.Set(true)
 	}
 	a.bootVault()
+	a.CheckForUpdatesOnStartup()
 	return a
 }
 
@@ -425,6 +439,10 @@ func (a *App) openVault(path string, tryBlank bool) error {
 	a.vaultPath = path
 	a.hasVault.Set(true)
 	a.unlocked.Set(false)
+	if a.vaultUI != nil {
+		a.vaultUI.pendingCloud.Set(false)
+		a.vaultUI.pendingBusy.Set(false)
+	}
 	a.localMCP.refresh()
 	a.updateVaultLabel()
 	a.rememberVaultPath(path)
@@ -647,9 +665,6 @@ func (a *App) clearData() {
 	a.commands.Set(nil)
 	a.imports.Set(nil)
 	a.snippets.Set(nil)
-	if a.projects != nil {
-		a.projects.reset()
-	}
 }
 
 // refreshData reloads every list from the unlocked vault.
@@ -673,9 +688,6 @@ func (a *App) refreshData() {
 	a.commands.Set(commands)
 	a.imports.Set(imports)
 	a.snippets.Set(snippets)
-	if a.projects != nil {
-		a.refreshProjects()
-	}
 	a.syncFilesServers()
 	a.refreshAgent()
 	a.refreshRestoreOffer()
