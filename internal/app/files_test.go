@@ -18,7 +18,21 @@ import (
 
 	"maidkit/internal/model"
 	"maidkit/internal/sshx"
+
+	"src.solsynth.dev/islandui/iuf/ui"
 )
+
+func doubleClickFileRow(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	if err := tt.RightClick(label); err != nil {
+		t.Fatalf("open file row menu %q: %v", label, err)
+	}
+	tt.Frame()
+	if err := tt.ChooseMenuItem("Open"); err != nil {
+		t.Fatalf("open file row %q: %v (menu %v)", label, err, tt.Menu())
+	}
+	tt.Frame()
+}
 
 // testSFTP is an in-process SSH server that serves one SFTP subsystem rooted
 // at a local directory. It accepts password auth so the app's normal dialer
@@ -285,9 +299,7 @@ func TestFilesBrowseEditSaveCreateRenameDelete(t *testing.T) {
 	noUntracked(t, tt)
 
 	// Navigate into the folder and back up again.
-	if err := tt.Click("docs"); err != nil {
-		t.Fatalf("open docs: %v", err)
-	}
+	doubleClickFileRow(t, tt, "docs")
 	waitFilesIdle(t, tt, application, func() bool {
 		return application.fileManager.dir.Peek() == filepath.Join(filepath.Clean(root), "docs") &&
 			hasEntry(application.fileManager.entries.Peek(), "guide.md")
@@ -305,9 +317,7 @@ func TestFilesBrowseEditSaveCreateRenameDelete(t *testing.T) {
 	noUntracked(t, tt)
 
 	// Open a text file, edit it, and save it over SFTP.
-	if err := tt.Click("notes.txt"); err != nil {
-		t.Fatalf("open notes: %v", err)
-	}
+	doubleClickFileRow(t, tt, "notes.txt")
 	waitFiles(t, tt, application, func() bool {
 		ed := application.fileManager.editor.Peek()
 		return application.fileManager.editorOpen.Peek() && ed != nil && !ed.loading.Peek()
@@ -463,36 +473,32 @@ func TestFilesRejectsBinaryAndOversize(t *testing.T) {
 		return len(application.fileManager.entries.Peek()) == 3
 	}, "listing")
 
-	if err := tt.Click("binary.dat"); err != nil {
-		t.Fatalf("click binary: %v", err)
-	}
+	doubleClickFileRow(t, tt, "binary.dat")
 	waitFiles(t, tt, application, func() bool {
-		return strings.Contains(application.fileManager.errorMsg.Peek(), "binary")
-	}, "binary rejection")
-	if application.fileManager.editorOpen.Peek() {
-		t.Fatal("binary file should not open in the editor")
+		ed := application.fileManager.editor.Peek()
+		return application.fileManager.editorOpen.Peek() && ed != nil && !ed.loading.Peek()
+	}, "binary preview opens")
+	if ed := application.fileManager.editor.Peek(); ed == nil || ed.viewKind() != fileViewBinary {
+		t.Fatalf("binary preview kind = %+v", ed)
 	}
-	if !tt.HasText("binary") {
-		t.Fatalf("binary message not shown: %q", tt.Texts())
+	if err := tt.Click("Close binary.dat · files-box"); err != nil {
+		t.Fatalf("close binary preview tab: %v", err)
+	}
+	tt.Frame()
+	if application.fileManager.editorOpen.Peek() {
+		t.Fatal("binary preview tab did not close")
 	}
 
-	if err := tt.Click("huge.txt"); err != nil {
-		t.Fatalf("click huge: %v", err)
-	}
+	doubleClickFileRow(t, tt, "huge.txt")
 	waitFiles(t, tt, application, func() bool {
 		return strings.Contains(application.fileManager.errorMsg.Peek(), "512")
 	}, "size rejection")
-	if application.fileManager.editorOpen.Peek() {
-		t.Fatal("oversize file should not open in the editor")
-	}
 	if !tt.HasText("512") {
 		t.Fatalf("size message not shown: %q", tt.Texts())
 	}
 
 	// A small text file still opens, and Cancel closes without saving.
-	if err := tt.Click("small.txt"); err != nil {
-		t.Fatalf("click small: %v", err)
-	}
+	doubleClickFileRow(t, tt, "small.txt")
 	waitFiles(t, tt, application, func() bool {
 		ed := application.fileManager.editor.Peek()
 		return application.fileManager.editorOpen.Peek() && ed != nil && !ed.loading.Peek()

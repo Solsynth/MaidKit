@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"sort"
@@ -19,7 +20,21 @@ import (
 
 	"src.solsynth.dev/islandui/iuf/blueprints/iui"
 	"src.solsynth.dev/islandui/iuf/ui"
+	"src.solsynth.dev/islandui/iuf/ui/editor"
 )
+
+// slicesEqualStrings compares two string slices by value.
+func slicesEqualStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
 
 // errFilesReset reports an SFTP operation abandoned because the vault locked
 // or switched while it was in flight.
@@ -46,23 +61,43 @@ func (c *fileConn) close() {
 
 // fileEditor is the tabbed text editor's model for one file.
 type fileEditor struct {
-	id          string
-	server      model.Server
-	dir         string
-	path        string
-	name        string
-	exists      bool // false for a new file created from the prompt
-	original    string
+	id       string
+	server   model.Server
+	dir      string
+	path     string
+	name     string
+	exists   bool // false for a new file created from the prompt
+	original string
+	// content drives the editor's buffer and the save path; the buffer
+	// (buf) and editor state (st) exist once the first frame mounts them.
 	content     *ui.Signal[string]
+	buf         *editor.Buffer
+	st          *editor.State
+	bufText     string
 	dirty       *ui.Signal[bool]
 	loading     *ui.Signal[bool]
 	saving      *ui.Signal[bool]
 	errorMsg    *ui.Signal[string]
 	lineNumbers *ui.Signal[bool]
 	wordWrap    *ui.Signal[bool]
-	findOpen    *ui.Signal[bool]
-	findQuery   *ui.Signal[string]
 	saveStatus  *ui.Signal[string]
+	// View options: code/split/preview, font zoom, outline.
+	viewSegment *ui.Signal[int] // 0 code · 1 split · 2 preview
+	splitRatio  *ui.Signal[float32]
+	fontSize    *ui.Signal[float32]
+	showOutline *ui.Signal[bool]
+	// Bytes-backed previews: images and binaries load once into
+	// previewBytesCache (nil until fetched, sentinel empty on error).
+	previewBytesCache []byte
+	previewZoom       *ui.Signal[float32]
+	// kindOverride marks an extensionless file detected as binary when it
+	// was opened, so it previews as binary instead of text.
+	kindOverride *fileViewKind
+	// External editor mirror sync: the active session and its UI status.
+	extMu            sync.Mutex
+	external         *fileExternalSync
+	externalStatus   *ui.Signal[string]
+	externalConflict *ui.Signal[string]
 }
 
 func newFileEditor(srv model.Server, dir, fullPath, name string, exists bool) *fileEditor {
@@ -80,9 +115,15 @@ func newFileEditor(srv model.Server, dir, fullPath, name string, exists bool) *f
 		errorMsg:    ui.NewSignal(""),
 		lineNumbers: ui.NewSignal(true),
 		wordWrap:    ui.NewSignal(false),
-		findOpen:    ui.NewSignal(false),
-		findQuery:   ui.NewSignal(""),
 		saveStatus:  ui.NewSignal("Saved"),
+		viewSegment: ui.NewSignal(0),
+		splitRatio:  ui.NewSignal(float32(50)),
+		fontSize:    ui.NewSignal(float32(editorDefaultFontSize)),
+		showOutline: ui.NewSignal(false),
+		previewZoom: ui.NewSignal(float32(1)),
+
+		externalStatus:   ui.NewSignal(""),
+		externalConflict: ui.NewSignal(""),
 	}
 	if exists {
 		ed.saveStatus.Set("Loading…")
@@ -90,6 +131,77 @@ func newFileEditor(srv model.Server, dir, fullPath, name string, exists bool) *f
 		ed.saveStatus.Set("New file")
 	}
 	return ed
+}
+
+// previewBytes returns the raw bytes backing an image or binary preview,
+// fetching them over SFTP once and caching the result.
+func (ed *fileEditor) previewBytes() ([]byte, error) {
+	if ed.previewBytesCache != nil {
+		return ed.previewBytesCache, nil
+	}
+	st := a2files(ed)
+	if st == nil {
+		return nil, errFilesReset
+	}
+	var data []byte
+	err := st.withClient(ed.server, func(client *sftp.Client) error {
+		in, err := client.Open(ed.path)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		if info, err := in.Stat(); err == nil && info.Size() > fileMaxPreviewBytes {
+			return errFileTooLargePreview
+		}
+		const chunk = 256 * 1024
+		buf := make([]byte, 0, chunk)
+		tmp := make([]byte, chunk)
+		for {
+			n, rerr := in.Read(tmp)
+			if n > 0 {
+				buf = append(buf, tmp[:n]...)
+			}
+			if rerr == io.EOF {
+				break
+			}
+			if rerr != nil {
+				return rerr
+			}
+			if len(buf) > fileMaxPreviewBytes {
+				return errFileTooLargePreview
+			}
+		}
+		data = buf
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	ed.previewBytesCache = data
+	return data, nil
+}
+
+// errFileTooLargePreview reports a preview file over the in-app limit.
+var errFileTooLargePreview = errors.New("file: too large to preview")
+
+// a2files returns the app's file manager state for the editor's server.
+func a2files(ed *fileEditor) *filesState {
+	// fileEditor keeps no app pointer; the caller (filePreviewView) passes
+	// through the package-level app set at view build. Look it up through
+	// the editor's registry in filesState.
+	return currentFilesState(ed)
+}
+
+// viewKind classifies the file for preview and editing, honoring a binary
+// detection made when the file was opened.
+func (ed *fileEditor) viewKind() fileViewKind {
+	if ed != nil && ed.kindOverride != nil {
+		return *ed.kindOverride
+	}
+	if ed == nil {
+		return fileViewCode
+	}
+	return classifyFileViewKind(ed.name)
 }
 
 func (e *fileEditor) syncDirty() {
@@ -104,6 +216,27 @@ func (e *fileEditor) syncDirty() {
 	} else {
 		e.saveStatus.Set("Saved")
 	}
+}
+
+// editorsByApp maps every filesState to the App that owns it, so editors can
+// reach the shared SFTP connection cache without an App pointer of their own.
+var (
+	editorsMu       sync.Mutex
+	editorsByEditor = map[string]*filesState{}
+)
+
+// registerEditorForState records which state owns an editor id.
+func registerEditorForState(st *filesState, ed *fileEditor) {
+	editorsMu.Lock()
+	editorsByEditor[ed.id] = st
+	editorsMu.Unlock()
+}
+
+// currentFilesState finds the state owning ed, for preview fetches.
+func currentFilesState(ed *fileEditor) *filesState {
+	editorsMu.Lock()
+	defer editorsMu.Unlock()
+	return editorsByEditor[ed.id]
 }
 
 // filesState holds the File manager workspace tab's state: the selected
@@ -150,18 +283,41 @@ type filesState struct {
 	promptError   *ui.Signal[string]
 	promptAction  func(name string)
 
-	transferOpen     *ui.Signal[bool]
-	transferKind     *ui.Signal[string] // upload | download
-	transferSource   *ui.Signal[string]
-	transferDest     *ui.Signal[string]
-	transferConflict *ui.Signal[string]
-	transferRemote   *ui.Signal[string]
-	transferDir      *ui.Signal[string]
-	transferBusy     *ui.Signal[bool]
-	transferDone     *ui.Signal[int64]
-	transferTotal    *ui.Signal[int64]
-	transferError    *ui.Signal[string]
-	transferCancel   context.CancelFunc
+	// tasks is the file operations' background queue: uploads, downloads,
+	// copies, moves and server-to-server transfers run one at a time with
+	// pause/resume/retry/cancel controls.
+	tasks fileTaskQueue
+
+	// Multi-select of the primary pane's entries, by absolute path.
+	selected  map[string]bool
+	anchorIdx int
+	selRev    *ui.Signal[int]
+	clipOpen  *ui.Signal[bool]
+	clipboard *fileClipboard
+	favOpen   *ui.Signal[bool]
+	favorites *ui.Signal[[]string]
+	favServer int64 // server the favorites belong to
+
+	// Transfer conflict dialog (the Ask setting): the transfer goroutine
+	// blocks on conflictAnswer while the dialog is open.
+	conflictOpen    *ui.Signal[bool]
+	conflictAskName *ui.Signal[string]
+	conflictAnswer  chan fileConflictAnswer
+
+	// Secondary (split) file manager pane: a second server's browser.
+	splitMu        sync.Mutex
+	splitDirs      map[string]string
+	splitServerIDs map[string]int64
+	splitSeq       int
+	splitServer    *ui.Signal[string]
+	splitDir       *ui.Signal[string]
+	splitEntries   *ui.Signal[[]sshx.FileEntry]
+	splitLoading   *ui.Signal[bool]
+	splitError     *ui.Signal[string]
+	splitSel       map[string]bool
+	splitAnchorIdx int
+	splitRatio     *ui.Signal[float32]
+	splitPickOpen  *ui.Signal[bool]
 }
 
 func newFilesState(a *App) *filesState {
@@ -196,17 +352,27 @@ func newFilesState(a *App) *filesState {
 		promptValue:   ui.NewSignal(""),
 		promptError:   ui.NewSignal(""),
 
-		transferOpen:     ui.NewSignal(false),
-		transferKind:     ui.NewSignal("upload"),
-		transferSource:   ui.NewSignal(""),
-		transferDest:     ui.NewSignal(""),
-		transferConflict: ui.NewSignal("rename"),
-		transferRemote:   ui.NewSignal(""),
-		transferDir:      ui.NewSignal(""),
-		transferBusy:     ui.NewSignal(false),
-		transferDone:     ui.NewSignal(int64(0)),
-		transferTotal:    ui.NewSignal(int64(0)),
-		transferError:    ui.NewSignal(""),
+		selected:  map[string]bool{},
+		selRev:    ui.NewSignal(0),
+		clipOpen:  ui.NewSignal(false),
+		favOpen:   ui.NewSignal(false),
+		favorites: ui.NewSignalFunc[[]string](nil, slicesEqualStrings),
+
+		conflictOpen:    ui.NewSignal(false),
+		conflictAskName: ui.NewSignal(""),
+
+		splitMu:        sync.Mutex{},
+		splitDirs:      map[string]string{},
+		splitServerIDs: map[string]int64{},
+		splitServer:    ui.NewSignal(""),
+		splitDir:       ui.NewSignal(""),
+		splitEntries:   ui.NewSignalFunc[[]sshx.FileEntry](nil, nil),
+		splitLoading:   ui.NewSignal(false),
+		splitError:     ui.NewSignal(""),
+		splitSel:       map[string]bool{},
+		splitAnchorIdx: -1,
+		splitRatio:     ui.NewSignal(float32(50)),
+		splitPickOpen:  ui.NewSignal(false),
 	}
 }
 
@@ -242,6 +408,9 @@ func (a *App) resetFiles() {
 	st.filterQuery.Set("")
 	st.pathEditing.Set(false)
 	st.menuOpen.Set(false)
+	for _, ed := range st.editors {
+		a.fileExternalStop(ed)
+	}
 	st.editors = map[string]*fileEditor{}
 	st.editorOpen.Set(false)
 	st.editor.Set(nil)
@@ -249,15 +418,40 @@ func (a *App) resetFiles() {
 	st.promptValue.Set("")
 	st.promptError.Set("")
 	st.promptAction = nil
-	if st.transferCancel != nil {
-		st.transferCancel()
-		st.transferCancel = nil
+	st.selected = map[string]bool{}
+	st.anchorIdx = -1
+	st.selRev.Set(st.selRev.Peek() + 1)
+	st.clipboard = nil
+	st.clipOpen.Set(false)
+	st.favOpen.Set(false)
+	st.favorites.Set(nil)
+	st.favServer = 0
+	st.conflictOpen.Set(false)
+	st.conflictAskName.Set("")
+	if st.conflictAnswer != nil {
+		select {
+		case st.conflictAnswer <- fileConflictAnswer{conflictSkip, false}:
+		default:
+		}
+		st.conflictAnswer = nil
 	}
-	st.transferOpen.Set(false)
-	st.transferBusy.Set(false)
-	st.transferError.Set("")
-	st.transferDone.Set(int64(0))
-	st.transferTotal.Set(int64(0))
+	st.splitMu.Lock()
+	st.splitDirs = map[string]string{}
+	st.splitServerIDs = map[string]int64{}
+	st.splitSel = map[string]bool{}
+	st.splitMu.Unlock()
+	st.splitAnchorIdx = -1
+	st.splitSeq++
+	st.splitServer.Set("")
+	st.splitDir.Set("")
+	st.splitEntries.Set(nil)
+	st.splitLoading.Set(false)
+	st.splitError.Set("")
+	st.splitPickOpen.Set(false)
+	st.splitRatio.Set(float32(50))
+	for _, t := range st.tasks.snapshot() {
+		st.tasks.Cancel(t)
+	}
 }
 
 // filesServers returns the servers the SFTP file manager can browse.
@@ -299,6 +493,7 @@ func (a *App) syncFilesServers() {
 	st.dir.Set("")
 	st.entries.Set(nil)
 	st.errorMsg.Set("")
+	a.filesSyncFavorites()
 }
 
 // openFilesTab opens the File manager workspace tab and loads the selected
@@ -314,6 +509,7 @@ func (a *App) openFilesTab() {
 	if !ok {
 		return
 	}
+	a.filesSyncFavorites()
 	if st.dir.Peek() != "" || st.loading.Peek() {
 		return
 	}
@@ -334,7 +530,11 @@ func (a *App) openFilesForServer(srv model.Server) {
 		st.dir.Set("")
 		st.entries.Set(nil)
 		st.errorMsg.Set("")
+		st.selected = map[string]bool{}
+		st.anchorIdx = -1
+		st.selRev.Set(st.selRev.Peek() + 1)
 	}
+	a.filesSyncFavorites()
 	if st.dir.Peek() == "" && !st.loading.Peek() {
 		a.filesLoadInitial(srv)
 	}
@@ -373,12 +573,16 @@ func (a *App) filesServerChanged() {
 	st.path.Set("")
 	st.entries.Set(nil)
 	st.errorMsg.Set("")
+	st.selected = map[string]bool{}
+	st.anchorIdx = -1
+	st.selRev.Set(st.selRev.Peek() + 1)
 	srv, ok := a.filesSelectedServer()
 	if !ok {
 		st.listSeq++
 		st.loading.Set(false)
 		return
 	}
+	a.filesSyncFavorites()
 	a.filesLoadInitial(srv)
 }
 
@@ -460,7 +664,9 @@ func filesRetryable(err error) bool {
 	}
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) ||
 		errors.Is(err, os.ErrExist) || errors.Is(err, sshx.ErrFileTooLarge) ||
-		errors.Is(err, sshx.ErrBinaryFile) {
+		errors.Is(err, sshx.ErrBinaryFile) || errors.Is(err, errFileSkipped) ||
+		errors.Is(err, errAskAbandoned) || errors.Is(err, errFileTaskCanceled) ||
+		errors.Is(err, context.Canceled) {
 		return false
 	}
 	var status *sftp.StatusError
@@ -551,6 +757,11 @@ func (a *App) filesLoadDirMode(server model.Server, base, input string, recordHi
 				st.forward = nil
 				st.canBack.Set(len(st.back) > 0)
 				st.canForward.Set(false)
+			}
+			if prevDir != resolved {
+				st.selected = map[string]bool{}
+				st.anchorIdx = -1
+				st.selRev.Set(st.selRev.Peek() + 1)
 			}
 			st.dir.Set(resolved)
 			st.path.Set(resolved)
@@ -816,6 +1027,7 @@ func (a *App) releaseFileEditor(content *workspaceContent) {
 	}
 	key := fmt.Sprintf("%d:%s", *content.ServerID, content.Path)
 	ed := st.editors[key]
+	a.fileExternalStop(ed)
 	delete(st.editors, key)
 	if st.editor.Peek() == ed {
 		var next *fileEditor
@@ -835,12 +1047,37 @@ func (a *App) filesOpenFile(entry sshx.FileEntry) {
 		return
 	}
 	full := sshx.JoinPath(st.dir.Peek(), entry.Name)
+	a.filesOpenFileWithMode(srv, full, entry.Name, false)
+}
+
+// filesOpenFileWithMode opens full in an editor tab, optionally launching
+// the external editor once the content is loaded.
+func (a *App) filesOpenFileWithMode(srv model.Server, full, name string, external bool) {
+	st := a.fileManager
+	if st == nil {
+		return
+	}
 	key := fmt.Sprintf("%d:%s", srv.ID, full)
 	if existing, ok := st.editors[key]; ok {
 		a.openFileEditorTab(existing)
+		if external {
+			a.fileExternalOpen(existing)
+		}
 		return
 	}
-	ed := newFileEditor(srv, st.dir.Peek(), full, entry.Name, true)
+	ed := newFileEditor(srv, path.Dir(full), full, name, true)
+	kind := classifyFileViewKind(name)
+	if kind == fileViewImage || kind == fileViewBinary {
+		registerEditorForState(st, ed)
+		ed.loading.Set(false)
+		ed.syncDirty()
+		a.openFileEditorTab(ed)
+		if external {
+			a.fileExternalOpen(ed)
+		}
+		return
+	}
+	registerEditorForState(st, ed)
 	st.editor.Set(ed)
 	st.editorOpen.Set(true)
 	epoch := st.gen
@@ -860,6 +1097,16 @@ func (a *App) filesOpenFile(entry sshx.FileEntry) {
 			}
 			ed.loading.Set(false)
 			if err != nil {
+				if errors.Is(err, sshx.ErrBinaryFile) {
+					binary := fileViewBinary
+					ed.kindOverride = &binary
+					ed.loading.Set(false)
+					ed.original = ""
+					ed.content.Set("")
+					ed.syncDirty()
+					a.openFileEditorTab(ed)
+					return
+				}
 				if st.editor.Peek() == ed {
 					st.editorOpen.Set(false)
 					st.editor.Set(nil)
@@ -873,6 +1120,9 @@ func (a *App) filesOpenFile(entry sshx.FileEntry) {
 			ed.content.Set(text)
 			ed.syncDirty()
 			a.openFileEditorTab(ed)
+			if external {
+				a.fileExternalOpen(ed)
+			}
 		})
 	}()
 }
@@ -940,6 +1190,7 @@ func (a *App) filesCloseEditor() {
 			}
 		}
 	}
+	a.fileExternalStop(ed)
 	delete(st.editors, ed.id)
 	st.editorOpen.Set(false)
 	st.editor.Set(nil)
@@ -996,6 +1247,7 @@ func (a *App) filesSaveSpecificEditor(ed *fileEditor) {
 			ed.exists = true
 			ed.original = content
 			ed.syncDirty()
+			a.fileExternalSyncFromInApp(ed, content)
 			a.notify(iui.ToneSuccess, "Saved "+ed.name)
 			if st.dir.Peek() == ed.dir {
 				a.filesReloadCurrent()
@@ -1091,6 +1343,7 @@ func (a *App) filesOpenNew(name string) {
 		return
 	}
 	ed := newFileEditor(srv, dir, sshx.JoinPath(dir, name), name, false)
+	registerEditorForState(st, ed)
 	ed.dirty.Set(true)
 	a.openFileEditorTab(ed)
 }
@@ -1158,14 +1411,17 @@ func (a *App) filesCreateFolder(name string) {
 
 func (a *App) filesPromptRename(entry sshx.FileEntry) {
 	st := a.fileManager
-	if st == nil {
+	srv, ok := a.filesSelectedServer()
+	if st == nil || !ok {
 		return
 	}
-	if _, ok := a.filesSelectedServer(); !ok {
-		return
-	}
-	dir := st.dir.Peek()
-	if dir == "" {
+	a.filesPromptRenameTarget(srv, st.dir.Peek(), entry)
+}
+
+// filesPromptRenameTarget asks for a new name for entry on srv in dir.
+func (a *App) filesPromptRenameTarget(srv model.Server, dir string, entry sshx.FileEntry) {
+	st := a.fileManager
+	if st == nil || dir == "" {
 		return
 	}
 	title := "Rename file"
@@ -1181,15 +1437,23 @@ func (a *App) filesPromptRename(entry sshx.FileEntry) {
 		if name == entry.Name {
 			return
 		}
-		a.filesRename(from, sshx.JoinPath(dir, name))
+		a.filesRenameOn(srv, from, sshx.JoinPath(dir, name))
 	}
 	st.promptOpen.Set(true)
 }
 
 func (a *App) filesRename(oldPath, newPath string) {
-	st := a.fileManager
 	srv, ok := a.filesSelectedServer()
-	if !ok || st == nil {
+	if !ok || a.fileManager == nil {
+		return
+	}
+	a.filesRenameOn(srv, oldPath, newPath)
+}
+
+// filesRenameOn renames oldPath to newPath on srv.
+func (a *App) filesRenameOn(srv model.Server, oldPath, newPath string) {
+	st := a.fileManager
+	if st == nil {
 		return
 	}
 	epoch := st.gen
@@ -1218,7 +1482,7 @@ func (a *App) filesRename(oldPath, newPath string) {
 				return
 			}
 			a.notify(iui.ToneSuccess, "Renamed to "+path.Base(newPath))
-			a.filesReloadCurrent()
+			a.filesRefreshAfter(srv.ID, path.Dir(newPath))
 		})
 	}()
 }
