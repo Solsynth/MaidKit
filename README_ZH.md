@@ -21,7 +21,7 @@
 
 MaidKit 是小羊在给服务器当“女仆”（日常运维）时打造的工具合集。日常管理 **100% 基于 SSH 且完全非侵入**——无需在服务器上安装任何额外软件。当你需要集群指标、告警与推送通知时，可选的 **MaidCafe Cloud** 层会提供一个轻量、仅主动外连的守护进程，无需开放任何入站端口。
 
-MaidKit 基于 Flutter 构建，汲取了 [Island](https://github.com/Solsynth/HyperNet.Surface) 项目的桌面原生设计理念，现已支持 **macOS、Windows、Linux、iOS/iPadOS、Android 与 Web**（浏览器版本通过 WebSocket/HTTP 连接 MaidCafe 守护进程，详见 [docs/WEB_SUPPORT.md](docs/WEB_SUPPORT.md)）。
+MaidKit 是一款基于 Go 的原生桌面应用，使用 IUF 与 IslandUI 构建，汲取了 [Island](https://github.com/Solsynth/HyperNet.Surface) 项目的桌面原生设计理念，支持在 **macOS、Windows 与 Linux** 上管理 SSH 服务器。
 
 <p align="center">
   <img src="docs/images/dashboard.png" width="760" alt="MaidKit 仪表盘界面">
@@ -45,7 +45,7 @@ MaidKit 基于 Flutter 构建，汲取了 [Island](https://github.com/Solsynth/H
 ### 工作区与终端
 
 - **统一标签页与分屏工作区**：浏览器风格的单一顶部标签栏，支持拖拽标签页、自由分屏、内置命令面板启动器，并在重启后自动恢复工作区布局
-- **MaidTerm（`libghostty-vt`）与 Web `xterm3`**：原生平台采用高性能终端渲染，Web 端使用 `xterm3`，支持 OSC 52 剪贴板同步、关键词高亮、光标动画、`Ctrl+Shift` 复制/粘贴/全选模式与自定义配色方案
+- **原生终端（IUF 插件）**：通过 IUF 终端插件实现高性能终端渲染，支持 OSC 52 剪贴板同步、关键词高亮、光标动画、`Ctrl+Shift` 复制/粘贴/全选模式与自定义配色方案
 - **tmux 控制模式**：自动探测主机上运行中的 tmux 会话，支持选择挂载目标、嵌套分屏、窗格尺寸调整以及 sudo 密码自动填充
 
 ### 服务器管理
@@ -55,7 +55,7 @@ MaidKit 基于 Flutter 构建，汲取了 [Island](https://github.com/Solsynth/H
 | **仪表盘** | 实时展示服务器状态、网络/SSH 延迟、负载、内存、运行时间与 MaidCafe 健康评分；支持分组、标签、环境变量，以及固定运行时与关注进程 |
 | **连接方式** | 支持 SSH、本地/远程 **串口（Serial）** 与纯 **MaidCafe** 路由；支持跳板机、单服务器 HTTP CONNECT / SOCKS5 代理、本地/远程端口转发预设，以及内置 **Tailscale** 节点（macOS/Linux） |
 | **活动与进程** | 实时 CPU、内存、网络与磁盘性能图表，搭配支持固定监控、终止进程与守护进程历史数据的进程管理器 |
-| **文件管理** | 双窗格 SFTP 浏览器，支持拖拽传输（含文件夹递归上传为单条传输任务）、内置语法高亮编辑器、键盘快捷键，以及 Web 端通过 MaidCafe 文件 API 访问 |
+| **文件管理** | 双窗格 SFTP 浏览器，支持拖拽传输（含文件夹递归上传为单条传输任务）、内置语法高亮编辑器、键盘快捷键，以及通过 MaidCafe 文件 API 访问 |
 | **系统与 Web 服务** | 管理 `systemd` 单元、`nginx` / `Caddy` 配置、`crontab` 定时任务、软件包（`apt`、`dnf` 等）与防火墙（`UFW`、`firewalld`、`nftables`、`iptables`） |
 | **数据库** | 巡检 PostgreSQL、MySQL 与 MariaDB 引擎，执行逻辑备份与恢复、快速维护以及 `pgBackRest` 管理 |
 
@@ -69,7 +69,7 @@ MaidKit 基于 Flutter 构建，汲取了 [Island](https://github.com/Solsynth/H
 
 - **[MaidCafe](https://github.com/Solsynth/MaidCafe) 守护进程与云端**：通过 SSH 一键安装仅主动外连的 Go 守护进程（或完全不监听端口的 SSH `stdio` 模式），在本地计算主机健康评分、经由 SSE 实时推送集群指标并远程执行原生主机操作，无需开放任何入站端口
 - **自动化、日志与监控**：可复用的不可变操作脚本、`cron` / `@every` 定时任务、容器日志跟踪与正则告警、镜像更新检查、本地告警阈值、配置热重载及完整审计日志
-- **浏览器终端与文件 API**：可选开启的 WebSocket 终端（支持 NAT 云端中继）与受 `os.Root` 限制的文件 API（配合 `maidkit-priv` 修改 nginx/Caddy 等特权配置），让 Web 版无需 SSH 即可完整运维
+- **浏览器终端与文件 API**：可选开启的 WebSocket 终端（支持 NAT 云端中继）与受 `os.Root` 限制的文件 API（配合 `maidkit-priv` 修改 nginx/Caddy 等特权配置），无需 SSH 即可远程运维
 - **结合 [MaidFlow](https://github.com/Solsynth/MaidFlow) 的 CI/CD 集成**：通过 GitHub Action（`Solsynth/MaidFlow@v2`）在流水线中触发守护进程操作——支持使用限定作用域的云端凭据走 `relay` 中继模式，或经由 SSH/Tailscale 隧道走 `direct` 直连模式；同时支持 Firebase（APNs/FCM）推送通知与应用内 Metoer 信息流
 
 ### 脚本片段、AI Agent 与本地 MCP
@@ -96,82 +96,35 @@ MaidKit 基于 Flutter 构建，汲取了 [Island](https://github.com/Solsynth/H
 
 #### 前置条件
 
-- 已安装 [Flutter SDK](https://flutter.dev)（Dart SDK `^3.12.2`）
-- **iOS App Store 归档**：安装 Zig `0.16.0` 以编译内置 Ghostty 终端库：
-  ```bash
-  brew install zig@0.16
-  ```
-- **Windows**：安装 [NASM](https://www.nasm.us)（`webcrypto` 原生资源所需）：
-  ```powershell
-  winget install NASM.NASM
-  ```
-- **Linux**：安装桌面构建依赖：
-  ```bash
-  sudo apt-get update -y
-  sudo apt-get install -y \
-    ninja-build \
-    libgtk-3-dev \
-    libayatana-appindicator3-dev \
-    keybinder-3.0 \
-    libnotify-dev
-  ```
+- 已安装 [Go](https://go.dev) 1.27.3 或更新版本
+- 在本仓库同级目录 `../../IUF` 检出一份 IUF（`go.mod` 中通过 `replace` 引用）
 
 #### 运行与构建
 
 ```bash
-# 安装依赖
-flutter pub get
+# 格式化、静态检查与测试
+gofmt -w .
+go vet ./...
+go test ./...
 
-# 修改路由注解或 Drift 数据库结构后生成代码
-dart run build_runner build
-
-# 格式化、代码检查与测试
-dart format lib test
-flutter analyze
-flutter test
+# 构建
+go build ./...
 
 # 调试模式运行
-flutter run
-
-# 构建发布版本
-flutter build <platform>
+go run .
 ```
-
-<details>
-<summary>平台打包说明（Linux AppImage 与 iOS IPA）</summary>
-
-**Linux AppImage**
-
-将 x64 发布包与桌面入口和运行辅助文件打包为 `MaidKit-x86_64.AppImage`：
-
-```bash
-flutter build linux
-bash buildtools/build-appimage.sh
-```
-
-**iOS App Store 归档**
-
-内置 Ghostty 终端库会在 iOS 上从源码编译，由 Apple 链接器链接并包含 `LC_ENCRYPTION_INFO_64` 加密元数据。安装 `zig@0.16` 后，构建 hook 会自动选用：
-
-```bash
-flutter clean
-flutter pub get
-flutter build ipa
-```
-
-</details>
 
 ---
 
 ## 架构
 
-功能模块扁平化组织，直接位于 `lib/<feature>/` 下：
+功能模块以扁平结构位于 `internal/` 下：
 
-- **Riverpod + `flutter_hooks`** 负责响应式状态管理
-- **`auto_route`** 负责工作区标签页内的声明式嵌套导航
-- **Drift** 负责本地 SQLite 持久化
-- **`dartssh2`** 负责 SSH 连接，MaidCafe 守护进程则通过 HTTP/SSE/WebSocket 通信
-- **`island_ui_foundation`** 提供桌面端窗口框架
+- **`internal/app`** 构建 IUI 页面并管理工作区状态
+- **`internal/vault` + `internal/store`** 负责加密 SQLite 持久化
+- **`internal/sshx`** 负责 SSH 连接，MaidCafe 守护进程则通过 HTTP/SSE/WebSocket 通信
+- **`internal/agent`** 与 **`internal/localmcp`** 实现 AI Agent 与 MCP 集成
+- **IUF + IslandUI** 提供原生窗口框架、终端插件与界面基础组件
 
 完整架构说明请参见 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)。
 
@@ -181,19 +134,15 @@ flutter build ipa
 
 | 层级 | 技术 |
 |------|------|
-| **框架** | Flutter + Material 3 |
-| **状态管理** | Riverpod + flutter_hooks |
-| **路由** | auto_route |
-| **数据库** | Drift (SQLite) |
-| **SSH** | dartssh2 |
-| **加密** | cryptography (AES-GCM, PBKDF2) |
-| **终端** | 原生端 MaidTerm（`libghostty-vt`），Web 端 `xterm3` |
-| **Tailscale** | tailscale（内置节点，macOS/Linux） |
-| **Ping** | dart_ping |
-| **Firebase** | 云消息推送（APNs/FCM）、Analytics |
-| **更新** | solsynth_express |
+| **语言** | Go |
+| **界面** | IUF + IslandUI（原生桌面） |
+| **数据库** | SQLite（`modernc.org/sqlite`） |
+| **SSH** | `golang.org/x/crypto/ssh` |
+| **加密** | AES-GCM、PBKDF2（`golang.org/x/crypto`） |
+| **终端** | IUF 终端插件 |
+| **Tailscale** | `tailscale.com` |
 | **MCP** | Model Context Protocol 客户端 + 本地服务器 |
-| **桌面端** | window_manager + island_ui_foundation |
+| **更新** | `internal/update` |
 
 ---
 

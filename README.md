@@ -21,7 +21,10 @@
 
 MaidKit is a collection of tools built by LittleSheep for acting as a "maid" to your servers. Day-to-day management is **100% SSH-based and non-intrusive**—nothing needs to be installed on your hosts. When you want fleet-wide metrics, alarms, and push notifications, the optional **MaidCafe Cloud** layer adds a lightweight, outbound-only daemon that requires zero open inbound ports.
 
-Built with Flutter and inspired by the [Island](https://github.com/Solsynth/HyperNet.Surface) project's desktop-native design, MaidKit runs across **macOS, Windows, Linux, iOS/iPadOS, Android, and the Web** (browser builds connect via MaidCafe daemons over WebSocket/HTTP—see [docs/WEB_SUPPORT.md](docs/WEB_SUPPORT.md)).
+MaidKit is a native Go desktop application built with IUF and the IslandUI
+blueprint, inspired by the [Island](https://github.com/Solsynth/HyperNet.Surface)
+project's desktop-native design. It manages SSH servers across **macOS, Windows,
+and Linux**.
 
 <p align="center">
   <img src="docs/images/dashboard.png" width="760" alt="MaidKit Dashboard">
@@ -45,7 +48,7 @@ Built with Flutter and inspired by the [Island](https://github.com/Solsynth/Hype
 ### Workspace & Terminal
 
 - **Unified Tab & Split-Pane Workspace**: Browser-style single tab bar with drag-and-drop tabs, split panes, an inline command palette launcher, and automatic workspace layout restoration on relaunch
-- **MaidTerm (`libghostty-vt`) & Web `xterm3`**: Fast native terminal rendering on desktop and mobile, with `xterm3` on the web, OSC 52 clipboard sync, keyword highlighting, cursor animation, `Ctrl+Shift` copy/paste/select-all mode, and custom color schemes
+- **Native Terminal (IUF plugin)**: Terminal rendering through IUF's terminal plugin, with OSC 52 clipboard sync, keyword highlighting, cursor animation, `Ctrl+Shift` copy/paste/select-all mode, and custom color schemes
 - **tmux Control Mode**: Automatically detects running tmux sessions on a host, lets you choose which session to attach, and supports nested splits, pane resizing, and sudo prompt autofill
 
 ### Server Management
@@ -55,7 +58,7 @@ Built with Flutter and inspired by the [Island](https://github.com/Solsynth/Hype
 | **Dashboard** | Live server cards showing status, network/SSH latency, load, memory, uptime, and MaidCafe health score; organize with groups, tags, environment variables, and pinned runtimes or watched processes |
 | **Connections** | Connect via SSH, local/remote **Serial** ports, or **MaidCafe**-only routes; supports jump hosts, per-server HTTP CONNECT / SOCKS5 proxies, local/remote port forwarding presets, and an embedded **Tailscale** node (macOS/Linux) |
 | **Activity & Processes** | Real-time CPU, memory, network, and disk charts plus a live process manager with process pinning, termination, and daemon-backed history |
-| **File Management** | Dual-pane SFTP browser with drag-and-drop transfers (including recursive folder uploads as a single task), built-in syntax-highlighted editor, keyboard shortcuts, and MaidCafe file API support on Web |
+| **File Management** | Dual-pane SFTP browser with drag-and-drop transfers (including recursive folder uploads as a single task), built-in syntax-highlighted editor, keyboard shortcuts, and MaidCafe file API support |
 | **System & Web Services** | Manage `systemd` units, `nginx` / `Caddy` configs, `crontab` jobs, packages (`apt`, `dnf`, etc.), and firewalls (`UFW`, `firewalld`, `nftables`, `iptables`) |
 | **Databases** | Inspect PostgreSQL, MySQL, and MariaDB engines, run logical backups and restores, perform quick maintenance, and manage `pgBackRest` |
 
@@ -69,7 +72,7 @@ Built with Flutter and inspired by the [Island](https://github.com/Solsynth/Hype
 
 - **[MaidCafe](https://github.com/Solsynth/MaidCafe) Daemon & Cloud**: One-flow SSH setup installs an outbound-only Go daemon (or an SSH `stdio` daemon with no listening port at all) that scores host health locally, streams fleet metrics over SSE, and runs native host operations without opening inbound ports
 - **Automation, Logs & Monitoring**: Reusable immutable action scripts, `cron` / `@every` scheduled jobs, container log tailing with regex alerts, image update checks, local alarm thresholds, hot-reloading configuration, and a full audit log
-- **Browser Terminal & File API**: Opt-in WebSocket terminal (with NAT cloud relay) and `os.Root`-confined File API (plus `maidkit-priv` for privileged nginx/Caddy configs) so Web builds work without SSH
+- **Browser Terminal & File API**: Opt-in WebSocket terminal (with NAT cloud relay) and `os.Root`-confined File API (plus `maidkit-priv` for privileged nginx/Caddy configs) for remote access without SSH
 - **CI/CD with [MaidFlow](https://github.com/Solsynth/MaidFlow)**: Trigger MaidCafe actions directly from GitHub Actions (`Solsynth/MaidFlow@v2`) using scoped cloud credentials in `relay` mode or over an SSH/Tailscale tunnel in `direct` mode, plus push notifications via Firebase (APNs/FCM) and the in-app Metoer feed
 
 ### Snippets, AI Agent & Local MCP
@@ -96,82 +99,36 @@ Prebuilt releases for desktop and mobile are available on [solsynth.dev](https:/
 
 #### Prerequisites
 
-- [Flutter SDK](https://flutter.dev) (Dart SDK `^3.12.2`)
-- **iOS App Store archives**: Install Zig `0.16.0` for the vendored Ghostty terminal library:
-  ```bash
-  brew install zig@0.16
-  ```
-- **Windows**: Install [NASM](https://www.nasm.us) (required by `webcrypto` native assets):
-  ```powershell
-  winget install NASM.NASM
-  ```
-- **Linux**: Install desktop build dependencies:
-  ```bash
-  sudo apt-get update -y
-  sudo apt-get install -y \
-    ninja-build \
-    libgtk-3-dev \
-    libayatana-appindicator3-dev \
-    keybinder-3.0 \
-    libnotify-dev
-  ```
+- [Go](https://go.dev) 1.27.3 or newer
+- A checkout of IUF at `../../IUF` beside this repository (referenced by
+  `replace` in `go.mod`)
 
 #### Run & Build
 
 ```bash
-# Install dependencies
-flutter pub get
+# Format, vet, and test
+gofmt -w .
+go vet ./...
+go test ./...
 
-# Generate routes and Drift database code (when annotations or schema change)
-dart run build_runner build
-
-# Format, analyze, and test
-dart format lib test
-flutter analyze
-flutter test
+# Build
+go build ./...
 
 # Run in debug mode
-flutter run
-
-# Build a release bundle
-flutter build <platform>
+go run .
 ```
-
-<details>
-<summary>Platform-specific packaging notes (Linux AppImage &amp; iOS IPA)</summary>
-
-**Linux AppImage**
-
-Pack the x64 release bundle with desktop entry and run helpers into `MaidKit-x86_64.AppImage`:
-
-```bash
-flutter build linux
-bash buildtools/build-appimage.sh
-```
-
-**iOS App Store Archive**
-
-The bundled Ghostty terminal library is compiled from source on iOS so it is linked by Apple's linker and includes `LC_ENCRYPTION_INFO_64`. With `zig@0.16` installed, the build hook selects it automatically:
-
-```bash
-flutter clean
-flutter pub get
-flutter build ipa
-```
-
-</details>
 
 ---
 
 ## Architecture
 
-Features are flat and live directly under `lib/<feature>/`:
+Packages live flat under `internal/`:
 
-- **Riverpod + `flutter_hooks`** for reactive state management
-- **`auto_route`** for declarative nested navigation inside workspace tabs
-- **Drift** for local SQLite persistence
-- **`dartssh2`** for SSH connections, plus HTTP/SSE/WebSocket for MaidCafe daemons
-- **`island_ui_foundation`** for the desktop window frame
+- **`internal/app`** builds IUI pages and owns workspace state
+- **`internal/vault` + `internal/store`** handle encrypted SQLite persistence
+- **`internal/sshx`** dials SSH connections, while MaidCafe daemons use HTTP/SSE/WebSocket
+- **`internal/agent`** and **`internal/localmcp`** implement the AI agent and MCP integration
+- **IUF + IslandUI** provide the native window frame, terminal plugin and UI primitives
 
 See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the full architecture guide.
 
@@ -181,19 +138,15 @@ See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the full architecture gui
 
 | Layer | Technology |
 |-------|------------|
-| **Framework** | Flutter with Material 3 |
-| **State** | Riverpod + flutter_hooks |
-| **Navigation** | auto_route |
-| **Database** | Drift (SQLite) |
-| **SSH** | dartssh2 |
-| **Encryption** | cryptography (AES-GCM, PBKDF2) |
-| **Terminal** | MaidTerm (`libghostty-vt`) on native platforms, `xterm3` on Web |
-| **Tailscale** | tailscale (embedded node, macOS/Linux) |
-| **Ping** | dart_ping |
-| **Firebase** | Cloud Messaging push (APNs/FCM), Analytics |
-| **Updates** | solsynth_express |
+| **Language** | Go |
+| **UI** | IUF + IslandUI (native desktop) |
+| **Database** | SQLite (`modernc.org/sqlite`) |
+| **SSH** | `golang.org/x/crypto/ssh` |
+| **Encryption** | AES-GCM, PBKDF2 (`golang.org/x/crypto`) |
+| **Terminal** | IUF terminal plugin |
+| **Tailscale** | `tailscale.com` |
 | **MCP** | Model Context Protocol client + local server |
-| **Desktop** | window_manager + island_ui_foundation |
+| **Updates** | `internal/update` |
 
 ---
 

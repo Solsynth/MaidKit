@@ -17,9 +17,9 @@ If you have read and understood the guidance above, feel free to fork the projec
 
 ## Project Structure
 
-MaidKit is a cross-platform Flutter application for managing servers over SSH. It provides server administration tools without requiring software to be installed on the managed servers.
+MaidKit is a cross-platform native Go application for managing servers over SSH. It provides server administration tools without requiring software to be installed on the managed servers.
 
-The project is built with Flutter and uses Riverpod for state management, auto_route for navigation, Drift for local persistence, and dartssh2 for SSH behavior. See [docs/architecture.md](docs/architecture.md) for the project architecture.
+The project is built with Go and IUF/IslandUI, uses SQLite for encrypted local persistence, the SSH protocol for server connections, and HTTP/SSE/WebSocket for MaidCafe daemons. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the project architecture.
 
 ## Commit Messages
 
@@ -41,7 +41,7 @@ Read the error message, check for updates, and review the available documentatio
 
 ## Styles of Code
 
-Before creating a pull request, make sure the code passes `flutter analyze` and the relevant tests. Fix all reported issues where possible. If a diagnostic cannot be fixed for a valid reason, suppress it only with an explicit, narrowly scoped comment.
+Before creating a pull request, make sure `gofmt -w .`, `go vet ./...`, and the relevant `go test ./...` checks pass. Fix all reported issues where possible. If a diagnostic cannot be fixed for a valid reason, suppress it only with an explicit, narrowly scoped comment.
 
 Write code comments in English so that they remain understandable to contributors across the project.
 
