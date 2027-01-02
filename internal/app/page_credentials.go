@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"maidkit/internal/model"
+	"maidkit/internal/sshx"
 
 	"src.solsynth.dev/islandui/iuf/blueprints/iui"
 	s "src.solsynth.dev/islandui/iuf/style"
@@ -23,20 +24,52 @@ type credentialForm struct {
 	publicKey       *ui.Signal[string]
 	comment         *ui.Signal[string]
 	generatedPublic *ui.Signal[string]
+	revealSecret    *ui.Signal[bool]
 	errorMsg        *ui.Signal[string]
+
+	agentKeysOpen  *ui.Signal[bool]
+	agentKeyBusy   *ui.Signal[bool]
+	agentKeyError  *ui.Signal[string]
+	agentKeyLoaded *ui.Signal[bool]
+	agentKeyList   *ui.Signal[[]sshx.AgentKey]
+
+	keyGenOpen       *ui.Signal[bool]
+	keyGenType       *ui.Signal[string]
+	keyGenBits       *ui.Signal[string]
+	keyGenComment    *ui.Signal[string]
+	keyGenPassphrase *ui.Signal[string]
+	keyGenBusy       *ui.Signal[bool]
+	keyGenError      *ui.Signal[string]
+	keyGenPrivate    *ui.Signal[string]
+	keyGenPublic     *ui.Signal[string]
 }
 
 func newCredentialForm(credential *model.Credential) *credentialForm {
 	form := &credentialForm{
-		name:            ui.NewSignal(""),
-		kind:            ui.NewSignal(string(model.CredentialPassword)),
-		password:        ui.NewSignal(""),
-		privateKey:      ui.NewSignal(""),
-		passphrase:      ui.NewSignal(""),
-		publicKey:       ui.NewSignal(""),
-		comment:         ui.NewSignal(""),
-		generatedPublic: ui.NewSignal(""),
-		errorMsg:        ui.NewSignal(""),
+		name:             ui.NewSignal(""),
+		kind:             ui.NewSignal(string(model.CredentialPassword)),
+		password:         ui.NewSignal(""),
+		privateKey:       ui.NewSignal(""),
+		passphrase:       ui.NewSignal(""),
+		publicKey:        ui.NewSignal(""),
+		comment:          ui.NewSignal(""),
+		generatedPublic:  ui.NewSignal(""),
+		revealSecret:     ui.NewSignal(false),
+		errorMsg:         ui.NewSignal(""),
+		agentKeysOpen:    ui.NewSignal(false),
+		agentKeyBusy:     ui.NewSignal(false),
+		agentKeyError:    ui.NewSignal(""),
+		agentKeyLoaded:   ui.NewSignal(false),
+		agentKeyList:     ui.NewSignalFunc[[]sshx.AgentKey](nil, nil),
+		keyGenOpen:       ui.NewSignal(false),
+		keyGenType:       ui.NewSignal("ed25519"),
+		keyGenBits:       ui.NewSignal("3072"),
+		keyGenComment:    ui.NewSignal(defaultSSHComment),
+		keyGenPassphrase: ui.NewSignal(""),
+		keyGenBusy:       ui.NewSignal(false),
+		keyGenError:      ui.NewSignal(""),
+		keyGenPrivate:    ui.NewSignal(""),
+		keyGenPublic:     ui.NewSignal(""),
 	}
 	if credential != nil {
 		form.id = credential.ID
@@ -140,7 +173,29 @@ func formatCount(n int, noun string) string {
 }
 
 func (a *App) openCredentialEditor(credential *model.Credential) {
-	a.credentialForm.Set(newCredentialForm(credential))
+	form := newCredentialForm(credential)
+	if credential != nil && a.store != nil {
+		if cred, err := a.store.DecryptCredential(a.ctx, *credential); err == nil {
+			if cred.Password != nil {
+				form.password.Set(*cred.Password)
+			}
+			if cred.PrivateKey != nil {
+				form.privateKey.Set(*cred.PrivateKey)
+			}
+			if cred.KeyPassphrase != nil {
+				form.passphrase.Set(*cred.KeyPassphrase)
+			}
+			if cred.AgentPublicKey != nil {
+				form.publicKey.Set(*cred.AgentPublicKey)
+			}
+			if cred.AgentComment != nil {
+				form.comment.Set(*cred.AgentComment)
+			}
+		} else {
+			form.errorMsg.Set("Could not read the saved secret: " + friendlyError(err))
+		}
+	}
+	a.credentialForm.Set(form)
 	a.credentialFormOpen.Set(true)
 }
 
@@ -181,17 +236,24 @@ func (a *App) credentialDialog() {
 				ui.DynamicOn(form.kind.Get, func(kind string) {
 					switch model.CredentialType(kind) {
 					case model.CredentialPrivateKey:
+						ui.Row().Style(s.Gap(8), s.Wrap(true), s.Align(s.Center)).Children(func() {
+							a.outlinedActionButton("Import key file", iui.UploadIcon, func() {
+								a.importCredentialKeyFile(form)
+							})
+							a.outlinedActionButton("Generate SSH key", iui.KeyIcon, func() {
+								a.openCredentialKeyGenerator(form)
+							})
+						})
 						iui.TextArea(form.privateKey, iui.FieldOptions{
 							Label: "Private key", Placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----",
 						}).Style(s.Of(s.Width(s.Fill), s.MinHeight(84)))
 						iui.TextField(form.passphrase, iui.FieldOptions{Label: "Key passphrase", Password: true, Placeholder: keepHint}).Style(s.Width(s.Fill))
-						ui.Row().Style(s.Gap(8), s.Wrap(true), s.Align(s.Center)).Children(func() {
-							a.outlinedActionButton("Generate Ed25519", iui.KeyIcon, func() {
-								a.generateCredentialKey(form, "ed25519", 0)
-							})
-							a.outlinedActionButton("Generate RSA 3072", iui.KeyIcon, func() {
-								a.generateCredentialKey(form, "rsa", 3072)
-							})
+						ui.Dynamic(func() {
+							key := strings.TrimSpace(form.privateKey.Get())
+							if key == "" {
+								return
+							}
+							iui.CopyButton(key, iui.CopyOptions{Label: "Copy private key"})
 						})
 						ui.DynamicOn(form.generatedPublic.Get, func(pub string) {
 							if pub == "" {
@@ -203,24 +265,68 @@ func (a *App) credentialDialog() {
 									s.Grow(1), s.MinWidth(0), s.FontSize(11), s.TextColor(iui.BaseContent),
 									s.NoWrap(true), s.Overflow(s.Clip),
 								))
-								iui.CopyButton(pub)
+								iui.CopyButton(pub, iui.CopyOptions{Label: "Copy public key"})
 							})
 						})
 					case model.CredentialAgent:
+						ui.Dynamic(func() {
+							pub := strings.TrimSpace(form.publicKey.Get())
+							comment := strings.TrimSpace(form.comment.Get())
+							summary := "No SSH-agent identity chosen yet."
+							if pub != "" {
+								summary = "Selected identity"
+								if comment != "" {
+									summary = "Selected identity: " + comment
+								}
+							}
+							ui.Text(summary).Style(s.FontSize(12.5), s.TextColor(iui.Dim))
+						})
+						ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+							iui.Button("Choose from agent", iui.ButtonOptions{
+								Kind:    iui.KindNeutral,
+								OnClick: func() { a.openCredentialAgentKeyPicker(form) },
+							})
+							ui.Dynamic(func() {
+								pub := strings.TrimSpace(form.publicKey.Get())
+								if pub != "" {
+									iui.CopyButton(pub, iui.CopyOptions{Label: "Copy agent public key"})
+								}
+							})
+						})
 						iui.TextField(form.publicKey, iui.FieldOptions{Label: "Agent public key (base64 wire blob)", Placeholder: keepHint}).Style(s.Width(s.Fill))
 						iui.TextField(form.comment, iui.FieldOptions{Label: "Agent comment"}).Style(s.Width(s.Fill))
 					default:
-						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.End)).Children(func() {
-							ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-								iui.TextField(form.password, iui.FieldOptions{Label: "Password", Password: true, Placeholder: keepHint}).Style(s.Width(s.Fill))
-							})
-							a.outlinedActionButton("Generate", iui.AutoFixHighIcon, func() {
-								pw, err := generatePassword(20, true, true, true, true)
-								if err != nil {
-									form.errorMsg.Set(err.Error())
-									return
+						ui.Dynamic(func() {
+							reveal := form.revealSecret.Get()
+							pw := form.password.Get()
+							ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.End)).Children(func() {
+								ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+									iui.TextField(form.password, iui.FieldOptions{
+										Label: "Password", Password: !reveal, Placeholder: keepHint,
+									}).Style(s.Width(s.Fill))
+								})
+								toggleLabel := "Show password"
+								toggleIcon := iui.ViewIcon
+								if reveal {
+									toggleLabel = "Hide password"
+									toggleIcon = iui.VisibilityOffIcon
 								}
-								form.password.Set(pw)
+								iui.IconButton(toggleLabel, toggleIcon, iui.ButtonOptions{
+									Kind: iui.KindQuiet, Tooltip: toggleLabel,
+									OnClick: func() { form.revealSecret.Set(!form.revealSecret.Peek()) },
+								})
+								if pw != "" {
+									iui.CopyButton(pw, iui.CopyOptions{Label: "Copy password"})
+								}
+								a.outlinedActionButton("Generate", iui.AutoFixHighIcon, func() {
+									pw, err := generatePassword(20, true, true, true, true)
+									if err != nil {
+										form.errorMsg.Set(err.Error())
+										return
+									}
+									form.password.Set(pw)
+									form.revealSecret.Set(true)
+								})
 							})
 						})
 					}
@@ -236,6 +342,8 @@ func (a *App) credentialDialog() {
 				}, "Save credential", iui.ToneNeutral, a.saveCredential, nil)
 			})
 		})
+		a.credentialKeyGeneratorDialog()
+		a.credentialAgentKeyPickerDialog()
 	})
 }
 
@@ -261,6 +369,10 @@ func (a *App) saveCredential() {
 		}
 	case model.CredentialPrivateKey:
 		if key := strings.TrimSpace(form.privateKey.Peek()); key != "" {
+			if strings.TrimSpace(form.passphrase.Peek()) == "" && privateKeyNeedsPassphrase(key) {
+				form.errorMsg.Set("This private key is passphrase-protected; enter its passphrase.")
+				return
+			}
 			c := model.NewKeyCredential(key, form.passphrase.Peek())
 			cred = &c
 		}

@@ -68,4 +68,21 @@ var (
 		Opacity:   true, Pose: true,
 		ExitDuration: 120 * time.Millisecond, ExitEase: iui.EaseIn,
 	})
+	sidebarMotion = ui.Animate(&ui.Transition{
+		Animation:    ui.Animation{Duration: 260 * time.Millisecond, Ease: iui.EaseMorph},
+		Width:        true,
+		Opacity:      true,
+		Pose:         true,
+		Position:     true,
+		ExitDuration: 190 * time.Millisecond,
+		ExitEase:     iui.EaseIn,
+	})
+	paneFloatMotion = ui.Animate(&ui.Transition{
+		Animation: ui.Animation{Duration: 260 * time.Millisecond, Ease: iui.EaseMorph},
+		Radius:    true,
+		Colors:    true,
+		Width:     true,
+		Height:    true,
+		Position:  true,
+	})
 )

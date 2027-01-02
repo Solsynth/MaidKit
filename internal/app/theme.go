@@ -1,14 +1,19 @@
 package app
 
 import (
+	"strings"
+
 	"src.solsynth.dev/islandui/iuf/blueprints/iui"
 	s "src.solsynth.dev/islandui/iuf/style"
 	"src.solsynth.dev/islandui/iuf/ui"
 )
 
 const (
-	uiFontSans = "IBM Plex Sans"
-	uiFontMono = "IBM Plex Mono"
+	// uiFontSansDefault is the interface font shipped with MaidKit. uiFontSans
+	// is updated by applyLook to the user's chosen UI font family, so every
+	// style that names it follows the preference.
+	uiFontSansDefault = "IBM Plex Sans"
+	uiFontMono        = "IBM Plex Mono"
 
 	// MaidKit desktop corner-radius scale, matching Flutter's MaidKitRadius
 	// (4/8/12/16/24) rather than Island's phone-sized 20/28.
@@ -23,11 +28,22 @@ const (
 // applyLook derives the Material 3 colours for the current seed colour and
 // appearance and copies them into IUI's token variables, then rebuilds the
 // package-level styles that read them.
+var uiFontSans = uiFontSansDefault
+
 func (a *App) applyLook() {
-	c := makeColors(a.prefs.Snapshot().SeedColor, a.dark.Peek())
+	a.markUIReady()
+	cfg := a.prefs.Snapshot()
+	c := makeColors(cfg.SeedColor, a.dark.Peek())
+
+	font := strings.TrimSpace(cfg.UIFontFamily)
+	if font == "" {
+		font = uiFontSansDefault
+	}
+	uiFontSans = font
+	a.applyLookAppearance(cfg, &c)
 	a.colors = c
 
-	iui.FontSans = uiFontSans
+	iui.FontSans = font
 	iui.FontMono = uiFontMono
 
 	iui.Base100 = c.ContainerLow
@@ -82,6 +98,7 @@ func (a *App) applyLook() {
 	iui.Online = c.Success
 
 	iui.Rebuild()
+	a.applyAppearanceRuntime(cfg)
 }
 
 // makeUITheme builds the built-in control theme (focus rings, selections,

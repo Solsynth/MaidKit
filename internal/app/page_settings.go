@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
@@ -35,6 +36,12 @@ func (a *App) settingsPage() {
 			}
 			if tab == "storage" {
 				a.refreshBiometricState()
+			}
+			if tab == "agent" {
+				a.loadPersonalityAgents()
+			}
+			if tab == "about" {
+				a.refreshUpdateInfo()
 			}
 		})
 		ui.DynamicOn(a.settingsTab.Get, func(tab string) {
@@ -103,11 +110,17 @@ func settingRow(title, description string, control func()) ui.Element {
 // iui.FieldXSmall (38 DIP) without repeating the row's title as a floating
 // label.
 func settingSelect(sig *ui.Signal[string], values []string, name func(string) string, title string, width float32, onChange func()) {
+	settingSelectDynamic(sig, func() []string { return values }, name, title, width, onChange)
+}
+
+// settingSelectDynamic is settingSelect with options computed when the menu
+// opens, so lists loaded from a service or the system stay current.
+func settingSelectDynamic(sig *ui.Signal[string], options func() []string, name func(string) string, title string, width float32, onChange func()) {
 	var sel ui.Element
 	if name != nil {
-		sel = ui.SelectNamed(sig, values, name)
+		sel = ui.SelectNamed(sig, options, name)
 	} else {
-		sel = ui.Select(sig, values)
+		sel = ui.Select(sig, options)
 	}
 	sel.Label(title)
 	sel.Style(s.Of(
@@ -298,18 +311,132 @@ func (a *App) settingsAppearance() {
 		a.selectRow(settings.KeyThemeMode, "Theme", "System follows the desktop appearance; Light and Dark pin it.",
 			[]string{"system", "light", "dark"}, []string{"System", "Light", "Dark"}),
 		a.seedColorRow(),
-		a.floatSelectRow(settings.KeyUIScale, "UI scale", "Scale text and controls from 0.75× to 2×.",
+		a.appearanceFloatRow(settings.KeyUIScale, "UI scale", "Scale the interface from 0.75× to 2×.",
 			[]string{"0.75", "0.85", "0.9", "1", "1.1", "1.25", "1.5", "1.75", "2"}, formatScale),
-		a.textRow(settings.KeyUIFontFamily, "UI font family", "Interface font; leave empty for IBM Plex Sans.", "IBM Plex Sans", false),
+		a.uiFontRow(),
 	)
 	settingsRowsPanel(iui.DashboardCustomizeIcon, "Window & surfaces", "Dashboard density, background, opacity and tray behavior.",
 		a.boolRow(settings.KeyCompactDashboard, "Compact dashboard", "Show denser server cards with less vertical padding."),
-		a.boolRow(settings.KeyBackgroundImageEnabled, "Background image", "Use a background image behind the workspace when one is set."),
-		a.boolRow(settings.KeyTransparentTerminal, "Transparent terminal background", "Let the workspace background show through the terminal."),
-		a.floatSelectRow(settings.KeyWindowOpacity, "Window opacity", "Adjust window transparency from 40% to 100%.",
+		a.backgroundImageToggleRow(),
+		a.backgroundImageActionsRow(),
+		a.transparentTerminalRow(),
+		a.appearanceFloatRow(settings.KeyWindowOpacity, "Window opacity", "Adjust window transparency from 40% to 100%.",
 			[]string{"0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1"}, formatPercent),
-		a.boolRow(settings.KeyCloseToTray, "Close to tray", "Closing the window keeps MaidKit running in the system tray."),
+		a.appearanceBoolRow(settings.KeyCloseToTray, "Close to tray", "Closing the window keeps MaidKit running in the system tray."),
 	)
+}
+
+func (a *App) appearanceBoolRow(key, title, description string) func() {
+	return func() {
+		settingRow(title, description, func() {
+			sig := a.boolSignal(key)
+			sw := ui.Switch(sig, "")
+			sw.Label(title)
+			sw.OnChange(func() { a.setAppearanceBool(key, sig.Peek()) })
+		})
+	}
+}
+
+func (a *App) appearanceFloatRow(key, title, description string, options []string, format func(string) string) func() {
+	return func() {
+		settingRow(title, description, func() {
+			sig := a.floatSignal(key)
+			settingSelect(sig, options, format, title, 150, func() {
+				a.setAppearanceFloat(key, sig.Peek())
+			})
+		})
+	}
+}
+
+func (a *App) uiFontRow() func() {
+	return func() {
+		settingRow("UI font family", "Interface font used across MaidKit. Installed system fonts apply immediately.", func() {
+			sig := a.stringSignal(settings.KeyUIFontFamily)
+			options := func() []string {
+				families := uiFontFamilyNames()
+				current := strings.TrimSpace(a.prefs.Snapshot().UIFontFamily)
+				if current == "" {
+					current = uiFontSansDefault
+				}
+				for _, name := range families {
+					if name == current {
+						return families
+					}
+				}
+				return append([]string{current}, families...)
+			}
+			settingSelectDynamic(sig, options, nil, "UI font family", 220, func() {
+				a.setAppearanceString(settings.KeyUIFontFamily, sig.Peek())
+			})
+		})
+	}
+}
+
+func (a *App) transparentTerminalRow() func() {
+	return func() {
+		ext := a.settingsExtras()
+		ui.Dynamic(func() {
+			active := ext.bgImage.Get() != nil &&
+				a.boolSignal(settings.KeyBackgroundImageEnabled).Get()
+			desc := "Let the workspace background show through the terminal."
+			if !active {
+				desc = "Choose and enable a background image to use transparent terminals."
+			}
+			settingRow("Transparent terminal background", desc, func() {
+				sig := a.boolSignal(settings.KeyTransparentTerminal)
+				sw := ui.Switch(sig, "")
+				sw.Label("Transparent terminal background")
+				if !active {
+					sw.Disabled(true)
+				}
+				sw.OnChange(func() {
+					a.setAppearanceBool(settings.KeyTransparentTerminal, sig.Peek())
+				})
+			})
+		})
+	}
+}
+
+func (a *App) backgroundImageToggleRow() func() {
+	return func() {
+		ext := a.settingsExtras()
+		ui.Dynamic(func() {
+			hasImage := ext.bgImage.Get() != nil
+			_ = a.boolSignal(settings.KeyBackgroundImageEnabled).Get()
+			desc := a.backgroundStatusText()
+			settingRow("Background image", desc, func() {
+				sig := a.boolSignal(settings.KeyBackgroundImageEnabled)
+				sw := ui.Switch(sig, "")
+				sw.Label("Background image")
+				if !hasImage {
+					sw.Disabled(true)
+				}
+				sw.OnChange(func() {
+					a.setAppearanceBool(settings.KeyBackgroundImageEnabled, sig.Peek())
+				})
+			})
+		})
+	}
+}
+
+func (a *App) backgroundImageActionsRow() func() {
+	return func() {
+		ext := a.settingsExtras()
+		ui.Dynamic(func() {
+			hasImage := ext.bgImage.Get() != nil
+			if !hasImage {
+				if info, err := os.Stat(a.backgroundImagePath()); err == nil && !info.IsDir() {
+					hasImage = true
+				}
+			}
+			settingRow("Background image file", "Pick an image for the workspace. It is copied into MaidKit's data folder.", func() {
+				a.outlinedActionButton("Choose image", iui.ImageIcon, a.chooseBackgroundImage)
+				if hasImage {
+					a.outlinedActionButton("Clear", iui.CloseIcon, a.clearBackgroundImage)
+				}
+			})
+		})
+	}
 }
 
 func (a *App) seedColorRow() func() {
@@ -359,8 +486,8 @@ func (a *App) settingsTerminal() {
 		a.boolRow(settings.KeyCursorAnimation, "Animated cursor", "Let the cursor blink and animate as the program asks."),
 		a.boolRow(settings.KeyBrandingEnvironment, "Branding environment", "Set TERM_PROGRAM=MaidKit in terminals."),
 		a.textRow(settings.KeyTerminalFontFamily, "Terminal font", "Font family for terminal text; empty uses IBM Plex Mono.", "IBM Plex Mono", false),
-		a.themeRow(settings.KeyTerminalLightTheme, "Light terminal theme", "Palette used in light windows."),
-		a.themeRow(settings.KeyTerminalDarkTheme, "Dark terminal theme", "Palette used in dark windows."),
+		a.terminalThemeRow(settings.KeyTerminalLightTheme, "Light terminal theme", "Palette used in light windows. Edit colors or pick a preset."),
+		a.terminalThemeRow(settings.KeyTerminalDarkTheme, "Dark terminal theme", "Palette used in dark windows. Edit colors or pick a preset."),
 		a.boolRow(settings.KeySelectToCopy, "Select to copy", "Copy a completed selection to the clipboard immediately."),
 		a.boolRow(settings.KeyShiftInsertPaste, "Shift+Insert paste", "Paste the clipboard on Shift+Insert."),
 		a.selectRow(settings.KeyShortcutMode, "Shortcut mode", "Plain uses the platform's usual copy/paste chords; Shifted moves them to Ctrl+Shift so plain Ctrl goes to the shell.",
@@ -396,7 +523,7 @@ func (a *App) settingsAgent() {
 			[]string{"alwaysAsk", "autoReview", "alwaysApprove"}, []string{"Always ask", "Auto review", "Always approve"}),
 		a.boolRow(settings.KeyAgentSecretRedaction, "Secret redaction", "Redact credentials and tokens from agent context."),
 		a.textRow(settings.KeyAgentPersonality, "System personality", "Extra system instructions for the agent (optional).", "Optional", false),
-		a.textRow(settings.KeyAgentPersonalityAgent, "Personality agent", "Agent identifier that hosts the personality.", "Optional", false),
+		a.personalityAgentRow(),
 		a.selectRow(settings.KeyAgentReasoning, "Reasoning effort", "Default reasoning effort for supported models.",
 			[]string{"modelDefault", "low", "medium", "high"}, []string{"Model default", "Low", "Medium", "High"}),
 	)
@@ -502,14 +629,5 @@ func (a *App) settingsAbout() {
 			)
 		})
 	})
-	settingsRowsPanel(iui.SyncIcon, "Updates", "Update check preferences.",
-		a.boolRow(settings.KeyUpdateChecksEnabled, "Check for updates", "Look for new releases when the app starts."),
-		a.selectRow(settings.KeyUpdateChannel, "Update channel", "Which release channel to follow.",
-			[]string{"stable", "beta", "nightly"}, []string{"Stable", "Beta", "Nightly"}),
-		func() {
-			settingRow("Check now", "Query the distribution feed for a newer release.", func() {
-				a.outlinedActionButton("Check for updates", iui.SyncIcon, a.checkForUpdates)
-			})
-		},
-	)
+	a.updateSettingsPanel()
 }

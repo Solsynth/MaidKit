@@ -52,8 +52,10 @@ func (r Release) ArtifactFor(platform, architecture string) *Artifact {
 
 // Channel is one release channel the product offers.
 type Channel struct {
-	Name  string
-	Label string
+	ID     string
+	Name   string
+	Label  string
+	Latest *Release
 }
 
 // Service queries one distribution product.
@@ -167,7 +169,14 @@ func (s *Service) FetchChannels(ctx context.Context) ([]Channel, error) {
 		if label == "" {
 			label = name
 		}
-		out = append(out, Channel{Name: name, Label: label})
+		ch := Channel{ID: stringField(obj, "id"), Name: name, Label: label}
+		if latest, ok := obj["latest"].(map[string]any); ok {
+			rel := parseRelease(latest)
+			if rel.Version != "" || rel.TagName != "" {
+				ch.Latest = &rel
+			}
+		}
+		out = append(out, ch)
 	}
 	return out, nil
 }

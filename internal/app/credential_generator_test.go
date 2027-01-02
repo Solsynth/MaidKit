@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"golang.org/x/crypto/ssh"
+
+	"maidkit/internal/model"
 )
 
 func TestGeneratePasswordClasses(t *testing.T) {
@@ -40,6 +42,15 @@ func TestGeneratePasswordClasses(t *testing.T) {
 	}
 	if _, err := generatePassword(8, false, false, false, false); err == nil {
 		t.Fatal("empty classes should fail")
+	}
+}
+
+func TestGenerateSSHKeyPairRejectsUnsupportedRSABits(t *testing.T) {
+	if _, _, err := generateSSHKeyPair("rsa", 1024, "", ""); err == nil {
+		t.Fatal("1024-bit RSA should be rejected")
+	}
+	if _, _, err := generateSSHKeyPair("dsa", 0, "", ""); err == nil {
+		t.Fatal("unsupported key type should fail")
 	}
 }
 
@@ -109,16 +120,37 @@ func TestCredentialDialogGenerators(t *testing.T) {
 	if form == nil || len(form.password.Peek()) != 20 {
 		t.Fatalf("generated password form=%+v", form)
 	}
+	if !form.revealSecret.Peek() {
+		t.Fatal("generated password should be revealed")
+	}
 	form.name.Set("generated-key")
 	form.kind.Set("privateKey")
 	tt.Frame()
-	waitFor(t, tt, func() bool { return tt.HasText("Generate Ed25519") }, "key generate button")
-	if err := tt.Click("Generate Ed25519"); err != nil {
+	waitFor(t, tt, func() bool { return tt.HasText("Generate SSH key") }, "key generate button")
+	if err := tt.Click("Generate SSH key"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !form.keyGenOpen.Peek() {
+		t.Fatal("key generator dialog did not open")
+	}
+	if err := tt.Click("Generate key"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, func() bool { return form.keyGenPublic.Peek() != "" && !form.keyGenBusy.Peek() }, "key generation")
+	tt.Frame()
+	if !strings.HasPrefix(form.keyGenPublic.Peek(), "ssh-ed25519 ") || !strings.HasSuffix(form.keyGenPublic.Peek(), " maidkit") {
+		t.Fatalf("generated public key = %q", form.keyGenPublic.Peek())
+	}
+	if err := tt.Click("Use key"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	if !strings.Contains(form.privateKey.Peek(), "BEGIN OPENSSH PRIVATE KEY") || form.generatedPublic.Peek() == "" {
-		t.Fatalf("key not generated: %q pub=%q", form.privateKey.Peek(), form.generatedPublic.Peek())
+		t.Fatalf("key not inserted: %q pub=%q", form.privateKey.Peek(), form.generatedPublic.Peek())
+	}
+	if form.keyGenOpen.Peek() {
+		t.Fatal("generator dialog should close after use")
 	}
 	if err := tt.Click("Save credential"); err != nil {
 		t.Fatal(err)
@@ -129,9 +161,56 @@ func TestCredentialDialogGenerators(t *testing.T) {
 	for _, c := range creds {
 		if c.Name == "generated-key" {
 			found = true
+			if c.Type != model.CredentialPrivateKey {
+				t.Fatalf("saved credential type = %q", c.Type)
+			}
+			decrypted, err := application.store.DecryptCredential(application.ctx, c)
+			if err != nil || decrypted.PrivateKey == nil || !strings.Contains(*decrypted.PrivateKey, "BEGIN OPENSSH PRIVATE KEY") {
+				t.Fatalf("decrypted credential = %+v err=%v", decrypted, err)
+			}
 		}
 	}
 	if !found {
 		t.Fatalf("saved credentials = %+v", creds)
 	}
+	noUntracked(t, tt)
+}
+
+func TestCredentialKeyGeneratorRSAParity(t *testing.T) {
+	application, tt := unlockedApp(t)
+	application.openAuxPage("credentials")
+	tt.Frame()
+	application.openCredentialEditor(nil)
+	tt.Frame()
+	form := application.credentialForm.Peek()
+	form.kind.Set("privateKey")
+	tt.Frame()
+	if err := tt.Click("Generate SSH key"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	form.keyGenType.Set("rsa")
+	form.keyGenBits.Set("2048")
+	form.keyGenComment.Set("ops key")
+	tt.Frame()
+	if err := tt.Click("Generate key"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, func() bool { return form.keyGenPublic.Peek() != "" && !form.keyGenBusy.Peek() }, "rsa key generation")
+	tt.Frame()
+	pub := form.keyGenPublic.Peek()
+	if !strings.HasPrefix(pub, "ssh-rsa ") || !strings.HasSuffix(pub, " ops key") {
+		t.Fatalf("rsa public key = %q", pub)
+	}
+	if !tt.HasText(pub) {
+		t.Fatalf("public key not shown: %q", tt.Texts())
+	}
+	if err := tt.Click("Use key"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !strings.HasPrefix(form.generatedPublic.Peek(), "ssh-rsa ") {
+		t.Fatalf("inserted public = %q", form.generatedPublic.Peek())
+	}
+	noUntracked(t, tt)
 }

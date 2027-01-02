@@ -56,6 +56,38 @@ func TestReleaseNoUsableRelease(t *testing.T) {
 	}
 }
 
+func TestChannelsParseLatestOnce(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{
+			"id": "channel-1", "name": "rolling", "display_name": "Rolling",
+			"latest": map[string]any{
+				"version": "v2.0.0", "tag_name": "v2.0.0",
+				"artifacts": []any{
+					map[string]any{"platform": "linux", "architecture": "amd64", "download_url": "https://dist.example/daemon.tar"},
+				},
+			},
+		}}})
+	}))
+	defer srv.Close()
+	channels, err := NewService(srv.URL, "product-id", "").FetchChannels(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(channels) != 1 {
+		t.Fatalf("channels = %+v", channels)
+	}
+	ch := channels[0]
+	if ch.ID != "channel-1" || ch.Name != "rolling" || ch.Label != "Rolling" {
+		t.Fatalf("channel = %+v", ch)
+	}
+	if ch.Latest == nil {
+		t.Fatal("channel latest missing")
+	}
+	if art := ch.Latest.ArtifactFor("linux", "amd64"); art == nil || art.DownloadURL != "https://dist.example/daemon.tar" {
+		t.Fatalf("latest artifact = %+v", art)
+	}
+}
+
 func TestReleaseListingURL(t *testing.T) {
 	svc := NewService("https://distribution.example/api/", "product-id", "stable")
 	got := svc.ReleaseListURL("macos", "arm64")

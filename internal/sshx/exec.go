@@ -54,3 +54,13 @@ func (c *Conn) RunWithStdin(ctx context.Context, command, stdin string) (string,
 	}
 	return stdout.String(), nil
 }
+
+// RunInDir executes command with the shell's working directory set to dir
+// (`cd dir && command`), quoting dir safely.
+func RunInDir(ctx context.Context, c *Conn, dir, command string) (string, error) {
+	if dir == "" {
+		return c.Run(ctx, command)
+	}
+	quoted := "'" + strings.ReplaceAll(dir, "'", `'\''`) + "'"
+	return c.Run(ctx, "cd "+quoted+" && "+command)
+}

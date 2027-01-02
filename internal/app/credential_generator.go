@@ -94,19 +94,6 @@ func randomInt(n int) (int, error) {
 	}
 }
 
-// generateCredentialKey fills the credential dialog with a fresh SSH key pair
-// and shows the installable public key.
-func (a *App) generateCredentialKey(form *credentialForm, kind string, bits int) {
-	form.errorMsg.Set("")
-	priv, pub, err := generateSSHKeyPair(kind, bits, form.passphrase.Peek(), form.name.Peek())
-	if err != nil {
-		form.errorMsg.Set(err.Error())
-		return
-	}
-	form.privateKey.Set(priv)
-	form.generatedPublic.Set(pub)
-}
-
 // generateSSHKeyPair generates an ed25519 or rsa OpenSSH key pair. An optional
 // passphrase encrypts the private key with OpenSSH's bcrypt KDF.
 func generateSSHKeyPair(keyType string, rsaBits int, passphrase, comment string) (privatePEM, publicKey string, err error) {
@@ -130,7 +117,9 @@ func generateSSHKeyPair(keyType string, rsaBits int, passphrase, comment string)
 		if rsaBits == 0 {
 			rsaBits = 3072
 		}
-		if rsaBits < 2048 || rsaBits > 4096 {
+		switch rsaBits {
+		case 2048, 3072, 4096:
+		default:
 			return "", "", fmt.Errorf("unsupported RSA key size %d", rsaBits)
 		}
 		priv, err := rsa.GenerateKey(rand.Reader, rsaBits)

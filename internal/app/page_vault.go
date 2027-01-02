@@ -1,10 +1,12 @@
 package app
 
 import (
+	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"maidkit/internal/cloud"
 	"maidkit/internal/vault"
 
 	"src.solsynth.dev/islandui/iuf/blueprints/iui"
@@ -59,6 +61,12 @@ func (a *App) currentVaultPanel() {
 						a.changePassOpen.Set(true)
 					},
 				})
+				iui.Button("Rename vault", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: func() {
+					a.vaultUI.openRename(a.vaultPath)
+				}})
+				iui.Button("Move vault…", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: func() {
+					a.moveVaultDialog()
+				}})
 				iui.Button("Export backup", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: a.openBackupExport})
 				iui.Button("Import backup", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: a.importBackup})
 				iui.Button("Lock vault", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: a.Lock})
@@ -84,7 +92,14 @@ func (a *App) vaultToolsPanel() {
 					a.createVaultOpen.Set(true)
 				},
 			})
+			iui.Button("New vault in folder…", iui.ButtonOptions{Kind: iui.KindNeutral, OnClick: func() {
+				a.vaultUI.openCreateExternal()
+			}})
 			iui.Button("Import vault file…", iui.ButtonOptions{Kind: iui.KindNeutral, OnClick: a.importVaultFile})
+			iui.Button("Import into new vault…", iui.ButtonOptions{Kind: iui.KindNeutral, OnClick: a.importConnectionsIntoNewVault})
+			iui.Button("Download cloud vault…", iui.ButtonOptions{Kind: iui.KindNeutral, OnClick: func() {
+				a.vaultUI.openCloudDownload()
+			}})
 		})
 		ui.Text("Importing a vault copies it into MaidKit's vault folder, so the original file stays untouched.").Style(
 			s.FontSize(iui.FontLabelSize), s.TextColor(iui.Faint), s.MarginTop(10),
@@ -101,6 +116,7 @@ func (a *App) vaultListPanel() {
 			// Subscribe to settings and vault state changes.
 			_ = a.settingsVersion.Get()
 			_ = a.vaultLabel.Get()
+			bindings := a.vaultUI.bindings.Get()
 			current := a.vaultPath
 			entries := a.knownVaults()
 			if len(entries) == 0 {
@@ -110,46 +126,90 @@ func (a *App) vaultListPanel() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 				for _, entry := range entries {
 					vaultPath := entry.path
-					row := ui.Row().Style(s.Of(
+					cfg := bindings[vaultPath]
+					row := ui.Column().Style(s.Of(
 						listRowMotion, s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0)),
-						s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Padding(10, 12),
+						s.Width(s.Fill), s.Gap(8), s.Padding(10, 12),
 						s.Radius(iui.RadiusMark), s.Background(iui.Raised),
 						s.BorderWidth(1), s.BorderColor(iui.LineSoft),
 						s.Hover(s.Background(iui.RaisedHover)),
 					))
 					row.Children(func() {
-						ui.Box().Style(s.Of(
-							s.Width(32), s.Height(32), s.Radius(iui.RadiusMark),
-							s.Background(iui.PrimarySoft), s.Align(s.Center), s.Justify(s.Center),
-						)).Children(func() {
-							iui.LockIcon.Element(16).Style(s.TextColor(iui.Primary))
-						})
-						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-							ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-								ui.Text(entry.label).Style(
-									s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent),
+						ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
+							ui.Box().Style(s.Of(
+								s.Width(32), s.Height(32), s.Radius(iui.RadiusMark),
+								s.Background(iui.PrimarySoft), s.Align(s.Center), s.Justify(s.Center),
+							)).Children(func() {
+								iui.LockIcon.Element(16).Style(s.TextColor(iui.Primary))
+							})
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+								ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+									ui.Text(entry.label).Style(
+										s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent),
+										s.NoWrap(true), s.Overflow(s.Clip),
+									)
+									if vault.SamePath(vaultPath, current) {
+										iui.Chip("current")
+									}
+									if a.files.PersistedPath(vaultPath) == vaultPath {
+										iui.Chip("external")
+									}
+								})
+								ui.Text(vaultPath).Style(
+									iui.MonoStyle, s.FontSize(10.5), s.TextColor(iui.Faint),
 									s.NoWrap(true), s.Overflow(s.Clip),
 								)
-								if vaultPath == current {
-									iui.Chip("current")
-								}
+								ui.Text(vaultSyncSummary(cfg)).Style(s.FontSize(11), s.TextColor(iui.Dim))
 							})
-							ui.Text(entry.path).Style(
-								iui.MonoStyle, s.FontSize(10.5), s.TextColor(iui.Faint),
-								s.NoWrap(true), s.Overflow(s.Clip),
-							)
+							if !vault.SamePath(vaultPath, current) {
+								iui.Button("Open", iui.ButtonOptions{
+									Kind: iui.KindNeutral, Size: iui.SizeXSmall,
+									OnClick: func() { a.openVaultFromList(vaultPath) },
+								})
+							}
+							iui.IconButton("Rename "+entry.label, iui.EditIcon, iui.ButtonOptions{
+								Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+								OnClick: func() { a.vaultUI.openRename(vaultPath) },
+							})
+							iui.IconButton("Move "+entry.label, iui.FolderIcon, iui.ButtonOptions{
+								Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+								OnClick: func() { a.moveVaultPathDialog(vaultPath, entry.label) },
+							})
+							iui.IconButton("Cloud bind "+entry.label, iui.CloudSyncIcon, iui.ButtonOptions{
+								Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+								OnClick: func() { a.openBindVaultDialog(vaultPath, entry.label) },
+							})
+							if !vault.SamePath(vaultPath, current) {
+								iui.IconButton("Delete "+entry.label, iui.DeleteIcon, iui.ButtonOptions{
+									Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+									OnClick: func() { a.vaultUI.requestDelete(vaultPath) },
+								})
+							}
 						})
-						if vaultPath != current {
-							iui.Button("Open", iui.ButtonOptions{
-								Kind: iui.KindNeutral, Size: iui.SizeXSmall,
-								OnClick: func() { a.openVaultFromList(vaultPath) },
-							})
-						}
 					})
 				}
 			})
 		})
 	})
+}
+
+func vaultSyncSummary(cfg *cloud.CloudSyncConfig) string {
+	if cfg == nil {
+		return "Cloud sync not bound"
+	}
+	ws := cfg.WorkspaceName
+	if ws == "" {
+		ws = cfg.WorkspaceID
+	}
+	last := "never synced"
+	if cfg.LastSyncedAt != nil {
+		last = "last synced " + cfg.LastSyncedAt.Local().Format("2006-01-02 15:04")
+	}
+	state := ""
+	if cfg.PendingDownload {
+		state = " · pending download"
+	}
+	return fmt.Sprintf("Cloud sync: %s · %s%s", ws, last, state)
 }
 
 type vaultEntry struct {
@@ -185,7 +245,10 @@ func (a *App) knownVaults() []vaultEntry {
 		}
 	}
 	if a.vaultPath != "" {
-		add(a.vaultPath)
+		// A pending cloud download has no file yet, but the vault is selected.
+		if a.vaultUI != nil && a.vaultUI.pendingCloud.Peek() || a.fileExists(a.vaultPath) {
+			add(a.vaultPath)
+		}
 	}
 	sort.SliceStable(entries, func(i, j int) bool {
 		if entries[i].path == a.vaultPath {

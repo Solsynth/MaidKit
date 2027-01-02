@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"maidkit/internal/cloud"
 
@@ -91,15 +92,26 @@ func (a *App) notificationsDialog() {
 			}
 			ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Align(s.Center)).Children(func() {
+					if unread := c.unread.Get(); unread > 0 {
+						iui.Chip(fmt.Sprintf("%d unread", unread))
+					}
 					iui.Button("Refresh notifications", iui.ButtonOptions{
 						Kind: iui.KindQuiet, Size: iui.SizeSmall,
-						OnClick: c.loadNotifications,
+						Disabled: c.notifBusy.Get(),
+						OnClick:  c.loadNotifications,
 					})
 					iui.Button("Mark all read", iui.ButtonOptions{
 						Kind: iui.KindQuiet, Size: iui.SizeSmall,
-						OnClick: c.markAllNotificationsRead,
+						Disabled: c.notifMarking.Get(),
+						OnClick:  c.markAllNotificationsRead,
 					})
 				})
+				if c.notifMarking.Get() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						a.appSpinner(14)
+						ui.Text("Marking all notifications read…").Style(s.FontSize(12), s.TextColor(iui.Dim))
+					})
+				}
 				if msg := c.notifError.Get(); msg != "" {
 					iui.Note(iui.ToneDanger, msg)
 					iui.Button("Retry notifications", iui.ButtonOptions{
@@ -108,7 +120,10 @@ func (a *App) notificationsDialog() {
 					})
 				}
 				if c.notifBusy.Get() && len(c.notifications.Get()) == 0 {
-					ui.Text("Loading notifications…").Style(s.FontSize(13), s.TextColor(iui.Dim))
+					ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center), s.Justify(s.Center), s.Padding(24)).Children(func() {
+						a.appSpinner(20)
+						ui.Text("Loading notifications…").Style(s.FontSize(13), s.TextColor(iui.Dim))
+					})
 					return
 				}
 				items := c.notifications.Get()
@@ -130,8 +145,59 @@ func (a *App) notificationsDialog() {
 	})
 }
 
+// notificationTopicIcon picks an icon for a Metoer notification topic,
+// mirroring the Flutter feed's topic-based icons.
+func notificationTopicIcon(topic string) iui.Icon {
+	t := strings.ToLower(topic)
+	switch {
+	case strings.Contains(t, "alarm"):
+		return iui.WarningIcon
+	case strings.Contains(t, "disconnect"):
+		return iui.CloudOffIcon
+	case strings.Contains(t, "reconnect"):
+		return iui.CloudDoneIcon
+	case strings.Contains(t, "fail"), strings.Contains(t, "error"):
+		return iui.ErrorIcon
+	case strings.Contains(t, "success"), strings.Contains(t, "completed"):
+		return iui.CheckCircleIcon
+	case strings.Contains(t, "request"):
+		return iui.UserIcon
+	case strings.Contains(t, "test"):
+		return iui.BugReportIcon
+	case strings.Contains(t, "container"):
+		return iui.DnsIcon
+	case strings.Contains(t, "job"), strings.Contains(t, "cron"):
+		return iui.ScheduleIcon
+	case strings.Contains(t, "webhook"):
+		return iui.BoltIcon
+	default:
+		return iui.NotificationsIcon
+	}
+}
+
+// humanizeNotificationTopic turns daemon.alarm.disk_used_percent into
+// Daemon Alarm Disk Used Percent for notifications without a title.
+func humanizeNotificationTopic(topic string) string {
+	fields := strings.FieldsFunc(topic, func(r rune) bool {
+		return r == '.' || r == '_' || r == '-'
+	})
+	if len(fields) == 0 {
+		return "Notification"
+	}
+	for i, word := range fields {
+		runes := []rune(word)
+		if len(runes) == 0 {
+			continue
+		}
+		runes[0] = unicode.ToUpper(runes[0])
+		fields[i] = string(runes)
+	}
+	return strings.Join(fields, " ")
+}
+
 func (a *App) notificationRow(n cloud.Notification) {
 	url := validNotificationActionURL(n.Meta)
+	unread := n.ViewedAt == nil
 	row := ui.ButtonBase().Label(n.Title)
 	row.Style(s.Of(
 		pageMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
@@ -141,38 +207,74 @@ func (a *App) notificationRow(n cloud.Notification) {
 		s.TextColor(iui.BaseContent),
 	))
 	if url != "" {
-		row.OnClick(func() { a.openExternalURL(url) })
+		row.OnClick(func() {
+			a.openExternalURL(url)
+			a.cloud.loadNotifications()
+		})
 	}
 	row.Children(func() {
-		head := ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true))
+		title := strings.TrimSpace(n.Title)
+		humanized := humanizeNotificationTopic(n.Topic)
+		if title == "" {
+			title = humanized
+		}
+		head := ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start), s.Wrap(true))
 		head.Children(func() {
-			if n.ViewedAt == nil {
+			iconBox := ui.Box().Style(s.Of(
+				s.Width(30), s.Height(30), s.Radius(iui.RadiusControl),
+				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			))
+			if unread {
+				iconBox.Style(s.Background(iui.PrimarySoft))
+			} else {
+				iconBox.Style(s.Background(iui.Base200))
+			}
+			iconBox.Label(humanized)
+			iconBox.Children(func() {
+				icon := notificationTopicIcon(n.Topic)
+				if unread {
+					icon.Element(16).Style(s.TextColor(iui.Primary))
+				} else {
+					icon.Element(16).Style(s.TextColor(iui.Dim))
+				}
+			})
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+					text := ui.Text(title).Style(s.Of(
+						s.FontSize(13), s.TextColor(iui.BaseContent),
+						s.Grow(1), s.MinWidth(0),
+					))
+					if unread {
+						text.Style(s.FontWeight(s.Semibold))
+					}
+					if !n.CreatedAt.IsZero() {
+						timeText := ui.Text(relativeTime(n.CreatedAt, a.now())).Style(
+							s.FontSize(11), s.TextColor(iui.Faint), s.NoShrink(true),
+						)
+						timeText.Tooltip(n.CreatedAt.Local().Format("2006-01-02 15:04"))
+					}
+				})
+				if strings.TrimSpace(n.Title) != "" {
+					ui.Text(humanized).Style(s.FontSize(11), s.TextColor(iui.Faint))
+				}
+				if sub := strings.TrimSpace(n.Subtitle); sub != "" {
+					ui.Text(sub).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent))
+				}
+				if body := strings.TrimSpace(n.Content); body != "" {
+					ui.Text(body).Style(s.FontSize(12), s.TextColor(iui.Dim), s.LineHeight(1.5))
+				}
+				if url != "" {
+					ui.Text("Open link").Style(s.FontSize(11), s.TextColor(iui.Primary))
+				}
+			})
+			if unread {
 				dot := ui.Box().Style(s.Of(
 					s.Width(8), s.Height(8), s.Radius(iui.RadiusCapsule),
 					s.Background(iui.Primary), s.NoShrink(true),
 				))
 				dot.Label("Unread")
-			}
-			title := n.Title
-			if strings.TrimSpace(title) == "" {
-				title = "Notification"
-			}
-			ui.Text(title).Style(s.Of(
-				s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent),
-				s.Grow(1), s.MinWidth(0),
-			))
-			if !n.CreatedAt.IsZero() {
-				ui.Text(relativeTime(n.CreatedAt, a.now())).Style(s.FontSize(11), s.TextColor(iui.Faint), s.NoShrink(true))
+				dot.Style(s.MarginTop(6))
 			}
 		})
-		if n.Subtitle != "" {
-			ui.Text(n.Subtitle).Style(s.FontSize(12), s.TextColor(iui.Dim))
-		}
-		if n.Content != "" {
-			ui.Text(n.Content).Style(s.FontSize(12), s.TextColor(iui.Dim), s.LineHeight(1.5))
-		}
-		if url != "" {
-			ui.Text("Open link").Style(s.FontSize(11), s.TextColor(iui.Primary))
-		}
 	})
 }
