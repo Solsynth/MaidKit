@@ -33,6 +33,9 @@ func (a *App) settingsPage() {
 			if tab == "tailscale" && a.tailscale != nil {
 				a.tailscale.refreshStatus()
 			}
+			if tab == "storage" {
+				a.refreshBiometricState()
+			}
 		})
 		ui.DynamicOn(a.settingsTab.Get, func(tab string) {
 			ui.Column().Style(s.Of(
@@ -401,31 +404,88 @@ func (a *App) settingsAgent() {
 }
 
 func (a *App) settingsStorage() {
-	settingsPanel(iui.LockIcon, "Vault and backups", "The vault file is the unit of backup and sync. Backups are encrypted with their own passphrase.", func() {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-			ui.Text("Data directory").Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(iui.BaseContent))
-			ui.Text(a.opts.DataDir).Style(iui.MonoStyle, s.FontSize(10.5), s.TextColor(iui.Faint))
-			ui.Row().Style(s.Gap(8), s.Wrap(true), s.Align(s.Center)).Children(func() {
-				iui.Button("Manage vaults", iui.ButtonOptions{Kind: iui.KindNeutral, OnClick: func() { a.page.Set("vault") }})
-				iui.Button("Lock", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: a.Lock})
-				iui.Button("Change password", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: func() {
+	settingsRowsPanel(iui.LockIcon, "Security", "Biometric unlock and vault password.",
+		func() {
+			ui.Dynamic(func() {
+				avail := a.biometricAvailable.Get()
+				kindLabel := biometricUnlockLabel(a.biometricKind.Get())
+				enabled := a.biometricEnabled.Get()
+				desc := "Use " + kindLabel + " or your device prompt to unlock the vault."
+				if !avail {
+					desc = "Biometric authentication is not available on this device."
+				}
+				swSig := ui.NewSignal(enabled)
+				settingRow("Biometric unlock", desc, func() {
+					sw := ui.Switch(swSig, "")
+					sw.Label("Biometric unlock")
+					if !avail {
+						sw.Disabled(true)
+						return
+					}
+					sw.OnChange(func() {
+						if swSig.Peek() {
+							a.EnableBiometricUnlock()
+						} else {
+							a.DisableBiometricUnlock()
+						}
+					})
+				})
+			})
+		},
+		func() {
+			settingRow("Change vault password", "Future cloud sync archives will be encrypted with the new password.", func() {
+				a.outlinedActionButton("Change password", iui.PasswordIcon, func() {
 					a.changePassError.Set("")
 					a.changePassNew.Set("")
 					a.changePassConfirm.Set("")
 					a.changePassOpen.Set(true)
-				}})
-				iui.Button("Export backup", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: a.openBackupExport})
-				iui.Button("Import backup", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: a.importBackup})
+				})
 			})
-		})
-	})
-	settingsPanel(iui.SwapHorizIcon, "Connections", "Portable lists for moving servers between tools or teammates.", func() {
-		ui.Row().Style(s.Gap(8), s.Wrap(true), s.Align(s.Center)).Children(func() {
-			iui.Button("Import connections", iui.ButtonOptions{Kind: iui.KindNeutral, OnClick: a.importConnections})
-			iui.Button("Export connections", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: a.openExportDialog})
-			iui.Button("Import vault file", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: a.importVaultFile})
-		})
-	})
+		},
+	)
+	settingsRowsPanel(iui.FolderIcon, "Vaults", "Manage encrypted vault files and portable backups.",
+		func() {
+			ui.DynamicOn(a.vaultLabel.Get, func(label string) {
+				if label == "" {
+					label = "Current vault"
+				}
+				settingRow(label, a.vaultPath, func() {
+					iui.Button("Manage vaults", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: func() { a.openAuxPage("vault") }})
+					iui.Button("Lock", iui.ButtonOptions{Kind: iui.KindNeutral, OnClick: a.Lock})
+				})
+			})
+		},
+		func() {
+			settingRow("Encrypted backup", "Export or restore your vault with a separate backup passphrase.", func() {
+				a.outlinedActionButton("Export", iui.DownloadIcon, a.openBackupExport)
+				a.outlinedActionButton("Import", iui.UploadIcon, a.importBackup)
+			})
+		},
+		func() {
+			settingRow("Vault files", "Create a new vault or open an existing .maidkit file.", func() {
+				a.outlinedActionButton("Open file", iui.FolderIcon, a.importVaultFile)
+				a.outlinedActionButton("New vault", iui.AddIcon, func() {
+					a.createVaultName.Set("New Vault")
+					a.createVaultPass.Set("")
+					a.createVaultConfirm.Set("")
+					a.createVaultError.Set("")
+					a.createVaultOpen.Set(true)
+				})
+			})
+		},
+	)
+	settingsRowsPanel(iui.DnsIcon, "Server connections", "Portable lists for moving servers between tools or teammates.",
+		func() {
+			settingRow("Export connections", "Save server connections as JSON or CSV. Secrets are omitted by default.", func() {
+				a.outlinedActionButton("Export", iui.DownloadIcon, a.openExportDialog)
+			})
+		},
+		func() {
+			settingRow("Import connections", "Restore from MaidKit exports or OpenSSH, FinalShell, XShell, SecureCRT, MobaXterm, or PuTTY.", func() {
+				a.outlinedActionButton("Import", iui.UploadIcon, a.importConnections)
+			})
+		},
+	)
 	a.cloudSyncCard()
 }
 

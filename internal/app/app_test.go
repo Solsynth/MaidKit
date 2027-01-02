@@ -179,3 +179,32 @@ func TestAddServerThroughDialog(t *testing.T) {
 		t.Fatalf("unlock failed: %q", tt.Texts())
 	}
 }
+
+func TestUnlockGateLayoutAndVaultSelector(t *testing.T) {
+	store := newMemSettings()
+	application := New(Options{DataDir: t.TempDir(), Store: store})
+	if err := application.createVault("LittleSheep", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	application.Lock()
+
+	tt := ui.NewTester(application.View, 1280, 800)
+	tt.Frame()
+
+	for _, want := range []string{
+		"MaidKit",
+		"Unlock MaidKit",
+		"Enter your vault password to access saved SSH credentials.",
+		"Vault file",
+		"LittleSheep",
+		"Vault password",
+		"Unlock",
+		"Open another vault file",
+		"Build " + CurrentVersion,
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("unlock gate missing %q; got %q", want, tt.Texts())
+		}
+	}
+	noUntracked(t, tt)
+}

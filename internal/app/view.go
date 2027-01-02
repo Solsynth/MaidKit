@@ -1,6 +1,8 @@
 package app
 
 import (
+	"maidkit/assets"
+
 	"src.solsynth.dev/islandui/iuf/blueprints/iui"
 	s "src.solsynth.dev/islandui/iuf/style"
 	"src.solsynth.dev/islandui/iuf/ui"
@@ -230,8 +232,6 @@ func (a *App) sessionActionsDialog() {
 		items := []iui.GroupedListItem{
 			{Icon: iui.AddIcon, Title: "Add server", OnClick: closeThen(func() { a.openServerEditor(nil) })},
 			{Icon: iui.TerminalIcon, Title: "Local shell", OnClick: closeThen(a.openLocalTerminal)},
-			{Icon: iui.UploadIcon, Title: "Import connections", OnClick: closeThen(a.importConnections)},
-			{Icon: iui.DownloadIcon, Title: "Export connections", OnClick: closeThen(a.openExportDialog)},
 			{Icon: iui.SmartToyIcon, Title: "Agent chat", OnClick: closeThen(a.openAgentTab)},
 			{Icon: iui.MenuBookIcon, Title: "Snippets", OnClick: closeThen(func() { a.openAuxPage("snippets") })},
 			{Icon: iui.KeyIcon, Title: "Credentials", OnClick: closeThen(func() { a.openAuxPage("credentials") })},
@@ -268,65 +268,216 @@ func (a *App) appSpinner(size float32) ui.Element {
 	})
 }
 
-// gate is the locked vault screen: create a vault or unlock the open one.
+// gate is the locked vault screen, matching the classic MaidKit gate layout:
+// the window title bar above an unboxed centered icon, title, subtitle, vault
+// picker, password field, stacked pill buttons, and the build version footer.
 func (a *App) gate() {
 	p := a.colors
 	ui.Column().Style(s.Of(
 		pageMotion, s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)),
-		s.Width(s.Fill), s.Height(s.Fill), s.Background(p.ContainerLow),
-		s.TextColor(p.OnSurface), s.Font(uiFontSans),
-		s.Align(s.Center), s.Justify(s.Center), s.Padding(24),
+		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
+		s.Background(p.ContainerLow), s.TextColor(p.OnSurface), s.Font(uiFontSans),
 	)).Children(func() {
+		a.titleBar()
+		// Main centered region.
 		ui.Column().Style(s.Of(
-			cardEnterMotion, s.Enter(s.Opacity(0), s.Y(12), s.Scale(0.97)), s.Exit(s.Opacity(0), s.Scale(0.98)),
-			s.Width(420), s.MaxWidth(s.Fill), s.Gap(16), s.Padding(28),
-			s.Radius(radiusLg), s.Background(p.Container),
-			s.BorderWidth(1), s.BorderColor(p.OutlineVariant.Alpha(0.35)),
+			s.Width(s.Fill), s.Grow(1), s.MinHeight(0),
+			s.Align(s.Center), s.Justify(s.Center), s.Padding(24),
 		)).Children(func() {
-			iui.BrandLockup(iui.BrandLockupOptions{Name: "MaidKit", Tagline: "Encrypted SSH workspace"})
-			ui.Show(a.hasVault, func() { a.unlockGateBody() }, func() { a.createGateBody() })
-			ui.Show(func() bool { return a.gateError.Get() != "" }, func() {
-				iui.Note(iui.ToneDanger, a.gateError.Get())
+			ui.Column().Style(s.Of(
+				cardEnterMotion, s.Enter(s.Opacity(0), s.Y(10)), s.Exit(s.Opacity(0)),
+				s.Width(420), s.MaxWidth(s.Fill), s.Padding(0, 24),
+				s.Align(s.Stretch),
+			)).Children(func() {
+				// Centered rounded app icon.
+				ui.Row().Style(s.Of(s.Width(s.Fill), s.Justify(s.Center))).Children(func() {
+					iconBox := ui.Box().Style(s.Of(
+						s.Width(72), s.Height(72), s.Radius(radiusLg),
+						s.Overflow(s.Clip), s.Background(p.ContainerHighest),
+						s.Align(s.Center), s.Justify(s.Center),
+					))
+					iconBox.Children(func() {
+						if img := assets.AppIcon(); img != nil {
+							ui.Image(func() ui.ImageSource { return img }).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+						} else {
+							iui.LockIcon.Element(36).Style(s.TextColor(p.Primary))
+						}
+					})
+				})
+				ui.Box().Style(s.Height(20))
+				ui.Show(a.hasVault, func() { a.unlockGateBody() }, func() { a.createGateBody() })
 			})
+		})
+		// Footer build label anchored at the bottom center.
+		ui.Row().Style(s.Of(
+			s.Width(s.Fill), s.NoShrink(true),
+			s.Justify(s.Center), s.Padding(0, 0, 12, 0),
+		)).Children(func() {
+			ui.Text("Build "+CurrentVersion).Style(
+				s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant),
+			)
 		})
 	})
 }
 
+func (a *App) gateHeading(title, subtitle string) {
+	p := a.colors
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center))).Children(func() {
+		ui.Text(title).Style(
+			s.Font(uiFontSans), s.FontSize(24), s.FontWeight(s.Semibold),
+			s.TextColor(p.OnSurface), s.TextAlign(s.Center),
+		)
+		ui.Text(subtitle).Style(
+			s.Font(uiFontSans), s.FontSize(14), s.TextColor(p.OnSurfaceVariant),
+			s.LineHeight(1.45), s.TextAlign(s.Center),
+		)
+	})
+}
+
+func (a *App) gatePrimaryButton(label string, onClick func()) {
+	p := a.colors
+	btn := ui.ButtonBase().Label(label).Style(s.Of(
+		s.Width(s.Fill), s.Height(40), s.Radius(radiusPill),
+		s.Background(p.Primary), s.TextColor(p.OnPrimary),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.Hover(s.Background(p.Primary.Alpha(0.9))),
+		s.Pressed(s.Background(p.Primary.Alpha(0.8))),
+	))
+	btn.OnClick(onClick)
+	btn.Children(func() {
+		ui.Text(label).Style(
+			s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Medium),
+			s.TextColor(p.OnPrimary), s.NoWrap(true),
+		)
+	})
+}
+
+func (a *App) gateOpenFileButton() {
+	p := a.colors
+	btn := ui.ButtonBase().Label("Open another vault file").Style(s.Of(
+		s.Width(s.Fill), s.Height(40), s.Radius(radiusPill),
+		s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(p.OutlineVariant),
+		s.Align(s.Center), s.Justify(s.Center), s.Gap(8),
+		s.Hover(s.Background(p.ContainerHigh.Alpha(0.5))),
+		s.Pressed(s.Background(p.ContainerHigh)),
+	))
+	btn.OnClick(a.importVaultFile)
+	btn.Children(func() {
+		iui.FolderIcon.Element(16).Style(s.TextColor(p.Primary))
+		ui.Text("Open another vault file").Style(
+			s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Medium),
+			s.TextColor(p.Primary), s.NoWrap(true),
+		)
+	})
+}
+
+func (a *App) selectVaultFromGate(path string) {
+	if path == "" || (a.vaultPath != "" && path == a.vaultPath) {
+		return
+	}
+	if err := a.validateVaultFile(path); err != nil {
+		a.gateError.Set("Could not open vault: " + err.Error())
+		return
+	}
+	if a.vault != nil {
+		_ = a.vault.Close()
+		a.vault = nil
+	}
+	a.gatePassword.Set("")
+	a.gateError.Set("")
+	if err := a.openVault(path, false); err != nil {
+		a.gateError.Set("Could not open vault: " + err.Error())
+	}
+}
+
 func (a *App) unlockGateBody() {
-	ui.Column().Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
-		ui.DynamicOn(a.vaultLabel.Get, func(label string) {
-			ui.Text(label).Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(a.colors.OnSurface))
+	p := a.colors
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(12), s.Align(s.Stretch))).Children(func() {
+		a.gateHeading("Unlock MaidKit", "Enter your vault password to access saved SSH credentials.")
+		ui.Box().Style(s.Height(12))
+		// Vault selector dropdown when one or more vault files exist.
+		ui.Dynamic(func() {
+			_ = a.settingsVersion.Get()
+			_ = a.vaultLabel.Get()
+			entries := a.knownVaults()
+			if len(entries) == 0 {
+				return
+			}
+			paths := make([]string, len(entries))
+			labels := make(map[string]string, len(entries))
+			for i, e := range entries {
+				paths[i] = e.path
+				labels[e.path] = e.label
+			}
+			selected := ui.NewSignal(a.vaultPath)
+			ui.Watch(selected.Get, func(next, prev string) {
+				if next != "" && next != prev {
+					a.selectVaultFromGate(next)
+				}
+			})
+			iui.SelectNamed(selected, paths, func(path string) string {
+				if label, ok := labels[path]; ok {
+					return label
+				}
+				return path
+			}, iui.SelectOptions{Label: "Vault file"})
 		})
-		ui.Text("Enter the vault password to unlock your servers and credentials.").Style(
-			s.FontSize(14), s.TextColor(a.colors.OnSurfaceVariant), s.LineHeight(1.5),
-		)
-		pw := iui.TextField(a.gatePassword, iui.FieldOptions{Label: "Password", Password: true, Placeholder: "Vault password"})
-		pw.Input.OnSubmit(func() { a.Unlock() })
+		pw := iui.TextField(a.gatePassword, iui.FieldOptions{Label: "Vault password", Password: true})
+		pw.Input.OnSubmit(a.unlockPrimary)
 		pw.Focus()
-		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			iui.ButtonPrimary("Unlock", iui.ButtonOptions{OnClick: a.Unlock})
-			iui.Button("Import vault file…", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: a.importVaultFile})
+		ui.Show(func() bool { return a.gateError.Get() != "" }, func() {
+			ui.Text(a.gateError.Get()).Style(
+				s.Font(uiFontSans), s.FontSize(13), s.TextColor(p.Error),
+				s.PaddingTop(4),
+			)
 		})
-		ui.Text("Your servers, credentials and history stay encrypted in the vault file.").Style(
-			s.FontSize(11), s.TextColor(a.colors.Outline),
-		)
+		ui.Box().Style(s.Height(4))
+		ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
+			a.gatePrimaryButton("Unlock", a.unlockPrimary)
+			ui.Show(func() bool { return a.biometricAvailable.Get() && a.biometricEnabled.Get() }, func() {
+				ui.Dynamic(func() {
+					label := "Unlock with " + biometricUnlockLabel(a.biometricKind.Get())
+					btn := ui.ButtonBase().Label(label).Style(s.Of(
+						s.Width(s.Fill), s.Height(40), s.Radius(radiusPill),
+						s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(p.OutlineVariant),
+						s.Align(s.Center), s.Justify(s.Center), s.Gap(8),
+						s.Hover(s.Background(p.ContainerHigh.Alpha(0.5))),
+						s.Pressed(s.Background(p.ContainerHigh)),
+					))
+					btn.OnClick(a.UnlockWithBiometrics)
+					btn.Children(func() {
+						iui.FingerprintIcon.Element(16).Style(s.TextColor(p.Primary))
+						ui.Text(label).Style(
+							s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Medium),
+							s.TextColor(p.Primary), s.NoWrap(true),
+						)
+					})
+				})
+			})
+			a.gateOpenFileButton()
+		})
 	})
 }
 
 func (a *App) createGateBody() {
-	ui.Column().Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
-		ui.Text("Create your vault").Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(a.colors.OnSurface))
-		ui.Text("MaidKit stores every connection and credential encrypted with a key derived from this password. It cannot be recovered if you forget it.").Style(
-			s.FontSize(14), s.TextColor(a.colors.OnSurfaceVariant), s.LineHeight(1.5),
-		)
+	p := a.colors
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(12), s.Align(s.Stretch))).Children(func() {
+		a.gateHeading("Create your vault", "Your vault password encrypts SSH credentials stored on this device.")
+		ui.Box().Style(s.Height(12))
 		iui.TextField(a.gateName, iui.FieldOptions{Label: "Vault name", Placeholder: "Primary Vault"})
-		pw := iui.TextField(a.gatePassword, iui.FieldOptions{Label: "Password", Password: true})
+		iui.TextField(a.gatePassword, iui.FieldOptions{Label: "Vault password", Password: true})
 		confirm := iui.TextField(a.gateConfirm, iui.FieldOptions{Label: "Confirm password", Password: true})
 		confirm.Input.OnSubmit(func() { a.CreateVaultFromGate() })
-		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			iui.ButtonPrimary("Create vault", iui.ButtonOptions{OnClick: a.CreateVaultFromGate})
-			iui.Button("Import vault file…", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: a.importVaultFile})
+		ui.Show(func() bool { return a.gateError.Get() != "" }, func() {
+			ui.Text(a.gateError.Get()).Style(
+				s.Font(uiFontSans), s.FontSize(13), s.TextColor(p.Error),
+				s.PaddingTop(4),
+			)
 		})
-		_ = pw
+		ui.Box().Style(s.Height(4))
+		ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
+			a.gatePrimaryButton("Create vault", a.CreateVaultFromGate)
+			a.gateOpenFileButton()
+		})
 	})
 }

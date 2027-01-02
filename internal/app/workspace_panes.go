@@ -747,6 +747,10 @@ func (a *App) workspaceTabNeedsCloseConfirm(tab *workspaceTab) bool {
 			if a.agent != nil && a.agent.working.Peek() {
 				return true
 			}
+		case contentFileEditor:
+			if ed := a.fileEditorByContent(pane.Content); ed != nil && ed.dirty.Peek() {
+				return true
+			}
 		}
 	}
 	return false
@@ -782,16 +786,26 @@ func (a *App) workspaceCloseTab(tabID string, guarded bool) {
 	// Tear down every terminal session the tab owns, then drop whatever
 	// panes remain.
 	var sessionIDs []string
+	var editorContents []*workspaceContent
 	data := tab.dataPeek()
 	if data != nil {
 		for _, pane := range data.Panes {
-			if pane != nil && pane.Content != nil && pane.Content.Kind == contentTerminal && pane.Content.SessionID != "" {
+			if pane == nil || pane.Content == nil {
+				continue
+			}
+			if pane.Content.Kind == contentTerminal && pane.Content.SessionID != "" {
 				sessionIDs = append(sessionIDs, pane.Content.SessionID)
+			}
+			if pane.Content.Kind == contentFileEditor {
+				editorContents = append(editorContents, pane.Content)
 			}
 		}
 	}
 	for _, id := range sessionIDs {
 		a.closeSession(id)
+	}
+	for _, content := range editorContents {
+		a.releaseFileEditor(content)
 	}
 	if a.workspaceTabByID(tabID) != nil {
 		a.workspaceRemoveTab(tabID)
@@ -1248,6 +1262,10 @@ func (a *App) applyLegacyPage(page string) {
 		}
 	case "files":
 		a.workspaceOpenAux("files")
+	case "fileEditor":
+		// Editor tabs are opened and selected directly; never bounce back to
+		// the dashboard when the legacy page watcher observes "fileEditor".
+		return
 	default:
 		if isAuxPageKey(page) {
 			a.workspaceOpenAux(page)
@@ -1512,6 +1530,8 @@ func (a *App) workspacePaneContent(tab *workspaceTab, paneID string, content *wo
 		a.serverDetailPaneView(*content.ServerID, multi)
 	case contentFileManagement:
 		a.filesPage()
+	case contentFileEditor:
+		a.fileEditorPaneView(content)
 	case contentProjects:
 		a.projectsPage()
 	case contentAgent:
@@ -1676,7 +1696,30 @@ func (a *App) workspaceTabDisplay(tab *workspaceTab) (string, iui.Icon) {
 		}
 		return "Server", iui.DnsIcon
 	case contentFileManagement:
+		if a.fileManager != nil {
+			if srv, ok := a.filesSelectedServer(); ok && srv.Name != "" {
+				return "Files · " + srv.Name, iui.FolderIcon
+			}
+		}
 		return "File manager", iui.FolderIcon
+	case contentFileEditor:
+		name := content.FileName
+		if name == "" {
+			name = "File"
+		}
+		if ed := a.fileEditorByContent(content); ed != nil {
+			if ed.dirty.Peek() {
+				name = "• " + name
+			}
+			if ed.server.Name != "" {
+				return name + " · " + ed.server.Name, iui.DescriptionIcon
+			}
+		} else if content.ServerID != nil {
+			if srv, ok := a.serverByID(*content.ServerID); ok && srv.Name != "" {
+				return name + " · " + srv.Name, iui.DescriptionIcon
+			}
+		}
+		return name, iui.DescriptionIcon
 	case contentProjects:
 		return "Projects", iui.RocketLaunchIcon
 	case contentAgent:
@@ -1731,6 +1774,11 @@ func (a *App) workspaceTabChip(tab *workspaceTab) {
 		}),
 	))
 	chip.OnClick(func() { a.workspaceSelectTab(tab.ID) })
+	chip.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 2 && tab.ID != "dashboard" {
+			a.workspaceCloseTab(tab.ID, true)
+		}
+	})
 	chip.ContextMenu(func(menu *ui.Menu) {
 		canSplit := tab.ID != "dashboard"
 		menu.Item("Split right").Disabled(!canSplit).OnClick(func() {

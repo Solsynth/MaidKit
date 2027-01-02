@@ -28,6 +28,7 @@ import (
 	"maidkit/internal/vault"
 
 	"src.solsynth.dev/islandui/iuf/blueprints/iui"
+	"src.solsynth.dev/islandui/iuf/plugins/biometrics"
 	"src.solsynth.dev/islandui/iuf/ui"
 )
 
@@ -50,6 +51,10 @@ type Options struct {
 	// Tailscale opens the embedded Tailscale service; nil uses tsnet
 	// (tests inject an in-memory fake).
 	Tailscale func() (TailscaleService, error)
+	// BiometricsAvailable and BiometricsAuth override IUF's biometrics plugin
+	// in tests.
+	BiometricsAvailable func(context.Context) (biometrics.Kind, error)
+	BiometricsAuth      func(context.Context, string) error
 }
 
 // App is the window's model: vault session, data lists, navigation and UI
@@ -80,13 +85,17 @@ type App struct {
 	colors          appColors
 
 	// Vault gate state.
-	hasVault     *ui.Signal[bool]
-	unlocked     *ui.Signal[bool]
-	vaultLabel   *ui.Signal[string]
-	gatePassword *ui.Signal[string]
-	gateName     *ui.Signal[string]
-	gateConfirm  *ui.Signal[string]
-	gateError    *ui.Signal[string]
+	hasVault           *ui.Signal[bool]
+	unlocked           *ui.Signal[bool]
+	vaultLabel         *ui.Signal[string]
+	gatePassword       *ui.Signal[string]
+	gateName           *ui.Signal[string]
+	gateConfirm        *ui.Signal[string]
+	gateError          *ui.Signal[string]
+	biometricKind      *ui.Signal[biometrics.Kind]
+	biometricAvailable *ui.Signal[bool]
+	biometricEnabled   *ui.Signal[bool]
+	biometricBusy      *ui.Signal[bool]
 
 	// Data lists.
 	servers     *ui.Signal[[]model.Server]
@@ -233,13 +242,17 @@ func New(opts Options) *App {
 		themeVersion:    ui.NewSignal(0),
 		settingsVersion: ui.NewSignal(0),
 
-		hasVault:     ui.NewSignal(false),
-		unlocked:     ui.NewSignal(false),
-		vaultLabel:   ui.NewSignal(""),
-		gatePassword: ui.NewSignal(""),
-		gateName:     ui.NewSignal("Primary Vault"),
-		gateConfirm:  ui.NewSignal(""),
-		gateError:    ui.NewSignal(""),
+		hasVault:           ui.NewSignal(false),
+		unlocked:           ui.NewSignal(false),
+		vaultLabel:         ui.NewSignal(""),
+		gatePassword:       ui.NewSignal(""),
+		gateName:           ui.NewSignal("Primary Vault"),
+		gateConfirm:        ui.NewSignal(""),
+		gateError:          ui.NewSignal(""),
+		biometricKind:      ui.NewSignal(biometrics.None),
+		biometricAvailable: ui.NewSignal(false),
+		biometricEnabled:   ui.NewSignal(false),
+		biometricBusy:      ui.NewSignal(false),
 
 		servers:     ui.NewSignalFunc[[]model.Server](nil, nil),
 		credentials: ui.NewSignalFunc[[]model.Credential](nil, nil),
@@ -415,6 +428,7 @@ func (a *App) openVault(path string, tryBlank bool) error {
 	a.localMCP.refresh()
 	a.updateVaultLabel()
 	a.rememberVaultPath(path)
+	a.refreshBiometricState()
 	if tryBlank {
 		if err := a.vault.Unlock(a.ctx, ""); err == nil {
 			a.afterUnlock()

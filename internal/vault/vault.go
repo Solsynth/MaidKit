@@ -308,6 +308,43 @@ func (v *Vault) ChangePassword(ctx context.Context, newPassword string) error {
 	return v.SetSyncPassphrase(ctx, newPassword)
 }
 
+// ExportDataKey returns the base64-encoded vault data key while unlocked so it
+// can be stored in the OS credential store for biometric unlock.
+func (v *Vault) ExportDataKey() (string, error) {
+	key, err := v.dataKey()
+	if err != nil {
+		return "", err
+	}
+	return Encode(key), nil
+}
+
+// UnlockWithDataKey verifies a stored base64-encoded data key against the
+// vault metadata verifier and unlocks the vault without prompting for the
+// password.
+func (v *Vault) UnlockWithDataKey(ctx context.Context, encoded string) error {
+	plainKey, err := Decode(encoded)
+	if err != nil || len(plainKey) != keySize {
+		return ErrWrongPassphrase
+	}
+	m, err := v.metadata(ctx)
+	if err != nil {
+		return err
+	}
+	verifier, err := Decode(m.Verifier)
+	if err != nil {
+		return ErrWrongPassphrase
+	}
+	verifierNonce, err := Decode(m.VerifierNonce)
+	if err != nil {
+		return ErrWrongPassphrase
+	}
+	if _, err := Decrypt(plainKey, verifier, verifierNonce, "verifier"); err != nil {
+		return ErrWrongPassphrase
+	}
+	v.setKey(plainKey)
+	return nil
+}
+
 // SetSyncPassphrase stores the passphrase encrypted under the data key so
 // cloud sync can recover it, matching the Flutter vault's cached value.
 func (v *Vault) SetSyncPassphrase(ctx context.Context, passphrase string) error {

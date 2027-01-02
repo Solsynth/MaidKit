@@ -63,6 +63,7 @@ func (a *App) currentVaultPanel() {
 				iui.Button("Import backup", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: a.importBackup})
 				iui.Button("Lock vault", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: a.Lock})
 			})
+			a.biometricSettingsRow()
 		})
 	})
 }
@@ -84,8 +85,6 @@ func (a *App) vaultToolsPanel() {
 				},
 			})
 			iui.Button("Import vault file…", iui.ButtonOptions{Kind: iui.KindNeutral, OnClick: a.importVaultFile})
-			iui.Button("Import connections…", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: a.importConnections})
-			iui.Button("Export connections…", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: a.openExportDialog})
 		})
 		ui.Text("Importing a vault copies it into MaidKit's vault folder, so the original file stays untouched.").Style(
 			s.FontSize(iui.FontLabelSize), s.TextColor(iui.Faint), s.MarginTop(10),

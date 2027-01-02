@@ -322,8 +322,8 @@ func TestFilesBrowseEditSaveCreateRenameDelete(t *testing.T) {
 		t.Fatalf("save file: %v", err)
 	}
 	waitFiles(t, tt, application, func() bool {
-		return !application.fileManager.editorOpen.Peek() && !application.fileManager.loading.Peek()
-	}, "editor closed after save")
+		return !ed.saving.Peek() && !ed.dirty.Peek() && !application.fileManager.loading.Peek()
+	}, "editor saved in place")
 	waitFilesIdle(t, tt, application, func() bool { return true }, "settled listing")
 	data, err := os.ReadFile(filepath.Join(root, "notes.txt"))
 	if err != nil {
@@ -334,7 +334,17 @@ func TestFilesBrowseEditSaveCreateRenameDelete(t *testing.T) {
 	}
 	noUntracked(t, tt)
 
-	// New folder through the prompt dialog.
+	// Switch back to the file manager tab.
+	if err := tt.Click("Files · files-box"); err != nil {
+		t.Fatalf("switch back to files tab: %v", err)
+	}
+	tt.Frame()
+
+	// New folder through the More actions menu and prompt dialog.
+	if err := tt.Click("More actions"); err != nil {
+		t.Fatalf("more actions: %v", err)
+	}
+	tt.Frame()
 	if err := tt.Click("New folder"); err != nil {
 		t.Fatalf("new folder: %v", err)
 	}
@@ -351,7 +361,11 @@ func TestFilesBrowseEditSaveCreateRenameDelete(t *testing.T) {
 		t.Fatalf("logs folder not created: %v", err)
 	}
 
-	// New file: prompt for a name, edit in the dialog, save.
+	// New file: prompt for a name, edit in its own tab, save in place.
+	if err := tt.Click("More actions"); err != nil {
+		t.Fatalf("more actions: %v", err)
+	}
+	tt.Frame()
 	if err := tt.Click("New file"); err != nil {
 		t.Fatalf("new file: %v", err)
 	}
@@ -372,13 +386,19 @@ func TestFilesBrowseEditSaveCreateRenameDelete(t *testing.T) {
 		t.Fatalf("save new file: %v", err)
 	}
 	waitFilesIdle(t, tt, application, func() bool {
-		return !application.fileManager.editorOpen.Peek() &&
+		return !ed.saving.Peek() && !ed.dirty.Peek() &&
 			hasEntry(application.fileManager.entries.Peek(), "made.txt")
 	}, "new file saved")
 	data, err = os.ReadFile(filepath.Join(root, "made.txt"))
 	if err != nil || string(data) != "created\n" {
 		t.Fatalf("made.txt = %q, %v", data, err)
 	}
+
+	// Switch back to the file manager tab to rename made.txt.
+	if err := tt.Click("Files · files-box"); err != nil {
+		t.Fatalf("switch back to files tab: %v", err)
+	}
+	tt.Frame()
 
 	// Rename it.
 	if err := tt.Click("Rename made.txt"); err != nil {
@@ -482,12 +502,19 @@ func TestFilesRejectsBinaryAndOversize(t *testing.T) {
 	}
 	application.fileManager.editor.Peek().content.Set("changed\n")
 	tt.Frame()
-	if err := tt.Click("Cancel"); err != nil {
-		t.Fatalf("cancel editor: %v", err)
+	if err := tt.Click("Close small.txt · files-box"); err != nil {
+		t.Fatalf("close editor tab: %v", err)
+	}
+	tt.Frame()
+	if !application.confirmOpen.Peek() {
+		t.Fatal("closing dirty editor tab should ask for confirmation")
+	}
+	if action := application.confirmAction.Peek(); action != nil {
+		action()
 	}
 	tt.Frame()
 	if application.fileManager.editorOpen.Peek() {
-		t.Fatal("cancel did not close the editor")
+		t.Fatal("closing editor tab did not close the editor")
 	}
 	noUntracked(t, tt)
 }

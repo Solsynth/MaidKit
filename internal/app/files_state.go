@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,23 +44,72 @@ func (c *fileConn) close() {
 	})
 }
 
-// fileEditor is the text editor dialog's model for one file.
+// fileEditor is the tabbed text editor's model for one file.
 type fileEditor struct {
-	server   model.Server
-	dir      string
-	path     string
-	name     string
-	exists   bool // false for a new file created from the dialog
-	content  *ui.Signal[string]
-	loading  *ui.Signal[bool]
-	saving   *ui.Signal[bool]
-	errorMsg *ui.Signal[string]
+	id          string
+	server      model.Server
+	dir         string
+	path        string
+	name        string
+	exists      bool // false for a new file created from the prompt
+	original    string
+	content     *ui.Signal[string]
+	dirty       *ui.Signal[bool]
+	loading     *ui.Signal[bool]
+	saving      *ui.Signal[bool]
+	errorMsg    *ui.Signal[string]
+	lineNumbers *ui.Signal[bool]
+	wordWrap    *ui.Signal[bool]
+	findOpen    *ui.Signal[bool]
+	findQuery   *ui.Signal[string]
+	saveStatus  *ui.Signal[string]
+}
+
+func newFileEditor(srv model.Server, dir, fullPath, name string, exists bool) *fileEditor {
+	ed := &fileEditor{
+		id:          fmt.Sprintf("%d:%s", srv.ID, fullPath),
+		server:      srv,
+		dir:         dir,
+		path:        fullPath,
+		name:        name,
+		exists:      exists,
+		content:     ui.NewSignal(""),
+		dirty:       ui.NewSignal(false),
+		loading:     ui.NewSignal(exists),
+		saving:      ui.NewSignal(false),
+		errorMsg:    ui.NewSignal(""),
+		lineNumbers: ui.NewSignal(true),
+		wordWrap:    ui.NewSignal(false),
+		findOpen:    ui.NewSignal(false),
+		findQuery:   ui.NewSignal(""),
+		saveStatus:  ui.NewSignal("Saved"),
+	}
+	if exists {
+		ed.saveStatus.Set("Loading…")
+	} else {
+		ed.saveStatus.Set("New file")
+	}
+	return ed
+}
+
+func (e *fileEditor) syncDirty() {
+	isDirty := e.content.Peek() != e.original || !e.exists
+	e.dirty.Set(isDirty)
+	if e.saving.Peek() {
+		e.saveStatus.Set("Saving…")
+	} else if e.loading.Peek() {
+		e.saveStatus.Set("Loading…")
+	} else if isDirty {
+		e.saveStatus.Set("Unsaved changes")
+	} else {
+		e.saveStatus.Set("Saved")
+	}
 }
 
 // filesState holds the File manager workspace tab's state: the selected
-// server, browsed directory, reusable SFTP connections per server, editor and
-// prompt dialogs. Signal writes happen on the main thread; network work runs
-// in goroutines and posts its results back.
+// server, browsed directory, reusable SFTP connections per server, tabbed
+// editors and prompt dialogs. Signal writes happen on the main thread; network
+// work runs in goroutines and posts its results back.
 type filesState struct {
 	a *App
 
@@ -74,8 +124,22 @@ type filesState struct {
 	loading   *ui.Signal[bool]
 	errorMsg  *ui.Signal[string]
 
+	// Browser navigation, filter, sort and menu state.
+	back        []string
+	forward     []string
+	canBack     *ui.Signal[bool]
+	canForward  *ui.Signal[bool]
+	showHidden  *ui.Signal[bool]
+	filterOpen  *ui.Signal[bool]
+	filterQuery *ui.Signal[string]
+	sortField   *ui.Signal[string] // name | size | modified
+	sortAsc     *ui.Signal[bool]
+	pathEditing *ui.Signal[bool]
+	menuOpen    *ui.Signal[bool]
+
 	listSeq int
 
+	editors    map[string]*fileEditor
 	editorOpen *ui.Signal[bool]
 	editor     *ui.Signal[*fileEditor]
 
@@ -112,6 +176,17 @@ func newFilesState(a *App) *filesState {
 		loading:   ui.NewSignal(false),
 		errorMsg:  ui.NewSignal(""),
 
+		canBack:     ui.NewSignal(false),
+		canForward:  ui.NewSignal(false),
+		showHidden:  ui.NewSignal(false),
+		filterOpen:  ui.NewSignal(false),
+		filterQuery: ui.NewSignal(""),
+		sortField:   ui.NewSignal("name"),
+		sortAsc:     ui.NewSignal(true),
+		pathEditing: ui.NewSignal(false),
+		menuOpen:    ui.NewSignal(false),
+
+		editors:    map[string]*fileEditor{},
 		editorOpen: ui.NewSignal(false),
 		editor:     ui.NewSignal[*fileEditor](nil),
 
@@ -159,6 +234,15 @@ func (a *App) resetFiles() {
 	st.entries.Set(nil)
 	st.loading.Set(false)
 	st.errorMsg.Set("")
+	st.back = nil
+	st.forward = nil
+	st.canBack.Set(false)
+	st.canForward.Set(false)
+	st.filterOpen.Set(false)
+	st.filterQuery.Set("")
+	st.pathEditing.Set(false)
+	st.menuOpen.Set(false)
+	st.editors = map[string]*fileEditor{}
 	st.editorOpen.Set(false)
 	st.editor.Set(nil)
 	st.promptOpen.Set(false)
@@ -420,10 +504,15 @@ func filesOpenMessage(name string, err error) string {
 // --- directory listing ---
 
 func (a *App) filesLoadDir(server model.Server, base, input string) {
+	a.filesLoadDirMode(server, base, input, true)
+}
+
+func (a *App) filesLoadDirMode(server model.Server, base, input string, recordHistory bool) {
 	st := a.fileManager
 	if st == nil {
 		return
 	}
+	prevDir := st.dir.Peek()
 	st.listSeq++
 	seq := st.listSeq
 	epoch := st.gen
@@ -457,11 +546,134 @@ func (a *App) filesLoadDir(server model.Server, base, input string) {
 				st.errorMsg.Set(filesError(err))
 				return
 			}
+			if recordHistory && prevDir != "" && prevDir != resolved {
+				st.back = append(st.back, prevDir)
+				st.forward = nil
+				st.canBack.Set(len(st.back) > 0)
+				st.canForward.Set(false)
+			}
 			st.dir.Set(resolved)
 			st.path.Set(resolved)
 			st.entries.Set(entries)
 		})
 	}()
+}
+
+// filesBack navigates to the previous directory in history.
+func (a *App) filesBack() {
+	st := a.fileManager
+	srv, ok := a.filesSelectedServer()
+	if !ok || st == nil || len(st.back) == 0 {
+		return
+	}
+	target := st.back[len(st.back)-1]
+	st.back = st.back[:len(st.back)-1]
+	if cur := st.dir.Peek(); cur != "" && cur != target {
+		st.forward = append(st.forward, cur)
+	}
+	st.canBack.Set(len(st.back) > 0)
+	st.canForward.Set(len(st.forward) > 0)
+	a.filesLoadDirMode(srv, "", target, false)
+}
+
+// filesForward navigates to the next directory in history.
+func (a *App) filesForward() {
+	st := a.fileManager
+	srv, ok := a.filesSelectedServer()
+	if !ok || st == nil || len(st.forward) == 0 {
+		return
+	}
+	target := st.forward[len(st.forward)-1]
+	st.forward = st.forward[:len(st.forward)-1]
+	if cur := st.dir.Peek(); cur != "" && cur != target {
+		st.back = append(st.back, cur)
+	}
+	st.canBack.Set(len(st.back) > 0)
+	st.canForward.Set(len(st.forward) > 0)
+	a.filesLoadDirMode(srv, "", target, false)
+}
+
+// filesToggleHidden toggles display of dotfiles in the directory listing.
+func (a *App) filesToggleHidden() {
+	st := a.fileManager
+	if st == nil {
+		return
+	}
+	st.showHidden.Set(!st.showHidden.Peek())
+}
+
+// filesToggleSort sorts by field, flipping direction when already active.
+func (a *App) filesToggleSort(field string) {
+	st := a.fileManager
+	if st == nil {
+		return
+	}
+	if st.sortField.Peek() == field {
+		st.sortAsc.Set(!st.sortAsc.Peek())
+		return
+	}
+	st.sortField.Set(field)
+	st.sortAsc.Set(true)
+}
+
+// filesVisibleEntries filters hidden/query entries and sorts directories first.
+func (a *App) filesVisibleEntries() (visible []sshx.FileEntry, hiddenCount int) {
+	st := a.fileManager
+	if st == nil {
+		return nil, 0
+	}
+	all := st.entries.Get()
+	showHidden := st.showHidden.Get()
+	query := strings.ToLower(strings.TrimSpace(st.filterQuery.Get()))
+	field := st.sortField.Get()
+	asc := st.sortAsc.Get()
+
+	visible = make([]sshx.FileEntry, 0, len(all))
+	for _, e := range all {
+		if strings.HasPrefix(e.Name, ".") {
+			hiddenCount++
+			if !showHidden {
+				continue
+			}
+		}
+		if query != "" && !strings.Contains(strings.ToLower(e.Name), query) {
+			continue
+		}
+		visible = append(visible, e)
+	}
+	sort.SliceStable(visible, func(i, j int) bool {
+		aDir, bDir := visible[i].IsDir, visible[j].IsDir
+		if aDir != bDir {
+			return aDir
+		}
+		var cmp int
+		switch field {
+		case "size":
+			switch {
+			case visible[i].Size < visible[j].Size:
+				cmp = -1
+			case visible[i].Size > visible[j].Size:
+				cmp = 1
+			}
+		case "modified":
+			switch {
+			case visible[i].Modified.Before(visible[j].Modified):
+				cmp = -1
+			case visible[i].Modified.After(visible[j].Modified):
+				cmp = 1
+			}
+		default:
+			cmp = strings.Compare(strings.ToLower(visible[i].Name), strings.ToLower(visible[j].Name))
+		}
+		if cmp == 0 {
+			cmp = strings.Compare(strings.ToLower(visible[i].Name), strings.ToLower(visible[j].Name))
+		}
+		if asc {
+			return cmp < 0
+		}
+		return cmp > 0
+	})
+	return visible, hiddenCount
 }
 
 // filesGo navigates to the path typed in the path field.
@@ -537,6 +749,85 @@ func (a *App) filesEntryClicked(entry sshx.FileEntry) {
 
 // --- editor ---
 
+func (a *App) openFileEditorTab(ed *fileEditor) string {
+	st := a.fileManager
+	if st == nil || ed == nil {
+		return ""
+	}
+	if st.editors == nil {
+		st.editors = map[string]*fileEditor{}
+	}
+	st.editors[ed.id] = ed
+	st.editor.Set(ed)
+	st.editorOpen.Set(true)
+
+	// Reuse an existing workspace tab for the same server + path.
+	for _, tab := range a.workspaceTabs.Peek() {
+		data := tab.dataPeek()
+		if data == nil {
+			continue
+		}
+		for paneID, pane := range data.Panes {
+			if pane != nil && pane.Content != nil &&
+				pane.Content.Kind == contentFileEditor &&
+				pane.Content.ServerID != nil && *pane.Content.ServerID == ed.server.ID &&
+				pane.Content.Path == ed.path {
+				tab.focused.Set(paneID)
+				a.workspaceSelectTab(tab.ID)
+				return tab.ID
+			}
+		}
+	}
+
+	srvID := ed.server.ID
+	content := &workspaceContent{
+		Kind:     contentFileEditor,
+		ServerID: &srvID,
+		Path:     ed.path,
+		FileName: ed.name,
+		Title:    ed.name,
+		IsRemote: true,
+	}
+	tabID := "editor-" + strconv.FormatInt(ed.server.ID, 10) + "-" + strconv.Itoa(len(st.editors))
+	for a.workspaceTabByID(tabID) != nil {
+		tabID += "x"
+	}
+	tab := newWorkspaceTab(tabID, "main", content)
+	tabs := append(append([]*workspaceTab{}, a.workspaceTabs.Peek()...), tab)
+	a.workspaceTabs.Set(tabs)
+	a.workspaceSelected.Set(tabID)
+	a.finishWorkspaceMutation(true)
+	return tabID
+}
+
+func (a *App) fileEditorByContent(content *workspaceContent) *fileEditor {
+	st := a.fileManager
+	if st == nil || content == nil || content.ServerID == nil {
+		return nil
+	}
+	key := fmt.Sprintf("%d:%s", *content.ServerID, content.Path)
+	return st.editors[key]
+}
+
+func (a *App) releaseFileEditor(content *workspaceContent) {
+	st := a.fileManager
+	if st == nil || content == nil || content.ServerID == nil {
+		return
+	}
+	key := fmt.Sprintf("%d:%s", *content.ServerID, content.Path)
+	ed := st.editors[key]
+	delete(st.editors, key)
+	if st.editor.Peek() == ed {
+		var next *fileEditor
+		for _, remaining := range st.editors {
+			next = remaining
+			break
+		}
+		st.editor.Set(next)
+		st.editorOpen.Set(next != nil)
+	}
+}
+
 func (a *App) filesOpenFile(entry sshx.FileEntry) {
 	st := a.fileManager
 	srv, ok := a.filesSelectedServer()
@@ -544,17 +835,12 @@ func (a *App) filesOpenFile(entry sshx.FileEntry) {
 		return
 	}
 	full := sshx.JoinPath(st.dir.Peek(), entry.Name)
-	ed := &fileEditor{
-		server:   srv,
-		dir:      st.dir.Peek(),
-		path:     full,
-		name:     entry.Name,
-		exists:   true,
-		content:  ui.NewSignal(""),
-		loading:  ui.NewSignal(true),
-		saving:   ui.NewSignal(false),
-		errorMsg: ui.NewSignal(""),
+	key := fmt.Sprintf("%d:%s", srv.ID, full)
+	if existing, ok := st.editors[key]; ok {
+		a.openFileEditorTab(existing)
+		return
 	}
+	ed := newFileEditor(srv, st.dir.Peek(), full, entry.Name, true)
 	st.editor.Set(ed)
 	st.editorOpen.Set(true)
 	epoch := st.gen
@@ -569,19 +855,62 @@ func (a *App) filesOpenFile(entry sshx.FileEntry) {
 			return nil
 		})
 		a.post(func() {
-			if st.gen != epoch || st.editor.Peek() != ed {
+			if st.gen != epoch {
 				return
 			}
 			ed.loading.Set(false)
 			if err != nil {
-				st.editorOpen.Set(false)
-				st.editor.Set(nil)
+				if st.editor.Peek() == ed {
+					st.editorOpen.Set(false)
+					st.editor.Set(nil)
+				}
 				msg := filesOpenMessage(ed.name, err)
 				st.errorMsg.Set(msg)
 				a.notify(iui.ToneDanger, msg)
 				return
 			}
+			ed.original = text
 			ed.content.Set(text)
+			ed.syncDirty()
+			a.openFileEditorTab(ed)
+		})
+	}()
+}
+
+func (a *App) filesReloadEditor(ed *fileEditor) {
+	st := a.fileManager
+	if st == nil || ed == nil || !ed.exists || ed.loading.Peek() || ed.saving.Peek() {
+		return
+	}
+	ed.errorMsg.Set("")
+	ed.loading.Set(true)
+	ed.saveStatus.Set("Loading…")
+	epoch := st.gen
+	go func() {
+		var text string
+		err := st.withClient(ed.server, func(client *sftp.Client) error {
+			data, err := sshx.ReadTextFile(client, ed.path, sshx.MaxEditableTextBytes)
+			if err != nil {
+				return err
+			}
+			text = data
+			return nil
+		})
+		a.post(func() {
+			if st.gen != epoch {
+				return
+			}
+			ed.loading.Set(false)
+			if err != nil {
+				if !errors.Is(err, errFilesReset) {
+					ed.errorMsg.Set(filesOpenMessage(ed.name, err))
+				}
+				ed.syncDirty()
+				return
+			}
+			ed.original = text
+			ed.content.Set(text)
+			ed.syncDirty()
 		})
 	}()
 }
@@ -591,6 +920,27 @@ func (a *App) filesCloseEditor() {
 	if st == nil {
 		return
 	}
+	ed := st.editor.Peek()
+	if ed == nil {
+		st.editorOpen.Set(false)
+		return
+	}
+	for _, tab := range a.workspaceTabs.Peek() {
+		data := tab.dataPeek()
+		if data == nil {
+			continue
+		}
+		for _, pane := range data.Panes {
+			if pane != nil && pane.Content != nil &&
+				pane.Content.Kind == contentFileEditor &&
+				pane.Content.ServerID != nil && *pane.Content.ServerID == ed.server.ID &&
+				pane.Content.Path == ed.path {
+				a.workspaceCloseTab(tab.ID, false)
+				return
+			}
+		}
+	}
+	delete(st.editors, ed.id)
 	st.editorOpen.Set(false)
 	st.editor.Set(nil)
 }
@@ -600,8 +950,12 @@ func (a *App) filesSaveEditor() {
 	if st == nil {
 		return
 	}
-	ed := st.editor.Peek()
-	if ed == nil || ed.loading.Peek() || ed.saving.Peek() {
+	a.filesSaveSpecificEditor(st.editor.Peek())
+}
+
+func (a *App) filesSaveSpecificEditor(ed *fileEditor) {
+	st := a.fileManager
+	if st == nil || ed == nil || ed.loading.Peek() || ed.saving.Peek() {
 		return
 	}
 	content := ed.content.Peek()
@@ -611,6 +965,7 @@ func (a *App) filesSaveEditor() {
 	}
 	ed.errorMsg.Set("")
 	ed.saving.Set(true)
+	ed.saveStatus.Set("Saving…")
 	epoch := st.gen
 	go func() {
 		err := st.withClient(ed.server, func(client *sftp.Client) error {
@@ -626,7 +981,7 @@ func (a *App) filesSaveEditor() {
 			return sshx.WriteFile(client, ed.path, []byte(content))
 		})
 		a.post(func() {
-			if st.gen != epoch || st.editor.Peek() != ed {
+			if st.gen != epoch {
 				return
 			}
 			ed.saving.Set(false)
@@ -635,15 +990,59 @@ func (a *App) filesSaveEditor() {
 					return
 				}
 				ed.errorMsg.Set(filesError(err))
+				ed.syncDirty()
 				return
 			}
 			ed.exists = true
-			st.editorOpen.Set(false)
-			st.editor.Set(nil)
+			ed.original = content
+			ed.syncDirty()
 			a.notify(iui.ToneSuccess, "Saved "+ed.name)
-			a.filesReloadCurrent()
+			if st.dir.Peek() == ed.dir {
+				a.filesReloadCurrent()
+			}
 		})
 	}()
+}
+
+// fileEditorLanguage returns a short display label for the editor status bar.
+func fileEditorLanguage(name string) string {
+	ext := strings.ToLower(path.Ext(name))
+	switch ext {
+	case ".yaml", ".yml":
+		return "YAML"
+	case ".json":
+		return "JSON"
+	case ".go":
+		return "Go"
+	case ".sh", ".bash", ".zsh":
+		return "Shell"
+	case ".md", ".markdown":
+		return "Markdown"
+	case ".py":
+		return "Python"
+	case ".js", ".mjs", ".cjs":
+		return "JavaScript"
+	case ".ts", ".tsx":
+		return "TypeScript"
+	case ".toml":
+		return "TOML"
+	case ".xml", ".svg":
+		return "XML"
+	case ".ini", ".conf", ".cfg", ".env":
+		return "Config"
+	case ".sql":
+		return "SQL"
+	case ".html", ".htm":
+		return "HTML"
+	case ".css", ".scss":
+		return "CSS"
+	case ".rs":
+		return "Rust"
+	case ".txt":
+		return "Text"
+	default:
+		return "Plain Text"
+	}
 }
 
 // --- name prompt (new file, new folder, rename) ---
@@ -691,19 +1090,9 @@ func (a *App) filesOpenNew(name string) {
 		st.errorMsg.Set("Open a directory first.")
 		return
 	}
-	ed := &fileEditor{
-		server:   srv,
-		dir:      dir,
-		path:     sshx.JoinPath(dir, name),
-		name:     name,
-		exists:   false,
-		content:  ui.NewSignal(""),
-		loading:  ui.NewSignal(false),
-		saving:   ui.NewSignal(false),
-		errorMsg: ui.NewSignal(""),
-	}
-	st.editor.Set(ed)
-	st.editorOpen.Set(true)
+	ed := newFileEditor(srv, dir, sshx.JoinPath(dir, name), name, false)
+	ed.dirty.Set(true)
+	a.openFileEditorTab(ed)
 }
 
 func (a *App) filesPromptNewFolder() {
