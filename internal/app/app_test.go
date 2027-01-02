@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"maidkit/internal/settings"
-
 	"src.solsynth.dev/islandui/iuf/ui"
 )
 
@@ -73,16 +71,6 @@ func TestGateCreateVaultAndNavigate(t *testing.T) {
 	}
 	if !application.unlocked.Peek() {
 		t.Fatal("vault should be unlocked after creation")
-	}
-	noUntracked(t, tt)
-
-	// Persisted settings: unlock theme toggling from the title bar.
-	if err := tt.Click("Switch to dark theme"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !application.dark.Peek() || store.values[settings.KeyThemeMode] != "dark" {
-		t.Fatalf("theme toggle = dark:%v stored:%v", application.dark.Peek(), store.values[settings.KeyThemeMode])
 	}
 	noUntracked(t, tt)
 

@@ -148,7 +148,7 @@ func TestSettingsTabsRenderAndPersist(t *testing.T) {
 		{"Terminal", "Keyword highlighting"},
 		{"Connections", "Hide server addresses"},
 		{"Agent", "Run policy"},
-		{"Storage", "Vault and backups"},
+		{"Storage", "Vaults"},
 		{"Solar Network", "MaidCafe cloud URL"},
 		{"About", "About MaidKit"},
 	}
@@ -214,7 +214,7 @@ func TestVaultCreateSwitchAndImport(t *testing.T) {
 	if application.unlocked.Peek() {
 		t.Fatal("imported vault should start locked")
 	}
-	if !tt.HasText("Password") {
+	if !tt.HasText("Vault password") {
 		t.Fatalf("unlock gate not shown: %q", tt.Texts())
 	}
 	application.gatePassword.Set("ext-pass")
