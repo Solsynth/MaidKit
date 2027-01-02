@@ -21,11 +21,22 @@ func TestTerminalBrandingDialectsAndCommands(t *testing.T) {
 			t.Errorf("dialect(%q) = %q, want %q", path, got, want)
 		}
 	}
-	if got := terminalBrandingCommand(shellDialectFish); got != "set -gx TERM_PROGRAM MaidKit; set -e SSH_CONNECTION SSH_TTY\n" {
-		t.Errorf("fish command = %q", got)
+	// Commands match Flutter's terminal_branding.dart byte for byte.
+	commands := map[string]string{
+		shellDialectPOSIX:      "export TERM_PROGRAM=MaidKit; unset SSH_CONNECTION SSH_TTY\n",
+		shellDialectFish:       "set -gx TERM_PROGRAM MaidKit; set -e SSH_CONNECTION SSH_TTY\n",
+		shellDialectCSH:        "setenv TERM_PROGRAM MaidKit; unsetenv SSH_CONNECTION SSH_TTY\n",
+		shellDialectNushell:    "$env.TERM_PROGRAM = 'MaidKit'; hide-env SSH_CONNECTION; hide-env SSH_TTY\n",
+		shellDialectPowershell: "$env:TERM_PROGRAM = 'MaidKit'; Remove-Item Env:SSH_CONNECTION,Env:SSH_TTY -ErrorAction SilentlyContinue\n",
+		shellDialectCmd:        "set \"TERM_PROGRAM=MaidKit\" & set \"SSH_CONNECTION=\" & set \"SSH_TTY=\"\n",
 	}
-	if got := terminalBrandingCommand(shellDialectPOSIX); !strings.Contains(got, "export TERM_PROGRAM=MaidKit") || !strings.Contains(got, "unset SSH_CONNECTION SSH_TTY") {
-		t.Errorf("posix command = %q", got)
+	for dialect, want := range commands {
+		if got := terminalBrandingCommand(dialect); got != want {
+			t.Errorf("%s command = %q, want %q", dialect, got, want)
+		}
+	}
+	if got := terminalBrandingCommand("unknown"); !strings.Contains(got, "export TERM_PROGRAM=MaidKit") || !strings.Contains(got, "unset SSH_CONNECTION SSH_TTY") {
+		t.Errorf("posix fallback command = %q", got)
 	}
 }
 

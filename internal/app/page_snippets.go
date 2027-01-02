@@ -51,6 +51,14 @@ func (a *App) snippetsPage() {
 				iui.ButtonPrimary("Add snippet", iui.ButtonOptions{OnClick: func() { a.openSnippetEditor(nil) }})
 			},
 		})
+		a.snippetsSection(false)
+	})
+}
+
+// snippetsSection is the reusable snippets list, run surface and run dialog,
+// mountable inside an Assets workspace when showCreate is true.
+func (a *App) snippetsSection(showCreate bool) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 		ui.Dynamic(func() {
 			items := a.snippets.Get()
 			if len(items) == 0 {
@@ -64,58 +72,71 @@ func (a *App) snippetsPage() {
 				})
 				return
 			}
-			ui.Column().Style(s.Of(
-				s.Width(s.Fill), s.Padding(4), s.Gap(2),
-				s.Radius(iui.RadiusCard), s.Background(iui.CardBg),
-			)).Children(func() {
-				ui.For(a.snippets, func(snippet model.Snippet) int64 { return snippet.ID }, func(snippet model.Snippet) {
-					sk := snippet
-					row := ui.Row().Style(s.Of(
-						pageMotion, s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0)),
-						s.Width(s.Fill), s.Padding(10, 12), s.Gap(12), s.Align(s.Center),
-						s.Radius(iui.RadiusControl), s.Background(iui.Base100),
-					))
-					row.Children(func() {
-						iui.CodeIcon.Element(18).Style(s.TextColor(iui.Faint), s.NoShrink(true))
-						col := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4))
-						col.Children(func() {
-							head := ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true))
-							head.Children(func() {
-								ui.Text(sk.Name).Style(
-									s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent),
+			ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+				if showCreate {
+					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
+						iui.ButtonPrimary("Add snippet", iui.ButtonOptions{OnClick: func() { a.openSnippetEditor(nil) }})
+					})
+				}
+				ui.Column().Style(s.Of(
+					s.Width(s.Fill), s.Padding(4), s.Gap(2),
+					s.Radius(iui.RadiusCard), s.Background(iui.CardBg),
+				)).Children(func() {
+					ui.For(a.snippets, func(snippet model.Snippet) int64 { return snippet.ID }, func(snippet model.Snippet) {
+						sk := snippet
+						row := ui.Row().Style(s.Of(
+							pageMotion, s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0)),
+							s.Width(s.Fill), s.Padding(10, 12), s.Gap(12), s.Align(s.Center),
+							s.Radius(iui.RadiusControl), s.Background(iui.Base100),
+						))
+						row.Children(func() {
+							iui.CodeIcon.Element(18).Style(s.TextColor(iui.Faint), s.NoShrink(true))
+							col := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4))
+							col.Children(func() {
+								head := ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true))
+								head.Children(func() {
+									ui.Text(sk.Name).Style(
+										s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent),
+									)
+									if sk.Dangerous {
+										iui.Chip("dangerous")
+									}
+									if sk.ExcludedFromAutocomplete {
+										iui.Chip("not auto-completed")
+									}
+									for _, tag := range sk.Tags {
+										iui.Chip(tag)
+									}
+								})
+								script := strings.TrimSpace(sk.Script)
+								if runes := []rune(script); len(runes) > 280 {
+									script = string(runes[:280]) + "…"
+								}
+								ui.Text(script).Style(
+									iui.MonoStyle, s.FontSize(11.5), s.TextColor(iui.Dim),
+									s.LineHeight(1.5), s.MaxLines(3), s.Overflow(s.Clip),
 								)
-								if sk.Dangerous {
-									iui.Chip("dangerous")
-								}
-								if sk.ExcludedFromAutocomplete {
-									iui.Chip("not auto-completed")
-								}
-								for _, tag := range sk.Tags {
-									iui.Chip(tag)
-								}
 							})
-							script := strings.TrimSpace(sk.Script)
-							if runes := []rune(script); len(runes) > 280 {
-								script = string(runes[:280]) + "…"
-							}
-							ui.Text(script).Style(
-								iui.MonoStyle, s.FontSize(11.5), s.TextColor(iui.Dim),
-								s.LineHeight(1.5), s.MaxLines(3), s.Overflow(s.Clip),
-							)
-						})
-						iui.CopyButton(sk.Script)
-						iui.IconButton("Edit snippet "+sk.Name, iui.EditIcon, iui.ButtonOptions{
-							Kind: iui.KindQuiet, Size: iui.SizeXSmall,
-							OnClick: func() { a.openSnippetEditor(&sk) },
-						})
-						iui.IconButton("Delete snippet "+sk.Name, iui.DeleteIcon, iui.ButtonOptions{
-							Kind: iui.KindQuiet, Size: iui.SizeXSmall,
-							OnClick: func() { a.deleteSnippet(sk) },
+							iui.IconButton("Run snippet "+sk.Name, iui.PlayArrowIcon, iui.ButtonOptions{
+								Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+								OnClick: func() { a.openSnippetRunDialog(sk) },
+							})
+							iui.CopyButton(sk.Script)
+							iui.IconButton("Edit snippet "+sk.Name, iui.EditIcon, iui.ButtonOptions{
+								Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+								OnClick: func() { a.openSnippetEditor(&sk) },
+							})
+							iui.IconButton("Delete snippet "+sk.Name, iui.DeleteIcon, iui.ButtonOptions{
+								Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+								OnClick: func() { a.deleteSnippet(sk) },
+							})
 						})
 					})
 				})
+				a.snippetRunsPanel()
 			})
 		})
+		a.snippetRunDialogView()
 	})
 }
 

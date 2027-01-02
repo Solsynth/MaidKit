@@ -54,10 +54,7 @@ func (a *App) terminalEmptyState() {
 
 func (a *App) terminalBackgroundColor() s.Color {
 	cfg := a.prefs.Snapshot()
-	if a.dark.Get() {
-		return argb(cfg.TerminalDarkTheme.Background)
-	}
-	return argb(cfg.TerminalLightTheme.Background)
+	return argb(a.terminalSchemeFor(cfg, a.dark.Get()).Background)
 }
 
 func (a *App) sessionPane(sess *session) {
@@ -168,6 +165,7 @@ func (a *App) terminalPaneHeader(sess *session, tab *workspaceTab, paneID string
 	))
 	if tab != nil {
 		head.Label("Pane handle")
+		head.Drag(paneID)
 		head.OnPointer(func(ev ui.PointerEvent) {
 			if ev.Kind != ui.PointerPress {
 				return
@@ -221,6 +219,7 @@ func (a *App) terminalPaneHeader(sess *session, tab *workspaceTab, paneID string
 				}),
 			)
 		})
+		a.snippetQuickPickButton(sess)
 		iui.IconButton("Find in terminal", iui.SearchIcon, iui.ButtonOptions{
 			Kind: iui.KindQuiet, Size: iui.SizeXSmall,
 			OnClick: func() { a.setSessionFind(sess.ID, !sess.findOpen.Peek()) },

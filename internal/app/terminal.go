@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"src.solsynth.dev/islandui/iuf/blueprints/iui"
 	"src.solsynth.dev/islandui/iuf/plugins/terminal"
 	s "src.solsynth.dev/islandui/iuf/style"
 	"src.solsynth.dev/islandui/iuf/ui"
@@ -36,13 +37,22 @@ type session struct {
 	findQuery    *ui.Signal[string]
 	searchStatus *ui.Signal[terminal.SearchStatus]
 
-	term       *terminal.Terminal
-	conn       *sshx.Conn
-	shell      *sshx.Shell
-	serial     io.ReadWriteCloser
-	daemonConn *maidcafe.TerminalConn
-	credPwd    string // account password, for sudo autofill
-	tmuxName   string // tmux session backing this SSH terminal, when enabled
+	term        *terminal.Terminal
+	conn        *sshx.Conn
+	shell       *sshx.Shell
+	serial      io.ReadWriteCloser
+	daemonConn  *maidcafe.TerminalConn
+	credPwd     string       // account password, for sudo autofill
+	tmuxName    string       // tmux session backing this SSH terminal, when enabled
+	tmuxBinding *tmuxBinding // control-mode mirror owning this pane, if any
+	tmuxPaneID  string       // tmux pane id (%N) for a mirrored pane
+	dir         string       // working directory the shell reported (OSC 7)
+
+	// restoreDir and restoreHistory seed a terminal restored from a saved
+	// workspace snapshot: the first command it runs and the scrollback drawn
+	// above its first prompt. Runtime only; never serialized on the session.
+	restoreDir     string
+	restoreHistory string
 
 	// view is the terminal plugin's live element, kept so returning to a
 	// kept-alive tab can give its terminal the keyboard again.
@@ -142,6 +152,10 @@ func (a *App) closeSession(id string) {
 		return
 	}
 	sess := sessions[idx]
+	if sess.tmuxBinding != nil && !sess.tmuxBinding.isDestroyed() {
+		a.requestCloseTmuxPane(sess.tmuxBinding, sess.tmuxPaneID, false)
+		return
+	}
 	if sess.tmuxName != "" && !a.prefs.Snapshot().TmuxDetachOnClose && sess.conn != nil {
 		killCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_, _ = sess.conn.Run(killCtx, "tmux kill-session -t "+sess.tmuxName)
@@ -182,6 +196,7 @@ func (a *App) closeSession(id string) {
 }
 
 func (a *App) closeAllSessions() {
+	a.shutdownAllTmuxBindings()
 	for _, sess := range a.sessions.Peek() {
 		if sess.term != nil {
 			_ = sess.term.Close()
@@ -208,9 +223,17 @@ func (a *App) closeAllSessions() {
 
 // openLocalTerminal opens a local shell tab.
 func (a *App) openLocalTerminal() {
+	a.openLocalTerminalWith("", "")
+}
+
+// openLocalTerminalWith opens a local shell tab seeded with a restored working
+// directory and scrollback from a saved workspace snapshot.
+func (a *App) openLocalTerminalWith(dir, history string) {
 	sess := newSession(a.newSessionID(), "Local shell")
 	sess.Local = true
 	sess.ServerName = "Local"
+	sess.restoreDir = dir
+	sess.restoreHistory = history
 	a.addSession(sess)
 	a.startLocal(sess)
 }
@@ -218,12 +241,61 @@ func (a *App) openLocalTerminal() {
 func (a *App) startLocal(sess *session) {
 	opts := a.terminalOptions(sess, nil)
 	opts.ShellIntegration = true
+	if dir := strings.TrimSpace(sess.restoreDir); dir != "" {
+		opts.Dir = dir
+	}
 	term, err := terminal.New(opts)
 	if err != nil {
 		a.failSession(sess, err)
 		return
 	}
 	a.finishSessionSetup(sess, term, nil, nil)
+	a.applyRestoreSeed(sess, term)
+}
+
+// applyRestoreSeed replays a restored terminal's saved scrollback above the
+// fresh screen, then forgets it so a later reconnect does not double it. A
+// tmux terminal keeps its own scrollback on the host and skips this.
+func (a *App) applyRestoreSeed(sess *session, term *terminal.Terminal) {
+	if sess == nil || term == nil || sess.restoreHistory == "" || sess.tmuxName != "" {
+		return
+	}
+	_, _ = term.PrependHistory([]byte(sess.restoreHistory))
+	sess.restoreHistory = ""
+}
+
+// currentDir returns the terminal's working directory, preferring the live
+// terminal's OSC 7 report over the last callback.
+func (sess *session) currentDir() string {
+	if sess == nil {
+		return ""
+	}
+	if sess.term != nil {
+		if dir := sess.term.Dir(); dir != "" {
+			return dir
+		}
+	}
+	return sess.dir
+}
+
+// maxRestoredHistoryBytes bounds the scrollback one terminal contributes to a
+// workspace snapshot, keeping the saved payload small.
+const maxRestoredHistoryBytes = 256 * 1024
+
+// captureHistory returns the terminal's scrollback as VT sequences for a
+// workspace snapshot. tmux sessions persist their own scrollback on the host.
+func (sess *session) captureHistory() string {
+	if sess == nil || sess.term == nil || sess.tmuxName != "" {
+		return ""
+	}
+	h := sess.term.History()
+	if len(h) == 0 {
+		return ""
+	}
+	if len(h) > maxRestoredHistoryBytes {
+		h = h[len(h)-maxRestoredHistoryBytes:]
+	}
+	return string(h)
 }
 
 // connectServer opens a terminal tab and dials the server off the main thread.
@@ -231,27 +303,51 @@ func (a *App) connectServer(server model.Server) {
 	a.connectServerWithTmux(server, "")
 }
 
-// connectServerWithTmux opens a server terminal, reattaching the named tmux
-// session when both tmux and the session are active.
+// connectServerWithTmux opens a server terminal, mirroring the named tmux
+// session through control mode when one is active (or when tmux is enabled for
+// a new SSH terminal). A failed control attach falls back to the plain shell.
 func (a *App) connectServerWithTmux(server model.Server, tmuxName string) {
 	if server.ConnectionType == model.ConnectionSerial {
 		a.connectSerial(server)
 		return
 	}
+	tmuxName = strings.TrimSpace(tmuxName)
 	if server.ConnectionType == model.ConnectionMaidCafe {
+		if tmuxName != "" {
+			fallback := func(error) { a.connectMaidCafeTmux(server, tmuxName) }
+			a.openTmuxSession(server, tmuxName, nil, fallback)
+			return
+		}
 		a.connectMaidCafeTerminal(server)
 		return
 	}
+	cfg := a.prefs.Snapshot()
+	if tmuxName != "" || cfg.TmuxEnabled {
+		name := tmuxName
+		if name == "" {
+			name = tmuxSessionName(server.ID, a.newSessionID())
+		}
+		fallback := func(error) { a.connectPlainSSHTerminal(server, name) }
+		a.openTmuxSession(server, name, nil, fallback)
+		return
+	}
+	a.connectPlainSSHTerminal(server, "")
+}
+
+// connectPlainSSHTerminal opens a plain SSH terminal, or the legacy tmux
+// attach command when a tmux name is present (the fallback path for hosts
+// where control mode could not be established).
+func (a *App) connectPlainSSHTerminal(server model.Server, tmuxName string) {
 	a.closeFindForServer(server.ID)
 	sess := newSession(a.newSessionID(), server.Name)
 	id := server.ID
 	sess.ServerID = &id
 	sess.ServerName = server.Name
 	cfg := a.prefs.Snapshot()
-	if cfg.TmuxEnabled && server.ConnectionType == model.ConnectionSSH {
-		if tmuxName == "" {
-			tmuxName = tmuxSessionName(server.ID, sess.ID)
-		}
+	if tmuxName == "" && cfg.TmuxEnabled && server.ConnectionType == model.ConnectionSSH {
+		tmuxName = tmuxSessionName(server.ID, sess.ID)
+	}
+	if tmuxName != "" {
 		sess.tmuxName = tmuxName
 	}
 	a.addSession(sess)
@@ -327,7 +423,11 @@ func (a *App) connectServerWithTmux(server model.Server, tmuxName string) {
 				return
 			}
 			a.finishSessionSetup(sess, term, shell, conn)
+			a.applyRestoreSeed(sess, term)
 			a.writeSessionStartup(sess, server, brandCommand)
+			if dir := strings.TrimSpace(sess.restoreDir); dir != "" && sess.tmuxName == "" {
+				_, _ = shell.Write([]byte("cd " + shellSingleQuote(dir) + "\n"))
+			}
 			_ = a.store.MarkConnected(a.ctx, server.ID)
 			_, _ = a.store.AddHistory(a.ctx, model.HistoryEntry{
 				Kind: model.HistoryConnection, ServerID: &server.ID,
@@ -377,6 +477,7 @@ func (a *App) connectSerial(server model.Server) {
 				return
 			}
 			a.finishSessionSetup(sess, term, nil, nil)
+			a.applyRestoreSeed(sess, term)
 			_ = a.store.MarkConnected(a.ctx, server.ID)
 			_, _ = a.store.AddHistory(a.ctx, model.HistoryEntry{
 				Kind: model.HistoryConnection, ServerID: &server.ID,
@@ -431,8 +532,8 @@ func (a *App) terminalOptions(sess *session, conn io.ReadWriteCloser) terminal.O
 			Family: cfg.TerminalFontFamily,
 			Size:   13,
 		},
-		Theme:     themeFromSettings(cfg.TerminalLightTheme),
-		DarkTheme: themeFromSettings(cfg.TerminalDarkTheme),
+		Theme:     themeFromSettings(a.terminalSchemeFor(cfg, false)),
+		DarkTheme: themeFromSettings(a.terminalSchemeFor(cfg, true)),
 		Keybinds:  a.terminalKeybinds(cfg),
 		OnTitle: func(title string) {
 			title = strings.TrimSpace(title)
@@ -460,6 +561,9 @@ func (a *App) terminalOptions(sess *session, conn io.ReadWriteCloser) terminal.O
 			})
 		},
 		OnBell: func() {},
+		OnDirChange: func(dir string) {
+			sess.dir = dir
+		},
 		OnSearch: func(st terminal.SearchStatus) {
 			sess.searchStatus.Set(st)
 		},
@@ -529,7 +633,7 @@ func (a *App) applyTerminalTheme(sess *session) {
 		return
 	}
 	cfg := a.prefs.Snapshot()
-	sess.term.SetTheme(themeFromSettings(cfg.TerminalLightTheme), themeFromSettings(cfg.TerminalDarkTheme))
+	sess.term.SetTheme(themeFromSettings(a.terminalSchemeFor(cfg, false)), themeFromSettings(a.terminalSchemeFor(cfg, true)))
 	if cfg.KeywordHighlight {
 		sess.term.SetHighlights(keywordHighlights())
 	} else {
@@ -657,4 +761,71 @@ func (a *App) nextSessionSearch(sess *session, back bool) {
 	} else {
 		sess.term.SearchNext()
 	}
+}
+
+// openServerCommandTerminal opens a terminal tab that runs one command on srv
+// through its SSH connection instead of an interactive login shell. It is the
+// shared entry point for container exec/attach and other server commands that
+// need a real PTY; the command runs under the remote login shell, so callers
+// compose any sudo elevation into the script itself.
+func (a *App) openServerCommandTerminal(srv model.Server, title, command string) {
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return
+	}
+	if srv.ConnectionType != model.ConnectionSSH {
+		a.notify(iui.ToneDanger, "A terminal session needs an SSH connection.")
+		return
+	}
+	if strings.TrimSpace(title) == "" {
+		title = srv.Name
+	}
+	sess := newSession(a.newSessionID(), title)
+	id := srv.ID
+	sess.ServerID = &id
+	sess.ServerName = srv.Name
+	a.addSession(sess)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		conn, err := a.dialer().connect(ctx, srv)
+		if err != nil {
+			a.post(func() { a.failSession(sess, err) })
+			return
+		}
+		env := map[string]string{"COLORTERM": "truecolor"}
+		for k, v := range srv.Environment {
+			env[k] = v
+		}
+		shell, err := conn.OpenShellCommand(ctx, 120, 36, env, command)
+		if err != nil {
+			conn.Close()
+			a.post(func() { a.failSession(sess, err) })
+			return
+		}
+		password := ""
+		if a.store != nil {
+			if cred, err := a.store.CredentialForServer(a.ctx, srv); err == nil &&
+				cred.Type == model.CredentialPassword && cred.Password != nil {
+				password = *cred.Password
+			}
+		}
+		a.post(func() {
+			if a.sessionByID(sess.ID) == nil {
+				_ = shell.Close()
+				_ = conn.Close()
+				return
+			}
+			sess.credPwd = password
+			opts := a.terminalOptions(sess, shell)
+			term, err := terminal.New(opts)
+			if err != nil {
+				_ = shell.Close()
+				_ = conn.Close()
+				a.failSession(sess, err)
+				return
+			}
+			a.finishSessionSetup(sess, term, shell, conn)
+		})
+	}()
 }
