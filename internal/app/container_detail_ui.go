@@ -38,28 +38,25 @@ func (a *App) containerDetailView(srv model.Server, m *serverMetric, st *serverD
 				s.Width(s.Fill), s.Padding(12, 16), s.Gap(8), s.Align(s.Center), s.Wrap(true), s.NoShrink(true),
 			))
 			bar.Children(func() {
-				iui.IconButton("Back to containers", iui.ArrowBackIcon, iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall,
-					OnClick: func() { a.closeContainerDetail(db, ds) },
-				})
+				a.containerIconBtn("Back to containers", iui.ArrowBackIcon, iui.ToneNeutral, false,
+					func() { a.closeContainerDetail(db, ds) },
+				)
 				ui.Text(name).Style(s.Of(
 					s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
 				))
-				iui.Chip(containerRuntimeLabel(ds.env.Runtime) + " · " + containerScopeLabel(ds.env.Scope))
+				a.containerStatusBadge(containerRuntimeLabel(ds.env.Runtime)+" · "+containerScopeLabel(ds.env.Scope), iui.ToneNeutral, iui.DnsIcon)
 				if status := ds.update.Get(); status != nil && status.HasUpdate() {
-					iui.Chip(status.Label())
+					a.containerStatusBadge(status.Label(), iui.ToneWarning, iui.DownloadIcon)
 				}
 				if loading || busy != "" {
 					a.appSpinner(14)
 				}
 				ui.Box().Style(s.Grow(1))
-				iui.IconButton("Refresh container", iui.RefreshIcon, iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading || busy != "",
-					OnClick: func() { a.loadContainerDetail(ds) },
+				a.containerIconBtn("Refresh container", iui.RefreshIcon, iui.ToneNeutral, loading || busy != "", func() {
+					a.loadContainerDetail(ds)
 				})
-				iui.IconButton("Refresh logs", iui.DescriptionIcon, iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: ds.logsLoading.Get(),
-					OnClick: func() { a.refreshContainerLogs(ds) },
+				a.containerIconBtn("Refresh logs", iui.DescriptionIcon, iui.ToneNeutral, ds.logsLoading.Get(), func() {
+					a.refreshContainerLogs(ds)
 				})
 			})
 			actions := ui.Row().Style(s.Of(
@@ -70,68 +67,61 @@ func (a *App) containerDetailView(srv model.Server, m *serverMetric, st *serverD
 				if busy != "" {
 					a.appSpinner(14)
 				}
-				iui.Button("Exec", iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled || !running || !ssh,
-					OnClick: func() { a.openContainerExecDialog(ds, false) },
+				a.containerPillBtn("Exec", iui.TerminalIcon, iui.ToneNeutral, disabled || !running || !ssh, func() {
+					a.openContainerExecDialog(ds, false)
 				})
-				iui.Button("Attach", iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled || !running || !ssh,
-					OnClick: func() { a.openContainerExecDialog(ds, true) },
+				a.containerPillBtn("Attach", iui.CodeIcon, iui.ToneNeutral, disabled || !running || !ssh, func() {
+					a.openContainerExecDialog(ds, true)
 				})
-				iui.Button("Recreate", iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled || ds.inspect.Get() == nil || !ssh,
-					OnClick: func() { a.requestContainerDetailRecreate(ds) },
-				})
+				a.containerActionDivider()
 				if paused {
-					iui.Button("Unpause", iui.ButtonOptions{
-						Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled,
-						OnClick: func() { a.requestContainerDetailAction(ds, "unpause") },
+					a.containerPillBtn("Unpause", iui.PlayCircleIcon, iui.ToneSuccess, disabled, func() {
+						a.requestContainerDetailAction(ds, "unpause")
 					})
-					iui.Button("Stop", iui.ButtonOptions{
-						Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled,
-						OnClick: func() { a.requestContainerDetailAction(ds, "stop") },
+					a.containerPillBtn("Stop", iui.StopIcon, iui.ToneDanger, disabled, func() {
+						a.requestContainerDetailAction(ds, "stop")
 					})
 				} else if running {
-					iui.Button("Stop", iui.ButtonOptions{
-						Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled,
-						OnClick: func() { a.requestContainerDetailAction(ds, "stop") },
+					a.containerPillBtn("Restart", iui.ResetIcon, iui.ToneWarning, disabled, func() {
+						a.requestContainerDetailAction(ds, "restart")
 					})
-					iui.Button("Restart", iui.ButtonOptions{
-						Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled,
-						OnClick: func() { a.requestContainerDetailAction(ds, "restart") },
-					})
-					iui.Button("Pause", iui.ButtonOptions{
-						Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled,
-						OnClick: func() { a.requestContainerDetailAction(ds, "pause") },
-					})
-					iui.Button("Kill", iui.ButtonOptions{
-						Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled,
-						OnClick: func() { a.requestContainerDetailAction(ds, "kill") },
+					a.containerPillBtn("Stop", iui.StopIcon, iui.ToneDanger, disabled, func() {
+						a.requestContainerDetailAction(ds, "stop")
 					})
 				} else {
-					iui.Button("Start", iui.ButtonOptions{
-						Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled,
-						OnClick: func() { a.requestContainerDetailAction(ds, "start") },
+					a.containerPillBtn("Start", iui.PlayArrowFillIcon, iui.ToneSuccess, disabled, func() {
+						a.requestContainerDetailAction(ds, "start")
 					})
 				}
-				iui.Button("Delete", iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled,
-					OnClick: func() { a.requestContainerDetailAction(ds, "remove") },
+				a.containerPillBtn("Recreate", iui.SwapHorizIcon, iui.ToneNeutral, disabled || ds.inspect.Get() == nil || !ssh, func() {
+					a.requestContainerDetailRecreate(ds)
 				})
 				if daemon {
-					iui.Button("Check update", iui.ButtonOptions{
-						Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled,
-						OnClick: func() { a.checkContainerDetailUpdate(ds) },
+					a.containerActionDivider()
+					a.containerPillBtn("Check update", iui.SyncIcon, iui.ToneNeutral, disabled, func() {
+						a.checkContainerDetailUpdate(ds)
 					})
-					iui.Button("Pull image", iui.ButtonOptions{
-						Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled,
-						OnClick: func() { a.requestContainerDetailUpdate(ds, "pull") },
+					a.containerPillBtn("Pull image", iui.DownloadIcon, iui.ToneNeutral, disabled, func() {
+						a.requestContainerDetailUpdate(ds, "pull")
 					})
-					iui.Button("Update", iui.ButtonOptions{
-						Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled,
-						OnClick: func() { a.requestContainerDetailUpdate(ds, "update") },
+					a.containerPillBtn("Update", iui.UploadIcon, iui.TonePrimary, disabled, func() {
+						a.requestContainerDetailUpdate(ds, "update")
 					})
 				}
+				a.containerMenuBtn("More actions for "+name, disabled, func(menu *ui.Menu) {
+					if running && !paused {
+						menu.Item("Pause").Disabled(disabled).OnClick(func() {
+							a.requestContainerDetailAction(ds, "pause")
+						})
+						menu.Item("Kill").Danger().Disabled(disabled).OnClick(func() {
+							a.requestContainerDetailAction(ds, "kill")
+						})
+						menu.Separator()
+					}
+					menu.Item("Delete").Danger().Disabled(disabled).OnClick(func() {
+						a.requestContainerDetailAction(ds, "remove")
+					})
+				})
 			})
 		})
 		iui.ScrollView(iui.ScrollOptions{Color: p.Container}, func() {
@@ -177,12 +167,15 @@ func (a *App) containerDetailOverview(ds *containerDetailState) {
 		identity := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)))
 		identity.Children(func() {
 			icon := iui.StopIcon
-			color := p.OnSurfaceVariant
-			if in.IsRunning() {
+			tone := iui.ToneNeutral
+			if in.IsPaused() {
+				icon = iui.PauseCircleIcon
+				tone = iui.ToneWarning
+			} else if in.IsRunning() {
 				icon = iui.PlayCircleIcon
-				color = p.Primary
+				tone = iui.ToneSuccess
 			}
-			icon.Element(20).Style(s.TextColor(color), s.NoShrink(true))
+			a.containerIconTile(icon, tone, 34)
 			info := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2)))
 			info.Children(func() {
 				ui.Text(in.Name).Style(s.Of(
@@ -194,25 +187,26 @@ func (a *App) containerDetailOverview(ds *containerDetailState) {
 					s.NoWrap(true), s.Overflow(s.Clip),
 				))
 			})
-			iui.Chip(firstNonEmptyString(in.Status, in.State))
+			a.containerStatusBadge(firstNonEmptyString(in.Status, in.State), tone, iui.Icon{})
 		})
 		if update != nil && update.HasUpdate() {
-			row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)))
+			row := ui.Row().Style(s.Of(
+				s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true),
+				s.Padding(8, 10), s.Radius(radiusSm), s.Background(p.WarningContainer.Alpha(0.45)),
+			))
 			row.Children(func() {
-				iui.Chip(update.Label())
+				a.containerStatusBadge(update.Label(), iui.ToneWarning, iui.DownloadIcon)
 				if update.Image != "" {
 					ui.Text(update.Image).Style(s.Of(
-						s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
+						s.Grow(1), s.MinWidth(0), s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
 					))
 				}
 				if daemon {
-					iui.Button("Pull image", iui.ButtonOptions{
-						Kind: iui.KindQuiet, Size: iui.SizeXSmall,
-						OnClick: func() { a.requestContainerDetailUpdate(ds, "pull") },
+					a.containerPillBtn("Pull image", iui.DownloadIcon, iui.ToneNeutral, false, func() {
+						a.requestContainerDetailUpdate(ds, "pull")
 					})
-					iui.Button("Update", iui.ButtonOptions{
-						Kind: iui.KindQuiet, Size: iui.SizeXSmall,
-						OnClick: func() { a.requestContainerDetailUpdate(ds, "update") },
+					a.containerPillBtn("Update", iui.UploadIcon, iui.TonePrimary, false, func() {
+						a.requestContainerDetailUpdate(ds, "update")
 					})
 				}
 			})
@@ -303,7 +297,7 @@ func (a *App) containerKeyValue(label, value string, mono bool) {
 func (a *App) containerStatChip(label, value string) {
 	p := a.colors
 	chip := ui.Column().Style(s.Of(
-		s.Width(150), s.Padding(10), s.Gap(3), s.Radius(iui.RadiusMark), s.Background(p.Container),
+		s.Width(150), s.Padding(10), s.Gap(3), s.Radius(radiusSm), s.Background(p.Container),
 	))
 	chip.Children(func() {
 		ui.Text(label).Style(s.Of(s.Font(uiFontSans), s.FontSize(10), s.TextColor(p.OnSurfaceVariant)))
@@ -401,7 +395,7 @@ func (a *App) containerDetailLogs(ds *containerDetailState) {
 		iui.Note(iui.ToneDanger, errMsg)
 	}
 	block := ui.Column().Style(s.Of(
-		s.Width(s.Fill), s.Padding(10, 12), s.Radius(iui.RadiusMark),
+		s.Width(s.Fill), s.Padding(10, 12), s.Radius(radiusSm),
 		s.Background(p.Container.Alpha(0.75)),
 	))
 	block.Children(func() {
@@ -431,7 +425,7 @@ func (a *App) containerDetailRerun(ds *containerDetailState) {
 		s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.4),
 	))
 	block := ui.Column().Style(s.Of(
-		s.Width(s.Fill), s.Padding(10, 12), s.Radius(iui.RadiusMark), s.Background(p.Container),
+		s.Width(s.Fill), s.Padding(10, 12), s.Radius(radiusSm), s.Background(p.Container),
 	))
 	block.Children(func() {
 		ui.Text(command).Style(s.Of(
@@ -530,7 +524,7 @@ func (a *App) containerDetailDetails(ds *containerDetailState) {
 			})
 		})
 		block := ui.Column().Style(s.Of(
-			s.Width(s.Fill), s.Padding(10, 12), s.Radius(iui.RadiusMark), s.Background(p.Container),
+			s.Width(s.Fill), s.Padding(10, 12), s.Radius(radiusSm), s.Background(p.Container),
 		))
 		block.Children(func() {
 			ui.Text(raw).Style(s.Of(

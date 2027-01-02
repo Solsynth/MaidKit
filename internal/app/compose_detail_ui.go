@@ -34,26 +34,28 @@ func (a *App) composeDetailView(srv model.Server, m *serverMetric, st *serverDet
 				s.Width(s.Fill), s.Padding(12, 16), s.Gap(8), s.Align(s.Center), s.Wrap(true), s.NoShrink(true),
 			))
 			bar.Children(func() {
-				iui.IconButton("Back to containers", iui.ArrowBackIcon, iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall,
-					OnClick: func() { a.closeComposeDetail(db, ds) },
-				})
-				iui.FolderIcon.Element(16).Style(s.TextColor(p.OnSurfaceVariant), s.NoShrink(true))
+				a.containerIconBtn("Back to containers", iui.ArrowBackIcon, iui.ToneNeutral, false,
+					func() { a.closeComposeDetail(db, ds) },
+				)
+				a.containerIconTile(iui.FolderIcon, iui.TonePrimary, 28)
 				ui.Text(ds.project).Style(s.Of(
 					s.Font(uiFontMono), s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
 				))
-				iui.Chip(containerRuntimeLabel(ds.runtime) + " · " + containerScopeLabel(ds.scope))
-				iui.Chip(fmt.Sprintf("%d/%d running", running, len(services)))
+				a.containerStatusBadge(containerRuntimeLabel(ds.runtime)+" · "+containerScopeLabel(ds.scope), iui.ToneNeutral, iui.DnsIcon)
+				countTone := iui.ToneNeutral
+				if len(services) > 0 && running == len(services) {
+					countTone = iui.ToneSuccess
+				} else if running > 0 {
+					countTone = iui.ToneWarning
+				}
+				a.containerStatusBadge(fmt.Sprintf("%d/%d running", running, len(services)), countTone, iui.Icon{})
 				if loading || busy != "" {
 					a.appSpinner(14)
 				}
 				ui.Box().Style(s.Grow(1))
-				iui.IconButton("Refresh compose project", iui.RefreshIcon, iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading || busy != "",
-					OnClick: func() {
-						a.loadComposeDetail(ds)
-						a.loadComposeFile(ds)
-					},
+				a.containerIconBtn("Refresh compose project", iui.RefreshIcon, iui.ToneNeutral, loading || busy != "", func() {
+					a.loadComposeDetail(ds)
+					a.loadComposeFile(ds)
 				})
 			})
 			actions := ui.Row().Style(s.Of(
@@ -64,23 +66,29 @@ func (a *App) composeDetailView(srv model.Server, m *serverMetric, st *serverDet
 				if busy != "" {
 					a.appSpinner(14)
 				}
-				for _, item := range []struct{ verb, label string }{
-					{"up", "Start stack"},
-					{"stop", "Stop stack"},
-					{"restart", "Restart stack"},
-					{"pull", "Pull stack"},
-					{"recreate", "Recreate stack"},
-					{"update", "Update stack"},
-				} {
-					item := item
-					iui.Button(item.label, iui.ButtonOptions{
-						Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled,
-						OnClick: func() { a.requestComposeDetailAction(ds, item.verb) },
+				a.containerPillBtn("Start stack", iui.PlayArrowFillIcon, iui.ToneSuccess, disabled, func() {
+					a.requestComposeDetailAction(ds, "up")
+				})
+				a.containerPillBtn("Restart stack", iui.ResetIcon, iui.ToneWarning, disabled, func() {
+					a.requestComposeDetailAction(ds, "restart")
+				})
+				a.containerPillBtn("Stop stack", iui.StopIcon, iui.ToneDanger, disabled, func() {
+					a.requestComposeDetailAction(ds, "stop")
+				})
+				a.containerActionDivider()
+				a.containerPillBtn("Update stack", iui.UploadIcon, iui.TonePrimary, disabled, func() {
+					a.requestComposeDetailAction(ds, "update")
+				})
+				a.containerPillBtn("Edit compose file", iui.EditIcon, iui.ToneNeutral, disabled || !containerSSHFallback(ds.srv), func() {
+					a.openComposeEditor(ds)
+				})
+				a.containerMenuBtn("More actions for "+ds.project, disabled, func(menu *ui.Menu) {
+					menu.Item("Pull stack").Disabled(disabled).OnClick(func() {
+						a.requestComposeDetailAction(ds, "pull")
 					})
-				}
-				iui.Button("Edit compose file", iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: disabled || !containerSSHFallback(ds.srv),
-					OnClick: func() { a.openComposeEditor(ds) },
+					menu.Item("Recreate stack").Disabled(disabled).OnClick(func() {
+						a.requestComposeDetailAction(ds, "recreate")
+					})
 				})
 			})
 		})
@@ -108,7 +116,7 @@ func (a *App) composeDetailOverview(ds *composeDetailState) {
 	errMsg := ds.errMsg.Get()
 	services := ds.services.Get()
 	a.containerCard("Overview", iui.InfoIcon, func() {
-		iui.Chip(fmt.Sprintf("%d services", len(services)))
+		a.containerStatusBadge(fmt.Sprintf("%d services", len(services)), iui.ToneNeutral, iui.Icon{})
 	}, func() {
 		if loading && !loaded {
 			ui.Row().Style(s.Of(s.Padding(20), s.Justify(s.Center), s.Align(s.Center), s.Gap(8))).Children(func() {
@@ -198,68 +206,64 @@ func (a *App) composeDetailServices(ds *composeDetailState) {
 		svc := svc
 		c := svc.Container
 		row := ui.Row().Style(s.Of(
+			controlMotion,
 			s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Align(s.Center),
-			s.Radius(iui.RadiusMark), s.Background(p.Container),
+			s.Radius(radiusSm), s.Background(p.Container),
+			s.Hover(s.Background(blend(p.OnSurface, p.Container, 0.04))),
 		))
 		row.Children(func() {
 			icon := iui.StopIcon
-			color := p.OnSurfaceVariant
+			tone := iui.ToneNeutral
 			if isContainerPaused(c.State) {
 				icon = iui.PauseCircleIcon
-				color = p.Tertiary
+				tone = iui.ToneWarning
 			} else if isContainerRunning(c.State) {
 				icon = iui.CheckCircleIcon
-				color = p.Primary
+				tone = iui.ToneSuccess
 			}
-			icon.Element(16).Style(s.TextColor(color), s.NoShrink(true))
-			info := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2)))
+			a.containerIconTile(icon, tone, 28)
+			info := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2), s.Overflow(s.Clip)))
 			info.Children(func() {
 				ui.Text(c.Name).Style(s.Of(
-					s.Font(uiFontMono), s.FontSize(12), s.TextColor(p.OnSurface),
-					s.NoWrap(true), s.Overflow(s.Clip),
+					s.Width(s.Fill), s.MinWidth(0), s.Font(uiFontMono), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
+					s.NoWrap(true), s.MaxLines(1), s.Overflow(s.Clip),
 				))
 				meta := c.State
 				if c.Status != "" {
 					meta += " · " + c.Status
 				}
 				ui.Text(firstNonEmptyString(c.Image, "—") + " · " + meta).Style(s.Of(
-					s.Font(uiFontMono), s.FontSize(10), s.TextColor(p.OnSurfaceVariant),
-					s.NoWrap(true), s.Overflow(s.Clip),
+					s.Width(s.Fill), s.MinWidth(0), s.Font(uiFontMono), s.FontSize(10), s.TextColor(p.OnSurfaceVariant),
+					s.NoWrap(true), s.MaxLines(1), s.Overflow(s.Clip),
 				))
 			})
-			iui.IconButton("Open "+c.Name, iui.ChevronRightIcon, iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall,
-				OnClick: func() {
+			actions := ui.Row().Style(s.Of(s.Gap(4), s.Align(s.Center), s.NoShrink(true)))
+			actions.Children(func() {
+				if isContainerPaused(c.State) {
+					a.containerIconBtn("Unpause "+c.Name, iui.PlayCircleIcon, iui.ToneSuccess, false, func() {
+						a.requestComposeServiceAction(ds, svc, "unpause")
+					})
+					a.containerIconBtn("Stop "+c.Name, iui.StopIcon, iui.ToneDanger, false, func() {
+						a.requestComposeServiceAction(ds, svc, "stop")
+					})
+				} else if isContainerRunning(c.State) {
+					a.containerIconBtn("Restart "+c.Name, iui.ResetIcon, iui.ToneWarning, false, func() {
+						a.requestComposeServiceAction(ds, svc, "restart")
+					})
+					a.containerIconBtn("Stop "+c.Name, iui.StopIcon, iui.ToneDanger, false, func() {
+						a.requestComposeServiceAction(ds, svc, "stop")
+					})
+				} else {
+					a.containerIconBtn("Start "+c.Name, iui.PlayArrowFillIcon, iui.ToneSuccess, false, func() {
+						a.requestComposeServiceAction(ds, svc, "start")
+					})
+				}
+				a.containerIconBtn("Delete "+c.Name, iui.DeleteIcon, iui.ToneDanger, false, func() {
+					a.requestComposeServiceAction(ds, svc, "remove")
+				})
+				a.containerIconBtn("Open "+c.Name, iui.ChevronRightIcon, iui.ToneNeutral, false, func() {
 					a.openContainerDetailFromCompose(ds.srv, ds.m, ds.st, containerStateFor(ds.st), ds, svc)
-				},
-			})
-			if isContainerPaused(c.State) {
-				iui.IconButton("Unpause "+c.Name, iui.PlayCircleIcon, iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall,
-					OnClick: func() { a.requestComposeServiceAction(ds, svc, "unpause") },
 				})
-				iui.IconButton("Stop "+c.Name, iui.StopIcon, iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall,
-					OnClick: func() { a.requestComposeServiceAction(ds, svc, "stop") },
-				})
-			} else if isContainerRunning(c.State) {
-				iui.IconButton("Stop "+c.Name, iui.StopIcon, iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall,
-					OnClick: func() { a.requestComposeServiceAction(ds, svc, "stop") },
-				})
-				iui.IconButton("Restart "+c.Name, iui.ResetIcon, iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall,
-					OnClick: func() { a.requestComposeServiceAction(ds, svc, "restart") },
-				})
-			} else {
-				iui.IconButton("Start "+c.Name, iui.PlayCircleIcon, iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall,
-					OnClick: func() { a.requestComposeServiceAction(ds, svc, "start") },
-				})
-			}
-			iui.IconButton("Delete "+c.Name, iui.DeleteIcon, iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall,
-				OnClick: func() { a.requestComposeServiceAction(ds, svc, "remove") },
 			})
 		})
 	}
@@ -323,7 +327,7 @@ func (a *App) composeDetailLogs(ds *composeDetailState) {
 		iui.Note(iui.ToneDanger, errMsg)
 	}
 	block := ui.Column().Style(s.Of(
-		s.Width(s.Fill), s.Padding(10, 12), s.Radius(iui.RadiusMark), s.Background(p.Container.Alpha(0.75)),
+		s.Width(s.Fill), s.Padding(10, 12), s.Radius(radiusSm), s.Background(p.Container.Alpha(0.75)),
 	))
 	block.Children(func() {
 		if strings.TrimSpace(logs) == "" {
@@ -394,7 +398,7 @@ func (a *App) composeDetailFile(ds *composeDetailState) {
 		return
 	}
 	block := ui.Column().Style(s.Of(
-		s.Width(s.Fill), s.Padding(10, 12), s.Radius(iui.RadiusMark), s.Background(p.Container),
+		s.Width(s.Fill), s.Padding(10, 12), s.Radius(radiusSm), s.Background(p.Container),
 	))
 	block.Children(func() {
 		ui.Text(file.Content).Style(s.Of(

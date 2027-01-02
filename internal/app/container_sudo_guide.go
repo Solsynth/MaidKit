@@ -436,7 +436,7 @@ func (a *App) containerCodeBlock(label, value string, maxHeight float32) {
 			height = 160
 		}
 		block := ui.Box().Style(s.Of(
-			s.Width(s.Fill), s.Height(height), s.Radius(iui.RadiusMark),
+			s.Width(s.Fill), s.Height(height), s.Radius(radiusSm),
 			s.Background(p.Container), s.Overflow(s.Clip),
 		))
 		block.Children(func() {

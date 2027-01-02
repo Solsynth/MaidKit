@@ -200,8 +200,12 @@ func TestDetailContainersTabDaemon(t *testing.T) {
 		t.Fatalf("stop request = %+v", req)
 	}
 
-	// Pull container image (from the update badge).
-	if err := tt.Click("Pull image for web"); err != nil {
+	// Pull container image (from the overflow menu).
+	if err := tt.Click("More actions for web"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.ChooseMenuItem("Pull image"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, tt, func() bool { return fake.count("POST", "/api/v1/containers/web123/pull") == 1 }, "pull request")
@@ -220,8 +224,12 @@ func TestDetailContainersTabDaemon(t *testing.T) {
 	}, "update task polling")
 	waitIdle()
 
-	// Update check button.
-	if err := tt.Click("Check update for web"); err != nil {
+	// Update check action (from the overflow menu).
+	if err := tt.Click("More actions for web"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.ChooseMenuItem("Check update"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, tt, func() bool {
@@ -265,7 +273,11 @@ func TestDetailContainersTabDaemon(t *testing.T) {
 		req.Body["path"] != "/srv/stacks" || req.Body["depth"] != float64(2) {
 		t.Fatalf("scan request = %+v", req)
 	}
-	if err := tt.Click("Unassign storefront"); err != nil {
+	if err := tt.Click("More actions for storefront"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.ChooseMenuItem("Unassign stack"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, tt, func() bool { return tt.HasText("Unassign storefront?") }, "unassign confirm")
