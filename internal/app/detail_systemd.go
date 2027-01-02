@@ -304,7 +304,7 @@ func systemdActionCommand(username, action, unit string) (string, error) {
 		return "", fmt.Errorf("invalid systemd unit name: %q", unit)
 	}
 	switch action {
-	case "start", "stop", "restart":
+	case "start", "stop", "restart", "reload", "enable", "disable":
 	default:
 		return "", fmt.Errorf("unsupported systemd action: %q", action)
 	}
@@ -319,9 +319,65 @@ func systemdPastLabel(action string) string {
 		return "Stopped"
 	case "restart":
 		return "Restarted"
+	case "reload":
+		return "Reloaded"
+	case "enable":
+		return "Enabled"
+	case "disable":
+		return "Disabled"
 	default:
 		return capitalize(action)
 	}
+}
+
+func systemdActionDestructive(action string) bool {
+	return action == "stop" || action == "disable"
+}
+
+// systemdConfirmMessage mirrors Flutter's per-action confirmation copy.
+func systemdConfirmMessage(unit systemdUnit, action string, critical bool) string {
+	var base string
+	switch action {
+	case "start":
+		base = fmt.Sprintf("Start %s on this host?", unit.Name)
+	case "stop":
+		base = fmt.Sprintf("Stop %s on this host? Active connections handled by it will be dropped.", unit.Name)
+	case "restart":
+		base = fmt.Sprintf("Restart %s on this host? Connections may drop while it restarts.", unit.Name)
+	case "reload":
+		base = fmt.Sprintf("Reload %s on this host?", unit.Name)
+	case "enable":
+		base = fmt.Sprintf("Enable %s to start automatically on boot?", unit.Name)
+	case "disable":
+		base = fmt.Sprintf("Disable %s from starting automatically on boot?", unit.Name)
+	default:
+		base = fmt.Sprintf("Run systemctl %s on %s from this server.", action, unit.Name)
+	}
+	if critical && (action == "stop" || action == "restart" || action == "disable") {
+		base += " This unit is critical for remote access or networking; stopping or disabling it may lock you out."
+	}
+	return base
+}
+
+// systemdUnitStatusCommand builds the status read command for a unit.
+func systemdUnitStatusCommand(username, unit string) (string, error) {
+	name := normalizeSystemdUnitName(unit)
+	if !isValidSystemdUnitName(name) {
+		return "", fmt.Errorf("invalid systemd unit name: %q", unit)
+	}
+	return rootCommandPrefix(username) + "systemctl status " + shellSingleQuote(name) + " --no-pager -l -n 30", nil
+}
+
+// systemdUnitLogsCommand builds the journal read command for a unit.
+func systemdUnitLogsCommand(username, unit string, lines int) (string, error) {
+	name := normalizeSystemdUnitName(unit)
+	if !isValidSystemdUnitName(name) {
+		return "", fmt.Errorf("invalid systemd unit name: %q", unit)
+	}
+	if lines <= 0 {
+		lines = 200
+	}
+	return rootCommandPrefix(username) + fmt.Sprintf("journalctl -u %s -n %d --no-pager -o short-iso", shellSingleQuote(name), lines), nil
 }
 
 // loadServerSystemd probes systemd over SSH and parses the unit list.
@@ -347,21 +403,20 @@ func (a *App) loadServerSystemd(srv model.Server, st *serverDetailState) {
 	}()
 }
 
-// requestSystemdAction confirms stop/restart (and any critical unit) before
-// running the systemctl verb and refreshing the unit list.
+// requestSystemdAction confirms destructive, restart, enable and critical-unit
+// actions before running the systemctl verb and refreshing the unit list.
 func (a *App) requestSystemdAction(srv model.Server, st *serverDetailState, unit systemdUnit, action string) {
-	needsConfirm := action == "stop" || action == "restart" || isCriticalSystemdUnit(unit.Name)
+	critical := isCriticalSystemdUnit(unit.Name)
+	destructive := systemdActionDestructive(action)
+	needsConfirm := destructive || action == "restart" || action == "enable" || critical
 	if !needsConfirm {
 		a.runSystemdAction(srv, st, unit, action)
 		return
 	}
 	title := fmt.Sprintf("%s %s?", capitalize(action), unit.Name)
-	body := fmt.Sprintf("Run systemctl %s on %s from this server.", action, unit.Name)
-	if critical := isCriticalSystemdUnit(unit.Name); critical && (action == "stop" || action == "restart") {
-		body += " This unit is critical for remote access or networking; stopping it may lock you out."
-	}
+	body := systemdConfirmMessage(unit, action, critical)
 	tone := iui.ToneNeutral
-	if action == "stop" || action == "restart" {
+	if destructive || action == "restart" {
 		tone = iui.ToneDanger
 	}
 	a.openConfirm(title, body, capitalize(action)+" service", tone, func() {
@@ -398,6 +453,7 @@ func (a *App) runSystemdAction(srv model.Server, st *serverDetailState, unit sys
 
 func (a *App) detailSystemdTab(srv model.Server, st *serverDetailState) {
 	p := a.colors
+	ss := systemdStateFor(st)
 	col := ui.Column().Style(s.Of(
 		tabBodyMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
 		s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0),
@@ -431,6 +487,7 @@ func (a *App) detailSystemdTab(srv model.Server, st *serverDetailState) {
 				snap := st.svcSnapshot.Get()
 				query := strings.ToLower(strings.TrimSpace(st.svcQuery.Get()))
 				busyUnit := st.svcBusy.Get()
+				filter := ss.filter.Get()
 
 				wrap := ui.Column().Style(s.Of(s.Width(s.Fill), s.Padding(0, 16, 16, 16), s.Gap(4)))
 				wrap.Children(func() {
@@ -499,9 +556,28 @@ func (a *App) detailSystemdTab(srv model.Server, st *serverDetailState) {
 						s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant), s.Padding(4, 6),
 					))
 
+					// Filter chips: All / Active / Failed / Inactive, with counts.
+					chips := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(6), s.Wrap(true), s.Align(s.Center), s.Padding(0, 6)))
+					chips.Children(func() {
+						filters := systemdFilterLabels(*snap)
+						for _, f := range filters {
+							f := f
+							selected := filter == f.ID
+							if filter == "" && f.ID == systemdFilterAll {
+								selected = true
+							}
+							a.runtimeToggleChip(f.Label, selected, func() {
+								ss.filter.Set(f.ID)
+							})
+						}
+					})
+
 					shown := 0
 					for _, u := range snap.Units {
 						u := u
+						if !systemdUnitMatchesFilter(u, filter) {
+							continue
+						}
 						if query != "" {
 							hay := strings.ToLower(u.Name + " " + u.Description)
 							if !strings.Contains(hay, query) {
@@ -545,19 +621,45 @@ func (a *App) detailSystemdTab(srv model.Server, st *serverDetailState) {
 								a.appSpinner(16)
 							case busyUnit != "":
 								// Another unit action is in flight.
-							case !u.isActive():
-								iui.IconButton("Start "+u.Name, iui.PlayCircleIcon, iui.ButtonOptions{
-									Kind: iui.KindQuiet, Size: iui.SizeSmall,
-									OnClick: func() { a.requestSystemdAction(srv, st, u, "start") },
-								})
 							default:
-								iui.IconButton("Stop "+u.Name, iui.StopIcon, iui.ButtonOptions{
+								if !u.isActive() {
+									iui.IconButton("Start "+u.Name, iui.PlayCircleIcon, iui.ButtonOptions{
+										Kind: iui.KindQuiet, Size: iui.SizeSmall,
+										OnClick: func() { a.requestSystemdAction(srv, st, u, "start") },
+									})
+								} else {
+									iui.IconButton("Stop "+u.Name, iui.StopIcon, iui.ButtonOptions{
+										Kind: iui.KindQuiet, Size: iui.SizeSmall,
+										OnClick: func() { a.requestSystemdAction(srv, st, u, "stop") },
+									})
+									iui.IconButton("Restart "+u.Name, iui.ResetIcon, iui.ButtonOptions{
+										Kind: iui.KindQuiet, Size: iui.SizeSmall,
+										OnClick: func() { a.requestSystemdAction(srv, st, u, "restart") },
+									})
+									iui.IconButton("Reload "+u.Name, iui.SyncIcon, iui.ButtonOptions{
+										Kind: iui.KindQuiet, Size: iui.SizeSmall,
+										OnClick: func() { a.requestSystemdAction(srv, st, u, "reload") },
+									})
+								}
+								if u.canEnable() {
+									iui.IconButton("Enable "+u.Name, iui.CheckCircleIcon, iui.ButtonOptions{
+										Kind: iui.KindQuiet, Size: iui.SizeSmall,
+										OnClick: func() { a.requestSystemdAction(srv, st, u, "enable") },
+									})
+								}
+								if u.canDisable() {
+									iui.IconButton("Disable "+u.Name, iui.CancelIcon, iui.ButtonOptions{
+										Kind: iui.KindQuiet, Size: iui.SizeSmall,
+										OnClick: func() { a.requestSystemdAction(srv, st, u, "disable") },
+									})
+								}
+								iui.IconButton("Status "+u.Name, iui.InfoIcon, iui.ButtonOptions{
 									Kind: iui.KindQuiet, Size: iui.SizeSmall,
-									OnClick: func() { a.requestSystemdAction(srv, st, u, "stop") },
+									OnClick: func() { a.openSystemdUnitSheet(srv, st, u, systemdSheetStatus) },
 								})
-								iui.IconButton("Restart "+u.Name, iui.ResetIcon, iui.ButtonOptions{
+								iui.IconButton("Logs "+u.Name, iui.TerminalIcon, iui.ButtonOptions{
 									Kind: iui.KindQuiet, Size: iui.SizeSmall,
-									OnClick: func() { a.requestSystemdAction(srv, st, u, "restart") },
+									OnClick: func() { a.openSystemdUnitSheet(srv, st, u, systemdSheetLogs) },
 								})
 							}
 						})
@@ -573,4 +675,5 @@ func (a *App) detailSystemdTab(srv model.Server, st *serverDetailState) {
 			})
 		})
 	})
+	a.systemdUnitDialog(srv, st, ss)
 }

@@ -13,8 +13,25 @@ import (
 )
 
 func (a *App) detailContainersTab(srv model.Server, m *serverMetric, st *serverDetailState) {
-	p := a.colors
 	db := containerStateFor(st)
+	ui.Dynamic(func() {
+		if view := db.detail.Get(); view != nil {
+			if view.Kind == containerDetailKindCompose && view.Compose != nil {
+				a.composeDetailView(srv, m, st, db, view.Compose)
+				return
+			}
+			if view.Container != nil {
+				a.containerDetailView(srv, m, st, db, view.Container)
+				return
+			}
+		}
+		a.containerListView(srv, m, st, db)
+	})
+	a.composeScanDialog(srv, m, st)
+}
+
+func (a *App) containerListView(srv model.Server, m *serverMetric, st *serverDetailState, db *containerTabState) {
+	p := a.colors
 	col := ui.Column().Style(s.Of(
 		tabBodyMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
 		s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0),
@@ -180,6 +197,12 @@ func (a *App) containerStacksCard(srv model.Server, m *serverMetric, st *serverD
 							s.NoWrap(true), s.Overflow(s.Clip),
 						))
 					}
+					iui.IconButton("Open "+stack.Project, iui.ChevronRightIcon, iui.ButtonOptions{
+						Kind: iui.KindQuiet, Size: iui.SizeSmall,
+						OnClick: func() {
+							a.openComposeDetail(srv, m, st, db, stack, "", "root")
+						},
+					})
 				})
 				meta := []string{}
 				if stack.Directory != "" {
@@ -271,6 +294,19 @@ func (a *App) containerEnvironmentCard(srv model.Server, m *serverMetric, st *se
 						s.Font(uiFontMono), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
 					))
 					iui.Chip(fmt.Sprintf("%d", len(projects[project])))
+					iui.IconButton("Open "+project, iui.ChevronRightIcon, iui.ButtonOptions{
+						Kind: iui.KindQuiet, Size: iui.SizeSmall,
+						OnClick: func() {
+							project := project
+							stack := maidcafe.ComposeStack{Project: project}
+							for _, c := range projects[project] {
+								stack.Containers = append(stack.Containers, maidcafe.ComposeStackContainer{
+									ID: c.ID, Name: c.Name, Image: c.Image, State: c.State, Runtime: env.Runtime,
+								})
+							}
+							a.openComposeDetail(srv, m, st, db, stack, env.Runtime, env.Scope)
+						},
+					})
 				})
 				for _, c := range projects[project] {
 					a.containerRow(srv, m, st, db, env, c, updates, busy)
@@ -331,6 +367,10 @@ func (a *App) containerRow(srv model.Server, m *serverMetric, st *serverDetailSt
 					iui.Chip(status.Label())
 				}
 			}
+		})
+		iui.IconButton("Open "+c.Name, iui.ChevronRightIcon, iui.ButtonOptions{
+			Kind: iui.KindQuiet, Size: iui.SizeSmall,
+			OnClick: func() { a.openContainerDetail(srv, m, st, db, env, c) },
 		})
 		if busy == key || busy == "container:"+c.ID || busy == "update:"+c.ID {
 			a.appSpinner(16)

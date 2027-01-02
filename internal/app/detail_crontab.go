@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
 	"regexp"
 	"strings"
 	"time"
@@ -94,6 +95,181 @@ func (d crontabDocument) jobs() []cronEntry {
 		}
 	}
 	return out
+}
+
+// toCrontabText reconstructs the crontab file written by `crontab -`.
+func (d crontabDocument) toCrontabText() string {
+	if len(d.Entries) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, entry := range d.Entries {
+		b.WriteString(entry.Raw)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func (d crontabDocument) addingJob(job cronEntry) crontabDocument {
+	entries := make([]cronEntry, 0, len(d.Entries)+1)
+	entries = append(entries, d.Entries...)
+	entries = append(entries, job)
+	return crontabDocument{Entries: entries, Exists: true}
+}
+
+func (d crontabDocument) replacingJob(jobIndex int, newJob cronEntry) crontabDocument {
+	entries := make([]cronEntry, 0, len(d.Entries))
+	seen := 0
+	for _, entry := range d.Entries {
+		if entry.isJob() {
+			if seen == jobIndex {
+				entries = append(entries, newJob)
+			} else {
+				entries = append(entries, entry)
+			}
+			seen++
+		} else {
+			entries = append(entries, entry)
+		}
+	}
+	return crontabDocument{Entries: entries, Exists: true}
+}
+
+func (d crontabDocument) removingJob(jobIndex int) crontabDocument {
+	entries := make([]cronEntry, 0, len(d.Entries))
+	seen := 0
+	for _, entry := range d.Entries {
+		if entry.isJob() {
+			if seen != jobIndex {
+				entries = append(entries, entry)
+			}
+			seen++
+		} else {
+			entries = append(entries, entry)
+		}
+	}
+	return crontabDocument{Entries: entries, Exists: true}
+}
+
+// cronInstallCommand builds the remote command that replaces (or removes) the
+// user's crontab from a document, mirroring Flutter's installCrontab.
+func cronInstallCommand(doc crontabDocument) (string, bool) {
+	text := doc.toCrontabText()
+	if strings.TrimSpace(text) == "" {
+		return "crontab -r", true
+	}
+	if !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
+	encoded := base64.StdEncoding.EncodeToString([]byte(text))
+	return "echo " + encoded + " | base64 -d | crontab -", false
+}
+
+var cronFieldPattern = regexp.MustCompile(`^[0-9A-Za-z*/,_-]+$`)
+
+var cronMacroNames = map[string]bool{
+	"@reboot": true, "@yearly": true, "@annually": true, "@monthly": true,
+	"@weekly": true, "@daily": true, "@midnight": true, "@hourly": true,
+}
+
+type cronJobDraft struct {
+	Minute     string
+	Hour       string
+	DayOfMonth string
+	Month      string
+	DayOfWeek  string
+	Command    string
+}
+
+func (d cronJobDraft) trimmed() cronJobDraft {
+	return cronJobDraft{
+		Minute:     strings.TrimSpace(d.Minute),
+		Hour:       strings.TrimSpace(d.Hour),
+		DayOfMonth: strings.TrimSpace(d.DayOfMonth),
+		Month:      strings.TrimSpace(d.Month),
+		DayOfWeek:  strings.TrimSpace(d.DayOfWeek),
+		Command:    strings.TrimSpace(d.Command),
+	}
+}
+
+func formatCronJob(draft cronJobDraft) string {
+	d := draft.trimmed()
+	if strings.HasPrefix(d.Minute, "@") {
+		return d.Minute + " " + d.Command
+	}
+	return strings.Join([]string{d.Minute, d.Hour, d.DayOfMonth, d.Month, d.DayOfWeek, d.Command}, " ")
+}
+
+func cronJobEntry(draft cronJobDraft) cronEntry {
+	d := draft.trimmed()
+	entry := cronEntry{
+		Raw:     formatCronJob(d),
+		Kind:    cronKindJob,
+		Minute:  d.Minute,
+		Command: d.Command,
+	}
+	if !strings.HasPrefix(d.Minute, "@") {
+		entry.Hour = d.Hour
+		entry.DayOfMonth = d.DayOfMonth
+		entry.Month = d.Month
+		entry.DayOfWeek = d.DayOfWeek
+	}
+	return entry
+}
+
+func validateCronField(label, value string) string {
+	v := strings.TrimSpace(value)
+	if v == "" {
+		return label + " is required."
+	}
+	if strings.HasPrefix(v, "@") {
+		if cronMacroNames[strings.ToLower(v)] {
+			return ""
+		}
+		return label + " uses an unknown schedule macro."
+	}
+	if !cronFieldPattern.MatchString(v) {
+		return label + " contains characters cron does not accept."
+	}
+	return ""
+}
+
+// validateCronJob mirrors Flutter's required-field checks and adds basic cron
+// field syntax validation so malformed schedules are rejected before install.
+func validateCronJob(draft cronJobDraft) string {
+	d := draft.trimmed()
+	if strings.HasPrefix(d.Minute, "@") {
+		if err := validateCronField("Minute", d.Minute); err != "" {
+			return err
+		}
+	} else {
+		for _, field := range []struct{ label, value string }{
+			{"Minute", d.Minute},
+			{"Hour", d.Hour},
+			{"Day of month", d.DayOfMonth},
+			{"Month", d.Month},
+			{"Day of week", d.DayOfWeek},
+		} {
+			if err := validateCronField(field.label, field.value); err != "" {
+				return err
+			}
+		}
+	}
+	if d.Command == "" {
+		return "Command is required."
+	}
+	if strings.ContainsAny(d.Command, "\r\n") {
+		return "Command must be a single line."
+	}
+	return ""
+}
+
+func (d cronJobDraft) preview() string {
+	entry := cronJobEntry(d)
+	if summary := entry.scheduleSummary(); summary != "" {
+		return strings.TrimSpace(summary)
+	}
+	return strings.TrimSpace(entry.scheduleLabel())
 }
 
 var cronEnvPattern = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=(.*)$`)
@@ -193,6 +369,7 @@ func (a *App) loadServerCrontab(srv model.Server, st *serverDetailState) {
 
 func (a *App) detailCrontabTab(srv model.Server, st *serverDetailState) {
 	p := a.colors
+	cs := crontabStateFor(st)
 	col := ui.Column().Style(s.Of(
 		tabBodyMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
 		s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0),
@@ -219,15 +396,22 @@ func (a *App) detailCrontabTab(srv model.Server, st *serverDetailState) {
 				})
 			})
 			ui.Dynamic(func() {
-				if st.cronLoading.Get() {
+				if st.cronLoading.Get() || cs.busy.Get() {
 					a.appSpinner(16)
 				}
 			})
 			ui.Dynamic(func() {
 				iui.IconButton("Refresh crontab", iui.RefreshIcon, iui.ButtonOptions{
 					Kind: iui.KindQuiet, Size: iui.SizeSmall,
-					Disabled: st.cronLoading.Get(),
+					Disabled: st.cronLoading.Get() || cs.busy.Get(),
 					OnClick:  func() { a.loadServerCrontab(srv, st) },
+				})
+			})
+			ui.Dynamic(func() {
+				iui.IconButton("Add cron job", iui.AddIcon, iui.ButtonOptions{
+					Kind: iui.KindQuiet, Size: iui.SizeSmall,
+					Disabled: st.cronLoading.Get() || cs.busy.Get() || st.cronDocument.Get() == nil,
+					OnClick:  func() { a.openCronJobDialog(st, -1, cronEntry{}) },
 				})
 			})
 		})
@@ -237,6 +421,7 @@ func (a *App) detailCrontabTab(srv model.Server, st *serverDetailState) {
 				loading := st.cronLoading.Get()
 				errMsg := st.cronError.Get()
 				doc := st.cronDocument.Get()
+				busy := cs.busy.Get()
 
 				wrap := ui.Column().Style(s.Of(s.Width(s.Fill), s.Padding(0, 16, 16, 16), s.Gap(4)))
 				wrap.Children(func() {
@@ -286,14 +471,14 @@ func (a *App) detailCrontabTab(srv model.Server, st *serverDetailState) {
 							Title: title,
 							Body:  body,
 							Action: func() {
-								a.tonalButton("Refresh", iui.RefreshIcon, func() { a.loadServerCrontab(srv, st) })
+								a.tonalButton("Add job", iui.AddIcon, func() { a.openCronJobDialog(st, -1, cronEntry{}) })
 							},
 						})
 						return
 					}
 
-					for _, job := range jobs {
-						job := job
+					for jobIndex, job := range jobs {
+						jobIndex, job := jobIndex, job
 						row := ui.Row().Style(s.Of(
 							s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Align(s.Center),
 							s.Radius(iui.RadiusMark),
@@ -320,10 +505,21 @@ func (a *App) detailCrontabTab(srv model.Server, st *serverDetailState) {
 									s.NoWrap(true), s.Overflow(s.Clip),
 								))
 							})
+							if !busy {
+								iui.IconButton("Edit job", iui.EditIcon, iui.ButtonOptions{
+									Kind: iui.KindQuiet, Size: iui.SizeSmall,
+									OnClick: func() { a.openCronJobDialog(st, jobIndex, job) },
+								})
+								iui.IconButton("Delete job", iui.DeleteIcon, iui.ButtonOptions{
+									Kind: iui.KindQuiet, Size: iui.SizeSmall,
+									OnClick: func() { a.requestCronJobDelete(srv, st, jobIndex, job) },
+								})
+							}
 						})
 					}
 				})
 			})
 		})
 	})
+	a.crontabJobDialog(srv, st, cs)
 }

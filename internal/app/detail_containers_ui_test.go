@@ -245,12 +245,26 @@ func TestDetailContainersTabDaemon(t *testing.T) {
 		t.Fatalf("stack update request = %+v", req)
 	}
 
-	// Scan and unassign stack.
+	// Scan dialog: optional path and depth, wired to the signed scan route.
 	if err := tt.Click("Scan stacks"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, func() bool { return db.scanOpen.Peek() && tt.HasText("Scan compose stacks") }, "scan dialog")
+	if !tt.HasText("Daemon default: /opt · depth 3") {
+		t.Fatalf("missing daemon scan policy: %q", tt.Texts())
+	}
+	db.scanPath.Set("/srv/stacks")
+	db.scanDepth.Set("2")
+	tt.Frame()
+	if err := tt.Click("Scan now"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, tt, func() bool { return fake.count("POST", "/api/v1/compose/stacks/scan") == 1 }, "stack scan")
 	waitIdle()
+	if req, ok := fake.last("POST", "/api/v1/compose/stacks/scan"); !ok || req.Signature == "" ||
+		req.Body["path"] != "/srv/stacks" || req.Body["depth"] != float64(2) {
+		t.Fatalf("scan request = %+v", req)
+	}
 	if err := tt.Click("Unassign storefront"); err != nil {
 		t.Fatal(err)
 	}

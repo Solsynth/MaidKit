@@ -200,6 +200,15 @@ func TestDetailWebServerTabNginxFlow(t *testing.T) {
 		t.Fatalf("missing site details: %q", tt.Texts())
 	}
 
+	// Open the site in the system browser.
+	if err := tt.Click("Open default"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, func() bool {
+		urls := tt.OpenedURLs()
+		return len(urls) == 1 && urls[0] == "https://example.com"
+	}, "open site in browser")
+
 	// Validate config.
 	if err := tt.Click("Validate"); err != nil {
 		t.Fatal(err)
@@ -244,6 +253,24 @@ func TestDetailWebServerTabNginxFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, tt, func() bool { return !ws.logsOpen.Peek() }, "logs close")
+
+	// Closing the editor with unsaved changes asks before discarding them.
+	if err := tt.Click("Edit config"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, func() bool {
+		return ws.editorOpen.Peek() && !ws.editorLoading.Peek() && strings.Contains(ws.editorContent.Peek(), "# nginx config")
+	}, "web editor reopen")
+	ws.editorContent.Set("# unsaved change\n")
+	tt.Frame()
+	if err := tt.Click("Close"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, func() bool { return tt.HasText("Discard unsaved changes?") }, "discard confirm")
+	if err := tt.Click("Discard"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, func() bool { return !ws.editorOpen.Peek() }, "editor discarded close")
 
 	// Stop action requires confirmation and stops the service.
 	if err := tt.Click("Stop"); err != nil {

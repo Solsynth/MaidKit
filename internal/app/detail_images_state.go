@@ -21,18 +21,38 @@ type imageTabState struct {
 	busy     *ui.Signal[string]
 	busyText *ui.Signal[string]
 	envs     *ui.Signal[[]maidcafe.ImageRuntimeListing]
+	updates  *ui.Signal[*maidcafe.ContainerUpdates]
+
+	// Prune options sheet.
+	pruneOpen  *ui.Signal[bool]
+	pruneEnv   *ui.Signal[*maidcafe.ImageRuntimeListing]
+	pruneAll   *ui.Signal[bool]
+	pruneForce *ui.Signal[bool]
+
+	// Per-image action sheet.
+	actionOpen  *ui.Signal[bool]
+	actionEnv   *ui.Signal[*maidcafe.ImageRuntimeListing]
+	actionImage *ui.Signal[*maidcafe.Image]
 }
 
 func imageStateFor(st *serverDetailState) *imageTabState {
 	return st.extraFor("images", func() any {
 		return &imageTabState{
-			loading:  ui.NewSignal(false),
-			loaded:   ui.NewSignal(false),
-			errMsg:   ui.NewSignal(""),
-			source:   ui.NewSignal(""),
-			busy:     ui.NewSignal(""),
-			busyText: ui.NewSignal(""),
-			envs:     ui.NewSignalFunc[[]maidcafe.ImageRuntimeListing](nil, nil),
+			loading:     ui.NewSignal(false),
+			loaded:      ui.NewSignal(false),
+			errMsg:      ui.NewSignal(""),
+			source:      ui.NewSignal(""),
+			busy:        ui.NewSignal(""),
+			busyText:    ui.NewSignal(""),
+			envs:        ui.NewSignalFunc[[]maidcafe.ImageRuntimeListing](nil, nil),
+			updates:     ui.NewSignal[*maidcafe.ContainerUpdates](nil),
+			pruneOpen:   ui.NewSignal(false),
+			pruneEnv:    ui.NewSignal[*maidcafe.ImageRuntimeListing](nil),
+			pruneAll:    ui.NewSignal(false),
+			pruneForce:  ui.NewSignal(true),
+			actionOpen:  ui.NewSignal(false),
+			actionEnv:   ui.NewSignal[*maidcafe.ImageRuntimeListing](nil),
+			actionImage: ui.NewSignal[*maidcafe.Image](nil),
 		}
 	}).(*imageTabState)
 }
@@ -52,11 +72,15 @@ func (a *App) loadServerImages(srv model.Server, m *serverMetric, st *serverDeta
 		var envs []maidcafe.ImageRuntimeListing
 		var source string
 		var runErr error
+		var updates *maidcafe.ContainerUpdates
 		if m != nil {
 			if daemon := m.getDaemon(); daemon != nil {
 				if snap, err := daemon.Images(ctx); err == nil && snap.HasRuntimes() {
 					envs = snap.Runtimes
 					source = "MaidCafe"
+					if u, err := daemon.ContainerUpdates(ctx); err == nil {
+						updates = &u
+					}
 				}
 			}
 		}
@@ -78,6 +102,7 @@ func (a *App) loadServerImages(srv model.Server, m *serverMetric, st *serverDeta
 			}
 			db.source.Set(source)
 			db.envs.Set(envs)
+			db.updates.Set(updates)
 		})
 	}()
 }
@@ -169,7 +194,9 @@ func (a *App) requestImageRemove(srv model.Server, m *serverMetric, st *serverDe
 					db.busy.Set("")
 					db.busyText.Set("")
 					if runErr != nil {
-						a.notify(iui.ToneDanger, fmt.Sprintf("Removing %s failed: %v", reference, runErr))
+						a.reportContainerFailure(srv, st, "Removing "+reference+" failed", runErr, func() {
+							a.requestImageRemove(srv, m, st, env, image)
+						})
 						return
 					}
 					a.notify(iui.ToneSuccess, "Removed image "+reference)
@@ -179,45 +206,77 @@ func (a *App) requestImageRemove(srv model.Server, m *serverMetric, st *serverDe
 		})
 }
 
-func (a *App) requestImagePrune(srv model.Server, m *serverMetric, st *serverDetailState, env maidcafe.ImageRuntimeListing, allUnused bool) {
+// requestImagePrune opens the prune options sheet for an environment,
+// defaulting to removing all unused images when tagged unused ones exist.
+func (a *App) requestImagePrune(srv model.Server, m *serverMetric, st *serverDetailState, env maidcafe.ImageRuntimeListing) {
+	db := imageStateFor(st)
+	if db.busy.Peek() != "" {
+		return
+	}
+	_, unusedTagged := imagePruneCounts(env)
+	envCopy := env
+	db.pruneEnv.Set(&envCopy)
+	db.pruneAll.Set(unusedTagged > 0)
+	db.pruneForce.Set(true)
+	db.pruneOpen.Set(true)
+}
+
+// submitImagePrune runs the prune configured in the open sheet.
+func (a *App) submitImagePrune(srv model.Server, m *serverMetric, st *serverDetailState) {
+	db := imageStateFor(st)
+	env := db.pruneEnv.Peek()
+	if env == nil {
+		return
+	}
+	force := db.pruneForce.Peek()
+	allUnused := db.pruneAll.Peek()
+	db.pruneOpen.Set(false)
+	a.runImagePrune(srv, m, st, *env, force, allUnused)
+}
+
+func (a *App) runImagePrune(srv model.Server, m *serverMetric, st *serverDetailState, env maidcafe.ImageRuntimeListing, force, allUnused bool) {
 	db := imageStateFor(st)
 	scope := containerScopeForStore(env.Store)
-	cmd, err := imagePruneCommand(srv.Username, env.Runtime, scope, true, allUnused)
+	cmd, err := imagePruneCommand(srv.Username, env.Runtime, scope, force, allUnused)
 	if err != nil {
 		a.notify(iui.ToneDanger, err.Error())
 		return
 	}
-	title := "Prune dangling images?"
-	what := "untagged (dangling) images"
-	if allUnused {
-		title = "Prune unused images?"
-		what = "every image not used by a container"
+	if db.busy.Peek() != "" {
+		return
 	}
-	a.openConfirm(
-		title,
-		fmt.Sprintf("Remove %s from the %s %s environment.", what, env.Runtime, scope),
-		"Prune images", iui.ToneDanger, func() {
-			a.confirmOpen.Set(false)
-			if db.busy.Peek() != "" {
+	pruneKey := "prune:" + env.Runtime + ":" + scope
+	db.busy.Set(pruneKey)
+	db.busyText.Set("Pruning " + containerRuntimeLabel(env.Runtime) + " images…")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		_, runErr := a.detailRunCommand(ctx, srv, st, cmd)
+		a.post(func() {
+			db.busy.Set("")
+			db.busyText.Set("")
+			if runErr != nil {
+				a.reportContainerFailure(srv, st, "Image prune failed", runErr, func() {
+					a.runImagePrune(srv, m, st, env, force, allUnused)
+				})
 				return
 			}
-			pruneKey := "prune:" + env.Runtime + ":" + scope
-			db.busy.Set(pruneKey)
-			db.busyText.Set("Pruning " + containerRuntimeLabel(env.Runtime) + " images…")
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-				defer cancel()
-				_, runErr := a.detailRunCommand(ctx, srv, st, cmd)
-				a.post(func() {
-					db.busy.Set("")
-					db.busyText.Set("")
-					if runErr != nil {
-						a.notify(iui.ToneDanger, "Image prune failed: "+runErr.Error())
-						return
-					}
-					a.notify(iui.ToneSuccess, "Image prune finished")
-					a.loadServerImages(srv, m, st)
-				})
-			}()
+			if allUnused {
+				a.notify(iui.ToneSuccess, "Pruned unused "+env.Runtime+" images")
+			} else {
+				a.notify(iui.ToneSuccess, "Pruned dangling "+env.Runtime+" images")
+			}
+			a.loadServerImages(srv, m, st)
 		})
+	}()
+}
+
+// openImageActionSheet opens the per-image action sheet.
+func (a *App) openImageActionSheet(st *serverDetailState, env maidcafe.ImageRuntimeListing, image maidcafe.Image) {
+	db := imageStateFor(st)
+	envCopy := env
+	imageCopy := image
+	db.actionEnv.Set(&envCopy)
+	db.actionImage.Set(&imageCopy)
+	db.actionOpen.Set(true)
 }

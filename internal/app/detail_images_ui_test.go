@@ -67,8 +67,14 @@ func TestDetailImagesTabSSHUnusedPruneRemove(t *testing.T) {
 		waitFor(t, tt, func() bool { return !db.loading.Peek() && db.busy.Peek() == "" }, "images idle")
 	}
 
-	// Remove one image via signed-off confirm and docker rmi.
-	if err := tt.Click("Remove nginx:1.25"); err != nil {
+	// Image action sheet: remove one image via confirm and docker rmi.
+	if err := tt.Click("Actions for nginx:1.25"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, func() bool {
+		return db.actionOpen.Peek() && tt.HasText("Image actions") && tt.HasText("Remove image")
+	}, "image action sheet")
+	if err := tt.Click("Remove image"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, tt, func() bool { return tt.HasText("Remove nginx:1.25?") }, "remove image confirm")
@@ -78,12 +84,22 @@ func TestDetailImagesTabSSHUnusedPruneRemove(t *testing.T) {
 	waitFor(t, tt, func() bool { return calls.countContaining("docker rmi") == 1 }, "docker rmi command")
 	waitIdle()
 
-	// Prune unused: -a -f.
-	if err := tt.Click("Prune unused"); err != nil {
+	// Prune sheet: counts, switches and a live command preview.
+	if err := tt.Click("Prune images"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("Prune unused images?") }, "prune unused confirm")
-	if err := tt.Click("Prune images"); err != nil {
+	waitFor(t, tt, func() bool {
+		return db.pruneOpen.Peek() && tt.HasText("1 dangling") && tt.HasText("0 unused tagged") &&
+			tt.HasText("docker image prune -f")
+	}, "prune sheet defaults")
+	if !tt.HasText("Prune images") {
+		t.Fatalf("missing prune sheet title: %q", tt.Texts())
+	}
+	if err := tt.Click("All unused images"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, func() bool { return tt.HasText("docker image prune -a -f") }, "prune preview with -a")
+	if err := tt.Click("Run prune"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, tt, func() bool {
@@ -91,16 +107,18 @@ func TestDetailImagesTabSSHUnusedPruneRemove(t *testing.T) {
 	}, "prune unused command")
 	waitIdle()
 
-	// Prune dangling: -f only.
-	if err := tt.Click("Prune dangling"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { return tt.HasText("Prune dangling images?") }, "prune dangling confirm")
+	// Reopen for dangling only: -f, no -a.
 	if err := tt.Click("Prune images"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, tt, func() bool {
-		return calls.countContaining("docker image prune -f") == 1
+		return db.pruneOpen.Peek() && tt.HasText("docker image prune -f") && !tt.HasText("docker image prune -a -f")
+	}, "prune sheet dangling default")
+	if err := tt.Click("Run prune"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, func() bool {
+		return calls.countContaining("docker image prune -f") >= 1
 	}, "prune dangling command")
 	for _, cmd := range calls.snapshot() {
 		if strings.Contains(cmd, "docker image prune -f") && strings.Contains(cmd, " -a") {

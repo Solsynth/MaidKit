@@ -493,6 +493,140 @@ func firewallToggleCommand(username string, backend firewallBackend, enable bool
 	return rootCommandPrefix(username) + base, nil
 }
 
+// firewallRuleDraft is the user's pending allow/deny/reject rule.
+type firewallRuleDraft struct {
+	Action   firewallAction
+	Port     string
+	Protocol string
+	Source   string
+}
+
+var (
+	firewallPortNumberPattern  = regexp.MustCompile(`^[0-9]{1,5}(:[0-9]{1,5})?$`)
+	firewallPortServicePattern = regexp.MustCompile(`^[a-zA-Z0-9/_-]+$`)
+	firewallRuleIDPattern      = regexp.MustCompile(`^[A-Za-z0-9_./:@-]+$`)
+	firewallNumericIDPattern   = regexp.MustCompile(`^[0-9]+$`)
+)
+
+// validateFirewallRuleDraft mirrors Flutter's addFirewallRule checks.
+func validateFirewallRuleDraft(draft firewallRuleDraft) (firewallRuleDraft, error) {
+	port := strings.TrimSpace(draft.Port)
+	if port == "" {
+		return draft, fmt.Errorf("Port is required.")
+	}
+	if !firewallPortNumberPattern.MatchString(port) && !firewallPortServicePattern.MatchString(port) {
+		return draft, fmt.Errorf("Invalid port or service name.")
+	}
+	protocol := strings.ToLower(strings.TrimSpace(draft.Protocol))
+	switch protocol {
+	case "", "tcp", "udp", "any":
+	default:
+		return draft, fmt.Errorf("Use tcp, udp, or any.")
+	}
+	source := strings.TrimSpace(draft.Source)
+	if strings.ContainsAny(source, "\r\n") {
+		return draft, fmt.Errorf("Source cannot contain line breaks.")
+	}
+	switch draft.Action {
+	case firewallAllow, firewallDeny, firewallReject, firewallDrop:
+	default:
+		return draft, fmt.Errorf("Unsupported firewall action.")
+	}
+	return firewallRuleDraft{
+		Action:   draft.Action,
+		Port:     port,
+		Protocol: protocol,
+		Source:   source,
+	}, nil
+}
+
+func ufwAddAction(action firewallAction) string {
+	switch action {
+	case firewallAllow:
+		return "allow"
+	case firewallDeny:
+		return "deny"
+	case firewallReject:
+		return "reject"
+	default:
+		return "deny"
+	}
+}
+
+// firewallAddRuleCommand builds the add-rule command for editable backends,
+// mirroring Flutter's _ufwAddCommand and _firewalldAddCommand.
+func firewallAddRuleCommand(username string, backend firewallBackend, draft firewallRuleDraft) (string, error) {
+	draft, err := validateFirewallRuleDraft(draft)
+	if err != nil {
+		return "", err
+	}
+	prefix := rootCommandPrefix(username)
+	switch backend {
+	case firewallUFW:
+		action := ufwAddAction(draft.Action)
+		if draft.Source != "" {
+			portPart := draft.Port
+			if draft.Protocol != "" && draft.Protocol != "any" {
+				portPart = draft.Port + " proto " + draft.Protocol
+			}
+			return prefix + "ufw " + action + " from " + shellSingleQuote(draft.Source) + " to any port " + portPart, nil
+		}
+		target := draft.Port
+		if draft.Protocol != "" && draft.Protocol != "any" {
+			target = draft.Port + "/" + draft.Protocol
+		}
+		return prefix + "ufw " + action + " " + target, nil
+	case firewallFirewalld:
+		proto := draft.Protocol
+		if proto == "" || proto == "any" {
+			proto = "tcp"
+		}
+		portSpec := draft.Port
+		if !strings.Contains(portSpec, "/") {
+			portSpec = portSpec + "/" + proto
+		}
+		return prefix + `sh -c "firewall-cmd --permanent --add-port=` + portSpec + ` && firewall-cmd --reload"`, nil
+	default:
+		return "", fmt.Errorf("Adding rules is only supported for UFW and firewalld.")
+	}
+}
+
+// firewallDeleteRuleCommand builds the delete-rule command for editable
+// backends, mirroring Flutter's deleteFirewallRule.
+func firewallDeleteRuleCommand(username string, backend firewallBackend, rule firewallRule) (string, error) {
+	prefix := rootCommandPrefix(username)
+	switch backend {
+	case firewallUFW:
+		id := strings.TrimSpace(rule.ID)
+		if firewallNumericIDPattern.MatchString(id) {
+			return prefix + "ufw --force delete " + id, nil
+		}
+		display := strings.TrimSpace(rule.Display)
+		if display == "" {
+			return "", fmt.Errorf("rule has no display text to delete")
+		}
+		return prefix + "ufw delete " + shellSingleQuote(display), nil
+	case firewallFirewalld:
+		id := strings.TrimSpace(rule.ID)
+		if id == "" {
+			return "", fmt.Errorf("rule has no identifier")
+		}
+		if strings.HasPrefix(id, "service:") {
+			service := strings.TrimPrefix(id, "service:")
+			if service == "" || !firewallRuleIDPattern.MatchString(service) {
+				return "", fmt.Errorf("invalid firewall rule identifier: %q", rule.ID)
+			}
+			return prefix + `sh -c "firewall-cmd --permanent --remove-service=` + service + ` && firewall-cmd --reload"`, nil
+		}
+		if !firewallRuleIDPattern.MatchString(id) {
+			return "", fmt.Errorf("invalid firewall rule identifier: %q", rule.ID)
+		}
+		return prefix + `sh -c "firewall-cmd --permanent --remove-port=` + id + ` && firewall-cmd --reload"`, nil
+	default:
+		return "", fmt.Errorf("Deleting rules is only supported for UFW and firewalld.")
+	}
+}
+
 // loadServerFirewall detects and reads the host firewall over SSH.
 func (a *App) loadServerFirewall(srv model.Server, st *serverDetailState) {
 	if st.fwLoading.Peek() {
@@ -530,12 +664,12 @@ func (a *App) requestFirewallToggle(srv model.Server, st *serverDetailState, ena
 	backendLabel := status.Backend.label()
 	title := "Disable firewall?"
 	body := fmt.Sprintf("Turn off %s on this host. Existing rules are kept but no longer enforced.", backendLabel)
-	label := "Disable " + backendLabel
+	label := "Disable firewall"
 	tone := iui.ToneDanger
 	if enable {
 		title = "Enable firewall?"
 		body = fmt.Sprintf("Turn on %s on this host and enforce its configured rules.", backendLabel)
-		label = "Enable " + backendLabel
+		label = "Enable firewall"
 		tone = iui.ToneNeutral
 	}
 	a.openConfirm(title, body, label, tone, func() {
@@ -545,6 +679,16 @@ func (a *App) requestFirewallToggle(srv model.Server, st *serverDetailState, ena
 }
 
 func (a *App) runFirewallToggle(srv model.Server, st *serverDetailState, cmd string, enable bool) {
+	success := "Firewall disabled"
+	if enable {
+		success = "Firewall enabled"
+	}
+	a.runFirewallCommand(srv, st, cmd, success)
+}
+
+// runFirewallCommand runs one mutating firewall command, then refreshes the
+// firewall status.
+func (a *App) runFirewallCommand(srv model.Server, st *serverDetailState, cmd, success string) {
 	if st.fwBusy.Peek() {
 		return
 	}
@@ -552,21 +696,43 @@ func (a *App) runFirewallToggle(srv model.Server, st *serverDetailState, cmd str
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		_, runErr := a.detailRunCommand(ctx, srv, st, cmd)
+		out, rc, runErr := a.detailRunCaptured(ctx, srv, st, cmd)
 		a.post(func() {
 			st.fwBusy.Set(false)
 			if runErr != nil {
 				a.notify(iui.ToneDanger, fmt.Sprintf("Firewall update failed: %v", runErr))
 				return
 			}
-			if enable {
-				a.notify(iui.ToneSuccess, "Firewall enabled")
-			} else {
-				a.notify(iui.ToneSuccess, "Firewall disabled")
+			if rc != 0 {
+				msg := strings.TrimSpace(out)
+				if msg == "" {
+					msg = fmt.Sprintf("command exited with code %d", rc)
+				}
+				a.notify(iui.ToneDanger, "Firewall update failed: "+msg)
+				return
 			}
+			a.notify(iui.ToneSuccess, success)
 			a.loadServerFirewall(srv, st)
 		})
 	}()
+}
+
+// requestFirewallDeleteRule confirms deleting a rule before running the
+// backend delete command.
+func (a *App) requestFirewallDeleteRule(srv model.Server, st *serverDetailState, rule firewallRule) {
+	status := st.fwStatus.Peek()
+	if status == nil || !status.Backend.supportsRuleEditing() || st.fwBusy.Peek() {
+		return
+	}
+	cmd, err := firewallDeleteRuleCommand(srv.Username, status.Backend, rule)
+	if err != nil {
+		a.notify(iui.ToneDanger, err.Error())
+		return
+	}
+	a.openConfirm("Delete firewall rule?", rule.Display, "Delete", iui.ToneDanger, func() {
+		a.confirmOpen.Set(false)
+		a.runFirewallCommand(srv, st, cmd, "Firewall rule deleted")
+	})
 }
 
 func firewallActionIcon(action *firewallAction) (iui.Icon, bool) {
@@ -585,6 +751,7 @@ func firewallActionIcon(action *firewallAction) (iui.Icon, bool) {
 
 func (a *App) detailFirewallTab(srv model.Server, st *serverDetailState) {
 	p := a.colors
+	fs := firewallStateFor(st)
 	iui.ScrollView(iui.ScrollOptions{Color: p.Container}, func() {
 		ui.Dynamic(func() {
 			loading := st.fwLoading.Get()
@@ -658,6 +825,11 @@ func (a *App) detailFirewallTab(srv model.Server, st *serverDetailState) {
 							Disabled: busy || loading,
 							OnClick:  func() { a.requestFirewallToggle(srv, st, enable) },
 						})
+						iui.IconButton("Add firewall rule", iui.AddIcon, iui.ButtonOptions{
+							Kind: iui.KindQuiet, Size: iui.SizeSmall,
+							Disabled: busy || loading || !status.Active,
+							OnClick:  func() { a.openFirewallAddRule(st) },
+						})
 					}
 					iui.IconButton("Refresh firewall", iui.RefreshIcon, iui.ButtonOptions{
 						Kind: iui.KindQuiet, Size: iui.SizeSmall,
@@ -716,12 +888,20 @@ func (a *App) detailFirewallTab(srv model.Server, st *serverDetailState) {
 						title = status.Backend.label() + " is inactive"
 						body = "Enable the firewall or check its configuration on the host."
 					}
+					actionLabel := "Refresh"
+					actionIcon := iui.RefreshIcon
+					actionFn := func() { a.loadServerFirewall(srv, st) }
+					if status.Backend.supportsRuleEditing() && status.Active && !busy {
+						actionLabel = "Add rule"
+						actionIcon = iui.AddIcon
+						actionFn = func() { a.openFirewallAddRule(st) }
+					}
 					iui.EmptyState(iui.EmptyStateOptions{
 						Icon:  iui.SecurityIcon,
 						Title: title,
 						Body:  body,
 						Action: func() {
-							a.tonalButton("Refresh", iui.RefreshIcon, func() { a.loadServerFirewall(srv, st) })
+							a.tonalButton(actionLabel, actionIcon, actionFn)
 						},
 					})
 					return
@@ -758,9 +938,16 @@ func (a *App) detailFirewallTab(srv model.Server, st *serverDetailState) {
 						ui.Text("#" + rule.ID).Style(s.Of(
 							s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant), s.NoShrink(true),
 						))
+						if status.Backend.supportsRuleEditing() && !busy {
+							iui.IconButton("Delete rule "+rule.ID, iui.DeleteIcon, iui.ButtonOptions{
+								Kind: iui.KindQuiet, Size: iui.SizeSmall,
+								OnClick: func() { a.requestFirewallDeleteRule(srv, st, rule) },
+							})
+						}
 					})
 				}
 			})
 		})
 	})
+	a.firewallAddRuleDialog(srv, st, fs)
 }

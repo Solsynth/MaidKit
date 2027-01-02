@@ -170,7 +170,7 @@ func TestSystemdActionCommand(t *testing.T) {
 	if _, err := systemdActionCommand("root", "start", "nginx; rm -rf /"); err == nil {
 		t.Fatal("expected invalid unit name error")
 	}
-	if _, err := systemdActionCommand("root", "reload", "nginx.service"); err == nil {
+	if _, err := systemdActionCommand("root", "mask", "nginx.service"); err == nil {
 		t.Fatal("expected unsupported action error")
 	}
 }

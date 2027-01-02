@@ -110,6 +110,8 @@ func (a *App) detailImagesTab(srv model.Server, m *serverMetric, st *serverDetai
 			})
 		})
 	})
+	a.imagePruneSheet(srv, m, st)
+	a.imageActionSheet(srv, m, st)
 }
 
 func (a *App) imageEnvironmentCard(srv model.Server, m *serverMetric, st *serverDetailState, db *imageTabState, env maidcafe.ImageRuntimeListing, busy string) {
@@ -132,13 +134,9 @@ func (a *App) imageEnvironmentCard(srv model.Server, m *serverMetric, st *server
 			if busy == pruneKey {
 				a.appSpinner(14)
 			}
-			iui.Button("Prune dangling", iui.ButtonOptions{
+			iui.Button("Prune images", iui.ButtonOptions{
 				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: busy != "" || !env.Available,
-				OnClick: func() { a.requestImagePrune(srv, m, st, env, false) },
-			})
-			iui.Button("Prune unused", iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: busy != "" || !env.Available,
-				OnClick: func() { a.requestImagePrune(srv, m, st, env, true) },
+				OnClick: func() { a.requestImagePrune(srv, m, st, env) },
 			})
 		})
 		if env.Error != "" {
@@ -181,6 +179,9 @@ func (a *App) imageEnvironmentCard(srv model.Server, m *serverMetric, st *server
 						if image.Unused {
 							iui.Chip("unused")
 						}
+						if status := imageUpdateStatus(db.updates.Get(), image); status != nil {
+							iui.Chip(status.Label())
+						}
 					})
 					meta := []string{image.ID}
 					if image.Size != "" {
@@ -198,11 +199,160 @@ func (a *App) imageEnvironmentCard(srv model.Server, m *serverMetric, st *server
 					a.appSpinner(16)
 					return
 				}
-				iui.IconButton("Remove "+image.Reference(), iui.DeleteIcon, iui.ButtonOptions{
-					Kind: iui.KindQuiet, Size: iui.SizeSmall,
-					OnClick: func() { a.requestImageRemove(srv, m, st, env, image) },
+				iui.IconButton("Actions for "+image.Reference(), iui.MoreVerticalIcon, iui.ButtonOptions{
+					Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: busy != "",
+					OnClick: func() { a.openImageActionSheet(st, env, image) },
 				})
 			})
 		}
+	})
+}
+
+// imagePruneSheet is the prune options sheet: counts, the -a/-f switches and a
+// live command preview.
+func (a *App) imagePruneSheet(srv model.Server, m *serverMetric, st *serverDetailState) {
+	p := a.colors
+	db := imageStateFor(st)
+	iui.SheetScaffold(db.pruneOpen, iui.SheetScaffoldOptions{
+		Title:        "Prune images",
+		Label:        "Prune images sheet",
+		CloseLabel:   "Close prune sheet",
+		HeightFactor: 0.62,
+		OnClose:      func() { db.pruneOpen.Set(false) },
+		Footer: func() {
+			ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Justify(s.End), s.Align(s.Center))).Children(func() {
+				iui.Button("Cancel", iui.ButtonOptions{
+					Kind: iui.KindQuiet, Size: iui.SizeSmall,
+					OnClick: func() { db.pruneOpen.Set(false) },
+				})
+				iui.Button("Run prune", iui.ButtonOptions{
+					Kind: iui.KindDanger, Size: iui.SizeSmall,
+					OnClick: func() { a.submitImagePrune(srv, m, st) },
+				})
+			})
+		},
+	}, func() {
+		ui.Dynamic(func() {
+			env := db.pruneEnv.Get()
+			if env == nil {
+				return
+			}
+			allUnused := db.pruneAll.Get()
+			force := db.pruneForce.Get()
+			dangling, unusedTagged := imagePruneCounts(*env)
+			scope := containerScopeForStore(env.Store)
+			ui.Column().Style(s.Of(s.Width(s.Fill), s.Padding(8, 20, 16, 20), s.Gap(10))).Children(func() {
+				ui.Text(fmt.Sprintf("Remove unused %s images from %s · %s on %s.", env.Runtime, containerRuntimeLabel(env.Runtime), containerScopeLabel(scope), srv.Name)).Style(s.Of(
+					s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.45),
+				))
+				counts := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Wrap(true)))
+				counts.Children(func() {
+					iui.Chip(fmt.Sprintf("%d dangling", dangling))
+					iui.Chip(fmt.Sprintf("%d unused tagged", unusedTagged))
+				})
+				info := "Removes dangling (untagged) images only; tagged images stay."
+				if allUnused {
+					info = "Removes every image no container uses, including tagged ones."
+				}
+				ui.Text(info).Style(s.Of(
+					s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.4),
+				))
+				rowSwitch := func(label, helper string, sig *ui.Signal[bool]) {
+					ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(10))).Children(func() {
+						ui.Column().Style(s.Of(s.Grow(1), s.Gap(2))).Children(func() {
+							ui.Text(label).Style(s.Of(s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurface)))
+							ui.Text(helper).Style(s.Of(s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant)))
+						})
+						iui.Switch(sig, iui.SwitchOptions{Label: label})
+					})
+				}
+				rowSwitch("All unused images", "Equivalent to -a: include tagged images no container uses.", db.pruneAll)
+				rowSwitch("Force", "Equivalent to -f: never prompt; required for non-interactive SSH.", db.pruneForce)
+				ui.Text("Command preview").Style(s.Of(
+					s.Font(uiFontSans), s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(p.OnSurfaceVariant),
+				))
+				preview := ui.Column().Style(s.Of(
+					s.Width(s.Fill), s.Padding(10), s.Radius(iui.RadiusMark), s.Background(p.Container),
+				))
+				preview.Children(func() {
+					ui.Text(imagePrunePreview(env.Runtime, force, allUnused)).Style(s.Of(
+						s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurface),
+					))
+				})
+			})
+		})
+	})
+}
+
+// imageActionSheet lists one image's details and its actions (remove).
+func (a *App) imageActionSheet(srv model.Server, m *serverMetric, st *serverDetailState) {
+	p := a.colors
+	db := imageStateFor(st)
+	iui.SheetScaffold(db.actionOpen, iui.SheetScaffoldOptions{
+		Title:        "Image actions",
+		Label:        "Image actions sheet",
+		CloseLabel:   "Close image actions",
+		HeightFactor: 0.5,
+		OnClose:      func() { db.actionOpen.Set(false) },
+		Footer: func() {
+			ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Justify(s.End), s.Align(s.Center))).Children(func() {
+				iui.Button("Close", iui.ButtonOptions{
+					Kind: iui.KindQuiet, Size: iui.SizeSmall,
+					OnClick: func() { db.actionOpen.Set(false) },
+				})
+				iui.Button("Remove image", iui.ButtonOptions{
+					Kind: iui.KindDanger, Size: iui.SizeSmall,
+					OnClick: func() {
+						env := db.actionEnv.Peek()
+						image := db.actionImage.Peek()
+						db.actionOpen.Set(false)
+						if env == nil || image == nil {
+							return
+						}
+						a.requestImageRemove(srv, m, st, *env, *image)
+					},
+				})
+			})
+		},
+	}, func() {
+		ui.Dynamic(func() {
+			env := db.actionEnv.Get()
+			image := db.actionImage.Get()
+			if env == nil || image == nil {
+				return
+			}
+			scope := containerScopeForStore(env.Store)
+			ui.Column().Style(s.Of(s.Width(s.Fill), s.Padding(8, 20, 16, 20), s.Gap(8))).Children(func() {
+				ui.Text(image.Reference()).Style(s.Of(
+					s.Font(uiFontMono), s.FontSize(14), s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
+				))
+				chips := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(6), s.Wrap(true)))
+				chips.Children(func() {
+					iui.Chip(containerRuntimeLabel(env.Runtime) + " · " + containerScopeLabel(scope))
+					if image.IsDangling() {
+						iui.Chip("dangling")
+					}
+					if image.Unused {
+						iui.Chip("unused")
+					}
+					if status := imageUpdateStatus(db.updates.Get(), *image); status != nil {
+						iui.Chip(status.Label())
+					}
+				})
+				meta := []string{"ID " + image.ID}
+				if image.Size != "" {
+					meta = append(meta, image.Size)
+				}
+				if image.Created != "" {
+					meta = append(meta, image.Created)
+				}
+				ui.Text(strings.Join(meta, " · ")).Style(s.Of(
+					s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
+				))
+				ui.Text("Removing an image runs " + env.Runtime + " rmi in the " + containerScopeLabel(scope) + " environment.").Style(s.Of(
+					s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.4),
+				))
+			})
+		})
 	})
 }

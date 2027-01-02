@@ -27,20 +27,37 @@ type containerTabState struct {
 	envs     *ui.Signal[[]containerEnvironment]
 	stacks   *ui.Signal[*maidcafe.ComposeStacksSnapshot]
 	updates  *ui.Signal[*maidcafe.ContainerUpdates]
+
+	// detail drills the tab into one container or compose project; nil shows
+	// the list.
+	detail *ui.Signal[*containerDetailViewState]
+
+	// Compose scan dialog state.
+	scanOpen  *ui.Signal[bool]
+	scanPath  *ui.Signal[string]
+	scanDepth *ui.Signal[string]
+	scanBusy  *ui.Signal[bool]
+	scanErr   *ui.Signal[string]
 }
 
 func containerStateFor(st *serverDetailState) *containerTabState {
 	return st.extraFor("containers", func() any {
 		return &containerTabState{
-			loading:  ui.NewSignal(false),
-			loaded:   ui.NewSignal(false),
-			errMsg:   ui.NewSignal(""),
-			source:   ui.NewSignal(""),
-			busy:     ui.NewSignal(""),
-			busyText: ui.NewSignal(""),
-			envs:     ui.NewSignalFunc[[]containerEnvironment](nil, nil),
-			stacks:   ui.NewSignal[*maidcafe.ComposeStacksSnapshot](nil),
-			updates:  ui.NewSignal[*maidcafe.ContainerUpdates](nil),
+			loading:   ui.NewSignal(false),
+			loaded:    ui.NewSignal(false),
+			errMsg:    ui.NewSignal(""),
+			source:    ui.NewSignal(""),
+			busy:      ui.NewSignal(""),
+			busyText:  ui.NewSignal(""),
+			envs:      ui.NewSignalFunc[[]containerEnvironment](nil, nil),
+			stacks:    ui.NewSignal[*maidcafe.ComposeStacksSnapshot](nil),
+			updates:   ui.NewSignal[*maidcafe.ContainerUpdates](nil),
+			detail:    ui.NewSignal[*containerDetailViewState](nil),
+			scanOpen:  ui.NewSignal(false),
+			scanPath:  ui.NewSignal(""),
+			scanDepth: ui.NewSignal(""),
+			scanBusy:  ui.NewSignal(false),
+			scanErr:   ui.NewSignal(""),
 		}
 	}).(*containerTabState)
 }
@@ -152,12 +169,18 @@ func containerNeedsConfirm(action string) bool {
 }
 
 func (a *App) requestContainerAction(srv model.Server, m *serverMetric, st *serverDetailState, env containerEnvironment, c maidcafe.Container, action string) {
+	a.requestContainerActionWithDone(srv, m, st, env, c, action, nil)
+}
+
+// requestContainerActionWithDone runs the shared confirm-then-act flow and
+// calls done on success, which compose detail uses to refresh its services.
+func (a *App) requestContainerActionWithDone(srv model.Server, m *serverMetric, st *serverDetailState, env containerEnvironment, c maidcafe.Container, action string, done func()) {
 	if !isValidContainerID(c.ID) {
 		a.notify(iui.ToneDanger, "Invalid container ID.")
 		return
 	}
 	if !containerNeedsConfirm(action) {
-		a.runContainerAction(srv, m, st, env, c, action)
+		a.runContainerActionWithDone(srv, m, st, env, c, action, done)
 		return
 	}
 	running := isContainerRunning(c.State)
@@ -178,11 +201,15 @@ func (a *App) requestContainerAction(srv model.Server, m *serverMetric, st *serv
 	}
 	a.openConfirm(title, body, label, tone, func() {
 		a.confirmOpen.Set(false)
-		a.runContainerAction(srv, m, st, env, c, action)
+		a.runContainerActionWithDone(srv, m, st, env, c, action, done)
 	})
 }
 
 func (a *App) runContainerAction(srv model.Server, m *serverMetric, st *serverDetailState, env containerEnvironment, c maidcafe.Container, action string) {
+	a.runContainerActionWithDone(srv, m, st, env, c, action, nil)
+}
+
+func (a *App) runContainerActionWithDone(srv model.Server, m *serverMetric, st *serverDetailState, env containerEnvironment, c maidcafe.Container, action string, done func()) {
 	db := containerStateFor(st)
 	key := containerActionKey(env, c)
 	if db.busy.Peek() != "" {
@@ -209,30 +236,24 @@ func (a *App) runContainerAction(srv model.Server, m *serverMetric, st *serverDe
 			db.busy.Set("")
 			db.busyText.Set("")
 			if runErr != nil {
-				a.notify(iui.ToneDanger, fmt.Sprintf("%s %s failed: %v", containerActionLabel(action), c.Name, runErr))
+				a.reportContainerFailure(srv, st, fmt.Sprintf("%s %s failed", containerActionLabel(action), c.Name), runErr, func() {
+					a.runContainerActionWithDone(srv, m, st, env, c, action, done)
+				})
 				return
 			}
 			a.notify(iui.ToneSuccess, fmt.Sprintf("Container %s %s", c.Name, containerActionPastLabel(action)))
 			a.loadServerContainers(srv, m, st)
+			if done != nil {
+				done()
+			}
 		})
 	}()
 }
 
 func (a *App) runDaemonContainerVerb(ctx context.Context, daemon *maidcafe.Client, db *containerTabState, c maidcafe.Container, verb string, force bool) error {
-	task, err := daemon.StartContainerAction(ctx, c.ID, verb, force)
-	if err != nil {
-		return err
-	}
-	if !task.IsRunning() {
-		return task.Result().Err()
-	}
-	finished, err := daemon.WaitTask(ctx, task, containerTaskPollInterval, nil, func(label string) {
+	return a.runDaemonContainerAction(ctx, daemon, c, verb, force, func(label string) {
 		a.post(func() { db.busyText.Set(label) })
 	})
-	if err != nil {
-		return err
-	}
-	return finished.Result().Err()
 }
 
 func (a *App) requestContainerUpdateAction(srv model.Server, m *serverMetric, st *serverDetailState, c maidcafe.Container, verb string) {
@@ -272,7 +293,9 @@ func (a *App) runContainerUpdate(srv model.Server, m *serverMetric, st *serverDe
 			db.busy.Set("")
 			db.busyText.Set("")
 			if runErr != nil {
-				a.notify(iui.ToneDanger, fmt.Sprintf("%s failed: %v", capitalize(verb), runErr))
+				a.reportContainerFailure(srv, st, fmt.Sprintf("%s %s failed", capitalize(verb), c.Name), runErr, func() {
+					a.runContainerUpdate(srv, m, st, c, verb)
+				})
 				return
 			}
 			if verb == "pull" {
@@ -432,7 +455,9 @@ func (a *App) runComposeStackAction(srv model.Server, m *serverMetric, st *serve
 			db.busy.Set("")
 			db.busyText.Set("")
 			if err != nil {
-				a.notify(iui.ToneDanger, fmt.Sprintf("%s %s failed: %v", composeStackVerbLabel(verb), stack.Project, err))
+				a.reportContainerFailure(srv, st, fmt.Sprintf("%s %s failed", composeStackVerbLabel(verb), stack.Project), err, func() {
+					a.runComposeStackAction(srv, m, st, stack, verb)
+				})
 				return
 			}
 			a.notify(iui.ToneSuccess, fmt.Sprintf("%s %s completed", composeStackVerbLabel(verb), stack.Project))
@@ -474,36 +499,7 @@ func (a *App) requestUnassignComposeStack(srv model.Server, m *serverMetric, st 
 }
 
 func (a *App) requestComposeScan(srv model.Server, m *serverMetric, st *serverDetailState) {
-	if m == nil || m.getDaemon() == nil {
-		a.notify(iui.ToneDanger, "Scanning compose stacks needs the MaidCafe daemon.")
-		return
-	}
-	db := containerStateFor(st)
-	if db.busy.Peek() != "" {
-		return
-	}
-	db.busy.Set("scan")
-	db.busyText.Set("Scanning compose stacks…")
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer cancel()
-		outcome, err := m.getDaemon().ScanComposeStacks(ctx, "", 0)
-		a.post(func() {
-			db.busy.Set("")
-			db.busyText.Set("")
-			if err != nil {
-				a.notify(iui.ToneDanger, "Scan failed: "+err.Error())
-				return
-			}
-			if outcome.Changed() {
-				a.notify(iui.ToneSuccess, fmt.Sprintf("Scanned: %d found, %d added, %d updated, %d removed",
-					outcome.Found, len(outcome.Added), len(outcome.Updated), len(outcome.Removed)))
-			} else {
-				a.notify(iui.ToneNeutral, fmt.Sprintf("Scan found %d stack(s), no changes", outcome.Found))
-			}
-			a.loadServerContainers(srv, m, st)
-		})
-	}()
+	a.openComposeScanDialog(srv, m, st)
 }
 
 // requestRuntimeInstall probes the host package manager, confirms the install

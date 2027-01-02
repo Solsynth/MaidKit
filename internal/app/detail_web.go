@@ -87,6 +87,47 @@ func (s webServerSite) displayNames() string {
 	return s.Name
 }
 
+// primaryHost is the first hostname the site answers on, for opening it in a
+// browser, mirroring Flutter's WebServerSite.primaryHost.
+func (s webServerSite) primaryHost() string {
+	for _, name := range s.ServerNames {
+		if strings.Contains(name, "{") {
+			continue
+		}
+		host := name
+		lower := strings.ToLower(host)
+		if strings.HasPrefix(lower, "http://") {
+			host = host[len("http://"):]
+		} else if strings.HasPrefix(lower, "https://") {
+			host = host[len("https://"):]
+		}
+		if idx := strings.IndexByte(host, ','); idx >= 0 {
+			host = host[:idx]
+		}
+		host = strings.TrimSpace(host)
+		if host == "" || strings.HasPrefix(host, ":") {
+			continue
+		}
+		if strings.Contains(host, ".") || strings.Contains(host, ":") {
+			return host
+		}
+	}
+	return ""
+}
+
+// siteURL builds the browser URL for a site, or "" when it has no hostname.
+func (s webServerSite) siteURL() string {
+	host := s.primaryHost()
+	if host == "" {
+		return ""
+	}
+	scheme := "http"
+	if s.HTTPS {
+		scheme = "https"
+	}
+	return scheme + "://" + host
+}
+
 type webServerStatus struct {
 	AdapterID     string
 	Label         string
@@ -1260,8 +1301,12 @@ func (a *App) readWebLogs(ctx context.Context, srv model.Server, st *serverDetai
 		if err2 != nil {
 			return "", err2
 		}
-		if rc2 == 0 && strings.TrimSpace(out2) != "" {
-			return strings.TrimSpace(out2), nil
+		if rc2 == 0 {
+			text2 := strings.TrimSpace(out2)
+			if text2 == "" {
+				return "No nginx log files found.", nil
+			}
+			return text2, nil
 		}
 		msg := strings.TrimSpace(out2)
 		if msg == "" {
@@ -1473,6 +1518,34 @@ func (a *App) openWebLogs(srv model.Server, st *serverDetailState) {
 	}()
 }
 
+// openWebSite opens one site in the system browser, the check a reader runs
+// after editing a route.
+func (a *App) openWebSite(site webServerSite) {
+	url := site.siteURL()
+	if url == "" {
+		return
+	}
+	a.openExternalURL(url)
+}
+
+func (a *App) confirmWebEditorDiscard(ws *webServerTabState) {
+	a.openConfirm("Discard unsaved changes?", "Close the editor without saving your changes to this configuration?", "Discard", iui.ToneDanger, func() {
+		a.confirmOpen.Set(false)
+		ws.editorOpen.Set(false)
+	})
+}
+
+func (a *App) closeWebEditor(ws *webServerTabState) {
+	if ws.editorSaving.Peek() {
+		return
+	}
+	if ws.editorContent.Peek() != ws.editorSaved.Peek() {
+		a.confirmWebEditorDiscard(ws)
+		return
+	}
+	ws.editorOpen.Set(false)
+}
+
 func (a *App) openWebEditor(srv model.Server, st *serverDetailState, siteID, name, path string) {
 	ws := webStateFor(st)
 	adapterID := ws.adapterID.Peek()
@@ -1640,6 +1713,22 @@ func (a *App) webLogsDialog(ws *webServerTabState) {
 						s.LineHeight(1.45),
 					))
 				}
+				footer := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Justify(s.End), s.Align(s.Center)))
+				footer.Children(func() {
+					iui.Button("Close", iui.ButtonOptions{
+						Kind: iui.KindQuiet, Size: iui.SizeSmall,
+						OnClick: func() { ws.logsOpen.Set(false) },
+					})
+					iui.Button("Copy", iui.ButtonOptions{
+						Kind:     iui.KindOutline,
+						Size:     iui.SizeSmall,
+						Disabled: loading || errMsg != "" || text == "",
+						OnClick: func() {
+							a.writeClipboard(text)
+							a.notify(iui.ToneSuccess, "Copied to clipboard")
+						},
+					})
+				})
 			})
 		})
 	})
@@ -1652,9 +1741,18 @@ func (a *App) webEditorDialog(srv model.Server, st *serverDetailState, ws *webSe
 		MaxWidth:  960,
 		MaxHeight: 760,
 		OnClose: func() {
-			if !ws.editorSaving.Peek() {
-				ws.editorOpen.Set(false)
+			if ws.editorSaving.Peek() {
+				ws.editorOpen.Set(true)
+				return
 			}
+			if !ws.editorLoading.Peek() && ws.editorContent.Peek() != ws.editorSaved.Peek() {
+				// The dialog dismiss already set open false; keep editing and
+				// ask before dropping unsaved changes.
+				ws.editorOpen.Set(true)
+				a.confirmWebEditorDiscard(ws)
+				return
+			}
+			ws.editorOpen.Set(false)
 		},
 	}, func() {
 		ui.Dynamic(func() {
@@ -1663,6 +1761,9 @@ func (a *App) webEditorDialog(srv model.Server, st *serverDetailState, ws *webSe
 			loading := ws.editorLoading.Get()
 			saving := ws.editorSaving.Get()
 			errMsg := ws.editorError.Get()
+			content := ws.editorContent.Get()
+			saved := ws.editorSaved.Get()
+			dirty := content != saved
 			result := ws.editorResult.Get()
 			col := ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(10)))
 			col.Children(func() {
@@ -1694,25 +1795,23 @@ func (a *App) webEditorDialog(srv model.Server, st *serverDetailState, ws *webSe
 				}
 				footer := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)))
 				footer.Children(func() {
-					status := "Ready"
+					status := "No unsaved changes"
 					if loading {
 						status = "Loading…"
 					} else if saving {
 						status = "Saving…"
+					} else if dirty {
+						status = "Unsaved changes"
 					}
 					ui.Text(status).Style(s.Of(
 						s.Grow(1), s.Font(uiFontSans), s.FontSize(11.5), s.TextColor(p.OnSurfaceVariant),
 					))
 					iui.Button("Close", iui.ButtonOptions{
 						Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: saving,
-						OnClick: func() {
-							if !ws.editorSaving.Peek() {
-								ws.editorOpen.Set(false)
-							}
-						},
+						OnClick: func() { a.closeWebEditor(ws) },
 					})
 					iui.Button("Save", iui.ButtonOptions{
-						Kind: iui.KindOutline, Size: iui.SizeSmall, Disabled: loading || saving,
+						Kind: iui.KindOutline, Size: iui.SizeSmall, Disabled: loading || saving || !dirty,
 						OnClick: func() { a.applyWebEditor(srv, st, webApplySaveOnly) },
 					})
 					iui.Button("Save & check", iui.ButtonOptions{
@@ -2063,6 +2162,12 @@ func (a *App) detailWebServerTab(srv model.Server, st *serverDetailState) {
 									))
 								}
 							})
+							if site.siteURL() != "" {
+								iui.IconButton("Open "+site.Name, iui.ExternalIcon, iui.ButtonOptions{
+									Kind: iui.KindQuiet, Size: iui.SizeSmall,
+									OnClick: func() { a.openWebSite(site) },
+								})
+							}
 							iui.IconButton("Edit "+site.Name, iui.EditIcon, iui.ButtonOptions{
 								Kind: iui.KindQuiet, Size: iui.SizeSmall,
 								OnClick: func() {
