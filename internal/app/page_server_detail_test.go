@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"maidkit/internal/model"
+	"maidkit/internal/settings"
 )
 
 func TestOpenAndCloseDetailTab(t *testing.T) {
@@ -45,6 +46,53 @@ func TestOpenAndCloseDetailTab(t *testing.T) {
 	if tabs := a.detailTabs.Peek(); len(tabs) != 0 {
 		t.Fatalf("expected empty detailTabs, got %v", tabs)
 	}
+}
+
+func TestServerDetailLayoutStacksWhenNarrow(t *testing.T) {
+	application, tt := unlockedApp(t)
+	if err := application.prefs.SetBoolean(settings.KeyServerMetricsEnabled, false); err != nil {
+		t.Fatal(err)
+	}
+	srv := addDetailTestServer(t, application)
+	application.openServerDetail(srv)
+	waitFor(t, tt, func() bool {
+		_, ok := tt.Find("Overview")
+		return ok
+	}, "server overview")
+
+	overview, _ := tt.Find("Overview")
+	activity, ok := tt.Find("Activity")
+	if !ok {
+		t.Fatalf("missing inspector tabs: %q", tt.Texts())
+	}
+	if activity.X <= overview.X+200 {
+		t.Fatalf("wide layout should place inspector beside overview: overview=%+v activity=%+v", overview, activity)
+	}
+
+	tt.Resize(700, 1200)
+	waitFor(t, tt, func() bool {
+		overview, _ = tt.Find("Overview")
+		activity, ok = tt.Find("Activity")
+		return ok && activity.Y > overview.Y+100
+	}, "stacked server detail layout")
+	if activity.X >= overview.X+100 {
+		t.Fatalf("narrow layout should place inspector below overview: overview=%+v activity=%+v", overview, activity)
+	}
+
+	tt.Resize(1200, 1200)
+	waitFor(t, tt, func() bool {
+		overview, _ = tt.Find("Overview")
+		activity, ok = tt.Find("Activity")
+		return ok && activity.X > overview.X+200
+	}, "wide server detail layout after resize")
+
+	application.workspaceSplitSelectedTab(axisHorizontal)
+	waitFor(t, tt, func() bool {
+		overview, _ = tt.Find("Overview")
+		activity, ok = tt.Find("Activity")
+		return ok && activity.Y > overview.Y+100
+	}, "narrow split-pane server detail layout")
+	noUntracked(t, tt)
 }
 
 func TestParseServerMetricsFull(t *testing.T) {

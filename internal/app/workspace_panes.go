@@ -1703,11 +1703,16 @@ func (a *App) workspacePaneContent(tab *workspaceTab, paneID string, content *wo
 	}
 }
 
+// serverDetailWideBreakpoint matches Flutter's ServerDetailPage: below 900
+// DIPs the overview stacks above the inspector.
+const serverDetailWideBreakpoint float32 = 900
+
 // serverDetailPaneView renders one server detail page bound to serverID, so
 // a split pane can show a detail page without relying on the global active
 // detail tab.
-func (a *App) serverDetailPaneView(serverID int64, compact bool) {
+func (a *App) serverDetailPaneView(serverID int64, split bool) {
 	p := a.colors
+	c := ui.Current()
 	ui.Dynamic(func() {
 		_ = a.servers.Get()
 		srv, ok := a.serverByID(serverID)
@@ -1776,37 +1781,54 @@ func (a *App) serverDetailPaneView(serverID int64, compact bool) {
 			})
 		}
 
-		// Split panes are narrow: stack Overview above Inspector (matching
-		// Flutter's ServerDetailPage width < 900 layout) so the inspector gets
-		// the full pane width.
-		if compact {
-			iui.ScrollView(iui.ScrollOptions{Color: p.ContainerLow}, func() {
-				ui.Column().Style(s.Of(
-					s.Width(s.Fill), s.MinWidth(0), s.Padding(16), s.Gap(16),
-					s.Background(p.ContainerLow),
-				)).Children(func() {
-					a.detailOverviewPanel(srv, m)
-					ui.Box().Style(s.Of(s.Width(s.Fill), s.Height(560), s.MinWidth(0))).Children(inspector)
-				})
-			})
-			return
-		}
-
-		root := ui.Row().Style(s.Of(
+		// Responsive layout matching Flutter's ServerDetailPage width < 900
+		// layout: below the breakpoint stack Overview above Inspector so the
+		// inspector gets the full pane width instead of a narrow column.
+		host := ui.Box().Style(s.Of(
 			s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
-			s.Padding(16, 24), s.Gap(16), s.Align(s.Stretch),
-			s.Background(p.ContainerLow),
 		))
-		root.Children(func() {
-			leftCol := ui.Column().Style(s.Of(
-				s.Width(360), s.NoShrink(true), s.Height(s.Fill), s.MinHeight(0),
-			))
-			leftCol.Children(func() {
-				iui.ScrollView(iui.ScrollOptions{Color: p.ContainerLow}, func() {
-					a.detailOverviewPanel(srv, m)
+		width := host.Size()
+		host.Children(func() {
+			ui.DynamicOn(func() bool {
+				w := width.Get().Width
+				if w <= 0 {
+					if split {
+						return false
+					}
+					w = c.Size().Get().Width
+				}
+				return w >= serverDetailWideBreakpoint
+			}, func(wide bool) {
+				if !wide {
+					iui.ScrollView(iui.ScrollOptions{Color: p.ContainerLow}, func() {
+						ui.Column().Style(s.Of(
+							s.Width(s.Fill), s.MinWidth(0), s.Padding(16), s.Gap(16),
+							s.Background(p.ContainerLow),
+						)).Children(func() {
+							a.detailOverviewPanel(srv, m)
+							ui.Box().Style(s.Of(s.Width(s.Fill), s.Height(560), s.MinWidth(0))).Children(inspector)
+						})
+					})
+					return
+				}
+
+				root := ui.Row().Style(s.Of(
+					s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
+					s.Padding(16, 24), s.Gap(16), s.Align(s.Stretch),
+					s.Background(p.ContainerLow),
+				))
+				root.Children(func() {
+					leftCol := ui.Column().Style(s.Of(
+						s.Width(360), s.NoShrink(true), s.Height(s.Fill), s.MinHeight(0),
+					))
+					leftCol.Children(func() {
+						iui.ScrollView(iui.ScrollOptions{Color: p.ContainerLow}, func() {
+							a.detailOverviewPanel(srv, m)
+						})
+					})
+					inspector()
 				})
 			})
-			inspector()
 		})
 	})
 }
