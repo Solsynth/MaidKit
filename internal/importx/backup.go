@@ -133,7 +133,7 @@ func (b *BackupService) ImportPayload(ctx context.Context, payloadJSON string) e
 		return err
 	}
 	defer tx.Rollback()
-	for _, table := range []string{"deployment_resources", "deployment_projects", "compose_project_links", "script_snippets", "servers", "saved_credentials"} {
+	for _, table := range []string{"script_snippets", "servers", "saved_credentials"} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table); err != nil {
 			// Tables the native port does not store are ignored; core tables
 			// must exist.
@@ -387,8 +387,7 @@ func (b *BackupService) CompareAndMergeArchives(ctx context.Context, localArchiv
 }
 
 var mergeTables = []string{
-	"servers", "savedCredentials", "composeProjectLinks",
-	"deploymentProjects", "deploymentResources", "scriptSnippets",
+	"servers", "savedCredentials", "scriptSnippets",
 }
 
 func (b *BackupService) payload(ctx context.Context) (map[string]any, error) {
@@ -489,13 +488,10 @@ func (b *BackupService) payload(ctx context.Context) (map[string]any, error) {
 		})
 	}
 	return map[string]any{
-		"version":             BackupVersion,
-		"servers":             serverRecords,
-		"savedCredentials":    credRecords,
-		"composeProjectLinks": []any{},
-		"deploymentProjects":  []any{},
-		"deploymentResources": []any{},
-		"scriptSnippets":      snippetRecords,
+		"version":          BackupVersion,
+		"servers":          serverRecords,
+		"savedCredentials": credRecords,
+		"scriptSnippets":   snippetRecords,
 	}, nil
 }
 
@@ -638,15 +634,6 @@ func recordKey(table string, record map[string]any) (string, bool) {
 		}
 		return "", false
 	}
-	if table == "composeProjectLinks" {
-		server, ok1 := record["serverId"]
-		dir, ok2 := record["directory"].(string)
-		scope, ok3 := record["scope"].(string)
-		if !ok1 || !ok2 || !ok3 {
-			return "", false
-		}
-		return fmt.Sprintf("%v\x1f%s\x1f%s", server, dir, scope), true
-	}
 	if id, ok := record["id"]; ok && id != nil {
 		return fmt.Sprintf("id:%v", id), true
 	}
@@ -655,9 +642,6 @@ func recordKey(table string, record map[string]any) (string, bool) {
 
 func recordTime(table string, record map[string]any) int64 {
 	keys := []string{"updatedAt", "createdAt"}
-	if table == "composeProjectLinks" {
-		keys = []string{"linkedAt", "createdAt"}
-	}
 	for _, key := range keys {
 		if ts, ok := record[key]; ok {
 			t, ok := sqlutil.TimeFromSQL(ts)

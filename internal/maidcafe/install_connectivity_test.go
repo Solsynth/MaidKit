@@ -218,15 +218,37 @@ func TestDistributionTargetDetectionAndFetch(t *testing.T) {
 		t.Fatalf("probe script = %q", TargetProbeScript())
 	}
 
-	var gotPath string
+	var gotChannelsPath, gotReleaseChannel string
 	dist := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{
-			"version": "v2.0.0", "tag_name": "v2.0.0",
-			"artifacts": []any{
-				map[string]any{"platform": "linux", "architecture": "amd64", "download_url": "https://dist.example/daemon.tar"},
-			},
-		}}})
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/channels"):
+			gotChannelsPath = r.URL.Path
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{
+				map[string]any{
+					"id": "stable-id", "name": "stable", "display_name": "Stable",
+					"latest": map[string]any{
+						"version": "v1.0.0", "tag_name": "v1.0.0",
+						"artifacts": []any{
+							map[string]any{"platform": "macos", "architecture": "arm64", "download_url": "https://dist.example/macos.tar"},
+						},
+					},
+				},
+				map[string]any{
+					"id": "rolling-id", "name": "rolling", "display_name": "Rolling",
+					"latest": map[string]any{
+						"version": "v2.0.0", "tag_name": "v2.0.0",
+						"artifacts": []any{
+							map[string]any{"platform": "linux", "architecture": "amd64", "download_url": "https://dist.example/daemon.tar"},
+						},
+					},
+				},
+			}})
+		case strings.HasSuffix(r.URL.Path, "/releases"):
+			gotReleaseChannel = r.URL.Query().Get("channel")
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
 	}))
 	defer dist.Close()
 	art, err := FetchDistributionArtifact(context.Background(), dist.URL, "", "", "linux", "amd64")
@@ -236,11 +258,54 @@ func TestDistributionTargetDetectionAndFetch(t *testing.T) {
 	if art.DownloadURL != "https://dist.example/daemon.tar" || art.Version != "v2.0.0" {
 		t.Fatalf("artifact = %+v", art)
 	}
-	if !strings.Contains(gotPath, MaidCafeProductID) || !strings.HasSuffix(gotPath, "/releases") {
-		t.Fatalf("distribution path = %q", gotPath)
+	if !strings.Contains(gotChannelsPath, MaidCafeProductID) || !strings.HasSuffix(gotChannelsPath, "/channels") {
+		t.Fatalf("distribution channels path = %q", gotChannelsPath)
+	}
+	if gotReleaseChannel != "" {
+		t.Fatalf("inline channel latest should avoid release lookup, got channel %q", gotReleaseChannel)
+	}
+	if got, err := FetchDistributionArtifact(context.Background(), dist.URL, "", "rolling", "linux", "amd64"); err != nil || got.Version != "v2.0.0" {
+		t.Fatalf("explicit channel artifact = %+v err=%v", got, err)
+	}
+	if _, err := FetchDistributionArtifact(context.Background(), dist.URL, "", "beta", "linux", "amd64"); err == nil {
+		t.Fatal("expected unavailable channel error")
 	}
 	if _, err := FetchDistributionArtifact(context.Background(), dist.URL, "", "", "linux", "arm64"); err == nil {
 		t.Fatal("expected missing artifact error")
+	}
+}
+
+func TestFetchDistributionArtifactFallsBackToReleaseListing(t *testing.T) {
+	var gotChannel, gotPath string
+	dist := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/channels"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{
+				map[string]any{"id": "rolling-id", "name": "rolling", "display_name": "Rolling"},
+			}})
+		case strings.HasSuffix(r.URL.Path, "/releases"):
+			gotPath = r.URL.Path
+			gotChannel = r.URL.Query().Get("channel")
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{
+				"version": "v2.1.0", "tag_name": "v2.1.0",
+				"artifacts": []any{
+					map[string]any{"platform": "linux", "architecture": "amd64", "download_url": "https://dist.example/daemon.tar"},
+				},
+			}}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer dist.Close()
+	art, err := FetchDistributionArtifact(context.Background(), dist.URL, "", "", "linux", "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if art.DownloadURL != "https://dist.example/daemon.tar" || art.Version != "v2.1.0" {
+		t.Fatalf("artifact = %+v", art)
+	}
+	if gotChannel != "rolling" || !strings.HasSuffix(gotPath, "/releases") {
+		t.Fatalf("fallback channel = %q path = %q", gotChannel, gotPath)
 	}
 }
 

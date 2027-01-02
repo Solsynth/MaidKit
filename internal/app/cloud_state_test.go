@@ -95,6 +95,7 @@ type fakeBackend struct {
 	notifications []map[string]any
 
 	daemons     []map[string]any
+	actions     []map[string]any
 	credentials []map[string]any
 	topics      []map[string]any
 	prefs       []map[string]any
@@ -108,6 +109,11 @@ type fakeBackend struct {
 	syncRevision int
 	syncContent  string
 	syncUploads  int
+
+	pushSubs        []map[string]any
+	pushRequests    []map[string]any
+	lastNotifyTitle string
+	lastNotifyBody  string
 
 	rotationCount int
 	terminalReq   map[string]any
@@ -268,6 +274,55 @@ func (b *fakeBackend) handle(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	case path == "/health":
 		writeFakeJSON(w, 200, map[string]any{"status": "ok"})
+	case path == "/personality/billing/me" && r.Method == http.MethodGet:
+		writeFakeJSON(w, 200, map[string]any{
+			"blacklisted": false,
+			"usage": map[string]any{
+				"hourly_usage": map[string]any{
+					"golds":  map[string]any{"used": 12, "max": 100},
+					"points": map[string]any{"used": 3, "max": 50},
+				},
+				"daily_usage": map[string]any{
+					"golds":  map[string]any{"used": 40, "max": 500},
+					"points": map[string]any{"used": 9},
+				},
+			},
+		})
+	case path == "/personality/billing/me/settle" && r.Method == http.MethodPost:
+		w.WriteHeader(http.StatusNoContent)
+	case path == "/metoer/notifications/subscription" && r.Method == http.MethodGet:
+		b.mu.Lock()
+		list := make([]map[string]any, 0, len(b.pushSubs))
+		for _, sub := range b.pushSubs {
+			list = append(list, cloneMap(sub))
+		}
+		b.mu.Unlock()
+		writeFakeJSON(w, 200, map[string]any{"data": list})
+	case path == "/metoer/notifications/subscription" && r.Method == http.MethodPut:
+		var body map[string]any
+		_ = json.Unmarshal(data, &body)
+		b.mu.Lock()
+		b.pushRequests = append(b.pushRequests, body)
+		sub := map[string]any{
+			"id": "sub-1", "device_id": body["device_id"], "device_token": body["device_token"],
+			"provider": body["provider"], "device_name": body["device_name"],
+			"is_activated": true,
+		}
+		b.pushSubs = append([]map[string]any{}, sub)
+		b.mu.Unlock()
+		writeFakeJSON(w, 200, map[string]any{"subscription": sub})
+	case strings.HasPrefix(path, "/metoer/notifications/subscription/") && r.Method == http.MethodDelete:
+		id := strings.TrimPrefix(path, "/metoer/notifications/subscription/")
+		b.mu.Lock()
+		out := b.pushSubs[:0]
+		for _, sub := range b.pushSubs {
+			if sub["id"] != id {
+				out = append(out, sub)
+			}
+		}
+		b.pushSubs = out
+		b.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
 	case strings.HasPrefix(path, "/api/workspaces/") && strings.HasSuffix(path, "/quota"):
 		writeFakeJSON(w, 200, map[string]any{
 			"workspace_id": "ws1",
@@ -374,7 +429,7 @@ func (b *fakeBackend) handleNotificationPrefs(w http.ResponseWriter, r *http.Req
 		b.mu.Lock()
 		updated := false
 		for _, p := range b.prefs {
-			if p["topic"] == topic {
+			if p["topic"] == topic && (p["daemon_id"] == nil || fmt.Sprint(p["daemon_id"]) == "") {
 				p["preference"] = body["preference"]
 				updated = true
 			}
@@ -388,7 +443,7 @@ func (b *fakeBackend) handleNotificationPrefs(w http.ResponseWriter, r *http.Req
 		b.mu.Lock()
 		out := b.prefs[:0]
 		for _, p := range b.prefs {
-			if p["topic"] != topic {
+			if !(p["topic"] == topic && (p["daemon_id"] == nil || fmt.Sprint(p["daemon_id"]) == "")) {
 				out = append(out, p)
 			}
 		}
@@ -474,12 +529,94 @@ func (b *fakeBackend) handleDaemonRoute(w http.ResponseWriter, r *http.Request, 
 	if len(parts) == 2 && parts[1] == "metrics" && r.Method == http.MethodGet {
 		writeFakeJSON(w, 200, map[string]any{"data": []any{
 			map[string]any{
-				"id": "m1", "daemon_id": id,
+				"id": "m2", "daemon_id": id, "sent_at": "2027-01-01T10:00:00Z",
 				"cpu_percent": 12.5, "memory_used_percent": 42,
 				"disk_total_kb": 1000, "disk_available_kb": 700,
-				"load1": 0.5, "memory_used_bytes": 4200, "memory_total_bytes": 10000,
+				"load1": 0.5, "cpu_count": 4, "memory_used_bytes": 4200, "memory_total_bytes": 10000,
+			},
+			map[string]any{
+				"id": "m1", "daemon_id": id, "sent_at": "2027-01-01T09:59:00Z",
+				"cpu_percent": 35, "memory_used_percent": 55,
+				"disk_total_kb": 1000, "disk_available_kb": 700,
+				"load1": 1.5, "cpu_count": 4, "memory_used_bytes": 5500, "memory_total_bytes": 10000,
 			},
 		}})
+		return
+	}
+	if len(parts) == 2 && parts[1] == "push-notification" && r.Method == http.MethodPost {
+		var body map[string]any
+		_ = json.Unmarshal(data, &body)
+		b.mu.Lock()
+		b.lastNotifyTitle, _ = body["title"].(string)
+		b.lastNotifyBody, _ = body["message"].(string)
+		b.mu.Unlock()
+		writeFakeJSON(w, 200, map[string]any{"status": "queued"})
+		return
+	}
+	if len(parts) >= 2 && parts[1] == "notification-preferences" {
+		daemonID := id
+		switch {
+		case len(parts) == 2 && r.Method == http.MethodPut:
+			var body map[string]any
+			_ = json.Unmarshal(data, &body)
+			b.mu.Lock()
+			out := b.prefs[:0]
+			for _, p := range b.prefs {
+				if fmt.Sprint(p["daemon_id"]) != daemonID {
+					out = append(out, p)
+				}
+			}
+			for _, topic := range b.topics {
+				out = append(out, map[string]any{
+					"topic": topic["topic"], "preference": body["preference"], "daemon_id": daemonID,
+				})
+			}
+			b.prefs = out
+			b.mu.Unlock()
+		case len(parts) == 2 && r.Method == http.MethodDelete:
+			b.mu.Lock()
+			out := b.prefs[:0]
+			for _, p := range b.prefs {
+				if fmt.Sprint(p["daemon_id"]) != daemonID {
+					out = append(out, p)
+				}
+			}
+			b.prefs = out
+			b.mu.Unlock()
+		case len(parts) == 3 && r.Method == http.MethodPut:
+			topic := parts[2]
+			var body map[string]any
+			_ = json.Unmarshal(data, &body)
+			b.mu.Lock()
+			updated := false
+			for _, p := range b.prefs {
+				if p["topic"] == topic && fmt.Sprint(p["daemon_id"]) == daemonID {
+					p["preference"] = body["preference"]
+					updated = true
+				}
+			}
+			if !updated {
+				b.prefs = append(b.prefs, map[string]any{
+					"topic": topic, "preference": body["preference"], "daemon_id": daemonID,
+				})
+			}
+			b.mu.Unlock()
+		case len(parts) == 3 && r.Method == http.MethodDelete:
+			topic := parts[2]
+			b.mu.Lock()
+			out := b.prefs[:0]
+			for _, p := range b.prefs {
+				if !(p["topic"] == topic && fmt.Sprint(p["daemon_id"]) == daemonID) {
+					out = append(out, p)
+				}
+			}
+			b.prefs = out
+			b.mu.Unlock()
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	if len(parts) == 2 && parts[1] == "health" && r.Method == http.MethodGet {
@@ -509,10 +646,20 @@ func (b *fakeBackend) handleDaemonRoute(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if len(parts) == 2 && parts[1] == "actions" && r.Method == http.MethodGet {
-		writeFakeJSON(w, 200, map[string]any{"actions": []any{
-			map[string]any{"name": "restart", "description": "Restart web"},
-			map[string]any{"name": "backup", "description": "Back up data"},
-		}})
+		b.mu.Lock()
+		actions := b.actions
+		if len(actions) == 0 {
+			actions = []map[string]any{
+				{"name": "restart", "description": "Restart web"},
+				{"name": "backup", "description": "Back up data"},
+			}
+		}
+		list := make([]map[string]any, 0, len(actions))
+		for _, act := range actions {
+			list = append(list, cloneMap(act))
+		}
+		b.mu.Unlock()
+		writeFakeJSON(w, 200, map[string]any{"actions": list})
 		return
 	}
 	if len(parts) >= 2 && parts[1] == "webhook-requests" {
@@ -1133,7 +1280,7 @@ func TestSettingsSolarAccountHealthAndPreferences(t *testing.T) {
 	waitFor(t, tt, func() bool {
 		return tt.HasText("Alice") && tt.HasText("@alice") && tt.HasText("Alarms") && tt.HasText("alarm · Silent")
 	}, "solar account and topics")
-	if !tt.HasText("Push registration is unavailable on this desktop build") {
+	if !tt.HasText("Push notifications are unavailable for self-hosted MaidCafe clouds") {
 		t.Fatalf("push unavailable note missing: %q", tt.Texts())
 	}
 
@@ -1175,9 +1322,13 @@ func TestSettingsSolarAccountHealthAndPreferences(t *testing.T) {
 		return len(backend.requestsMatching(http.MethodPut, "/api/notification-preferences/alarm")) == 1
 	}, "preference update")
 	waitFor(t, tt, func() bool { return tt.HasText("alarm · Reject") }, "preference reflected")
+	tt.Scroll(ui.Point{X: 800, Y: 800}, 0, 900)
+	tt.Frame()
 	if err := tt.Click("Reset alarm preference"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Scroll(ui.Point{X: 800, Y: 800}, 0, -900)
+	tt.Frame()
 	waitFor(t, tt, func() bool {
 		return len(backend.requestsMatching(http.MethodDelete, "/api/notification-preferences/alarm")) == 1 &&
 			tt.HasText("alarm · Normal")

@@ -24,6 +24,12 @@ type FileRoot struct {
 	Modes      []string
 }
 
+// Clone returns a deep copy of the root, including its mode list.
+func (r FileRoot) Clone() FileRoot {
+	r.Modes = append([]string(nil), r.Modes...)
+	return r
+}
+
 // Normalized returns a copy with the default modes filled in.
 func (r FileRoot) Normalized() FileRoot {
 	modes := append([]string(nil), r.Modes...)
@@ -672,7 +678,9 @@ func daemonConfigNonAPIChanged(a, b DaemonConfig) bool {
 	return false
 }
 
-func fileRootsEqual(a, b []FileRoot) bool {
+// FileRootsEqual reports whether two file-root lists are equal after
+// normalization.
+func FileRootsEqual(a, b []FileRoot) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -685,3 +693,5 @@ func fileRootsEqual(a, b []FileRoot) bool {
 	}
 	return true
 }
+
+func fileRootsEqual(a, b []FileRoot) bool { return FileRootsEqual(a, b) }

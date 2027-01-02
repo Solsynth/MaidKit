@@ -568,10 +568,7 @@ func TestPreviewBackupArchiveAsConnections(t *testing.T) {
 		"savedCredentials": []any{
 			map[string]any{"id": 7, "name": "prod-cred", "credentialType": "password", "credential": cred.Encode()},
 		},
-		"composeProjectLinks": []any{},
-		"deploymentProjects":  []any{},
-		"deploymentResources": []any{},
-		"scriptSnippets":      []any{},
+		"scriptSnippets": []any{},
 	}
 	clear, err := json.Marshal(payload)
 	if err != nil {

@@ -21,6 +21,13 @@ const (
 // maidcafeTargetFor builds the direct or cloud-relayed terminal target for a
 // MaidCafe row.
 func (a *App) maidcafeTargetFor(server model.Server) (maidcafe.TerminalTarget, string, error) {
+	return a.maidcafeTargetForTmux(server, "")
+}
+
+// maidcafeTargetForTmux builds a terminal target that asks a MaidCafe daemon
+// to run tmux control mode for sessionName. A cloud relay carries the tmux
+// name in the ticket request; a direct daemon receives it as ?tmux=.
+func (a *App) maidcafeTargetForTmux(server model.Server, tmuxName string) (maidcafe.TerminalTarget, string, error) {
 	if server.MaidCafeTerminalViaCloud {
 		daemonID := ""
 		if server.MaidCafeDaemonID != nil {
@@ -43,7 +50,7 @@ func (a *App) maidcafeTargetFor(server model.Server) (maidcafe.TerminalTarget, s
 			user = strings.TrimSpace(*server.MaidCafeTerminalUser)
 		}
 		ticket, err := client.CreateTerminalTicket(ctx, daemonID, cloud.TerminalTicketRequest{
-			User: user, Cols: maidcafeTerminalInitialColumns, Rows: maidcafeTerminalInitialRows,
+			User: user, Tmux: tmuxName, Cols: maidcafeTerminalInitialColumns, Rows: maidcafeTerminalInitialRows,
 		})
 		if err != nil {
 			return maidcafe.TerminalTarget{}, "", fmt.Errorf("cloud-relayed terminal ticket: %w", err)
@@ -53,7 +60,7 @@ func (a *App) maidcafeTargetFor(server model.Server) (maidcafe.TerminalTarget, s
 		}
 		return maidcafe.TerminalTarget{
 			BaseURL: client.BaseURL, DaemonID: daemonID,
-			SessionID: ticket.SessionID, Ticket: ticket.Ticket, User: user,
+			SessionID: ticket.SessionID, Ticket: ticket.Ticket, User: user, Tmux: tmuxName,
 		}, "", nil
 	}
 	user := ""
@@ -72,7 +79,7 @@ func (a *App) maidcafeTargetFor(server model.Server) (maidcafe.TerminalTarget, s
 				sec = strings.TrimSpace(mc.Secret)
 			}
 			if sec != "" {
-				return maidcafe.TerminalTarget{BaseURL: mc.BaseURL, Secret: sec, User: user}, sec, nil
+				return maidcafe.TerminalTarget{BaseURL: mc.BaseURL, Secret: sec, User: user, Tmux: tmuxName}, sec, nil
 			}
 		}
 		return maidcafe.TerminalTarget{}, "", fmt.Errorf("no MaidCafe daemon endpoint is configured and no SSH forward is available for this server")
@@ -81,7 +88,7 @@ func (a *App) maidcafeTargetFor(server model.Server) (maidcafe.TerminalTarget, s
 	if strings.TrimSpace(secret) == "" {
 		return maidcafe.TerminalTarget{}, "", fmt.Errorf("no MaidCafe terminal or metrics secret is stored for this server")
 	}
-	return maidcafe.TerminalTarget{BaseURL: endpoint, Secret: secret, User: user}, secret, nil
+	return maidcafe.TerminalTarget{BaseURL: endpoint, Secret: secret, User: user, Tmux: tmuxName}, secret, nil
 }
 
 // connectMaidCafeTerminal opens a WebSocket PTY terminal on a MaidCafe daemon.

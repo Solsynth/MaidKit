@@ -100,7 +100,7 @@ func TestCompareAndMergeArchives(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
 	svc := &BackupService{Store: s}
-	base := `{"version":3,"servers":[],"savedCredentials":[],"composeProjectLinks":[],"deploymentProjects":[],"deploymentResources":[],"scriptSnippets":[]}`
+	base := `{"version":3,"servers":[],"savedCredentials":[],"scriptSnippets":[]}`
 	serverA, _ := json.Marshal(map[string]any{
 		"id": 1, "syncId": "local-server", "name": "Local", "updatedAt": "2026-08-08T10:00:00Z",
 	})

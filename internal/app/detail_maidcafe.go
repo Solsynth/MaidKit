@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -52,7 +53,6 @@ type maidcafeTabState struct {
 	// Install / detect / uninstall
 	artBusy       *ui.Signal[bool]
 	artResult     *ui.Signal[*maidcafeOpResult]
-	artURL        *ui.Signal[string]
 	detect        *ui.Signal[*maidcafe.InstallDetection]
 	detectBusy    *ui.Signal[bool]
 	uninstallUser *ui.Signal[bool]
@@ -113,14 +113,102 @@ type maidcafeTabState struct {
 	auditError   *ui.Signal[string]
 	auditEntries *ui.Signal[[]maidcafe.AuditEntry]
 	auditBusy    *ui.Signal[bool]
+	auditFilter  *ui.Signal[string]
+
+	// Metrics history
+	histLoading *ui.Signal[bool]
+	histError   *ui.Signal[string]
+	histPoints  *ui.Signal[[]maidcafe.MetricsHistoryPoint]
+	histCPU     *ui.Signal[bool]
+	histMemory  *ui.Signal[bool]
+	histLoad    *ui.Signal[bool]
+
+	// Update check
+	updateBusy    *ui.Signal[bool]
+	updateLatest  *ui.Signal[string]
+	updateMessage *ui.Signal[string]
+	updateError   *ui.Signal[string]
+
+	// Daemon logs
+	logsLoading *ui.Signal[bool]
+	logsError   *ui.Signal[string]
+	logsOutput  *ui.Signal[string]
+
+	// API secret rotation
+	rotateBusy *ui.Signal[bool]
+
+	// Alarm editor dialog
+	alarmDialogOpen      *ui.Signal[bool]
+	alarmEditingIndex    *ui.Signal[int]
+	alarmDialogKind      *ui.Signal[string]
+	alarmDialogThreshold *ui.Signal[string]
+	alarmDialogTarget    *ui.Signal[string]
+	alarmDialogCooldown  *ui.Signal[string]
+	alarmDialogError     *ui.Signal[string]
+	alarmSaving          *ui.Signal[bool]
+
+	// Action definitions (authoring)
+	actDefsLoading    *ui.Signal[bool]
+	actDefsError      *ui.Signal[string]
+	actDefsSource     *ui.Signal[string]
+	actDefs           *ui.Signal[[]maidcafe.ActionDefinition]
+	actDefBaseline    []maidcafe.ActionDefinition
+	actDefDialogOpen  *ui.Signal[bool]
+	actDefEditing     *ui.Signal[int]
+	actDefName        *ui.Signal[string]
+	actDefDisplayName *ui.Signal[string]
+	actDefScript      *ui.Signal[string]
+	actDefCwd         *ui.Signal[string]
+	actDefUser        *ui.Signal[string]
+	actDefTimeout     *ui.Signal[string]
+	actDefEnv         *ui.Signal[string]
+	actDefEnabled     *ui.Signal[bool]
+	actDefNotifyOK    *ui.Signal[bool]
+	actDefNotifyFail  *ui.Signal[bool]
+	actDefDialogError *ui.Signal[string]
+	actDefSaving      *ui.Signal[bool]
+	actTestBusy       *ui.Signal[bool]
+
+	// File roots editor
+	rootDialogOpen    *ui.Signal[bool]
+	rootEditingIndex  *ui.Signal[int]
+	rootPath          *ui.Signal[string]
+	rootPrivileged    *ui.Signal[bool]
+	rootProfile       *ui.Signal[string]
+	rootModes         map[string]*ui.Signal[bool]
+	rootDialogError   *ui.Signal[string]
+	rootSaving        *ui.Signal[bool]
+	fileRootsBaseline []maidcafe.FileRoot
 
 	// One-shot loader guards (main thread only).
-	cfgLoadedOnce   bool
-	upLoadedOnce    bool
-	alarmLoadedOnce bool
-	actLoadedOnce   bool
-	filesLoadedOnce bool
-	auditLoadedOnce bool
+	cfgLoadedOnce     bool
+	upLoadedOnce      bool
+	alarmLoadedOnce   bool
+	actLoadedOnce     bool
+	actDefsLoadedOnce bool
+	filesLoadedOnce   bool
+	auditLoadedOnce   bool
+	histLoadedOnce    bool
+	logsLoadedOnce    bool
+}
+
+var maidcafeRootModeChoices = []string{"0644", "0640", "0600", "0755", "0750", "0700"}
+
+var maidcafeAlarmKinds = []string{"cpu_percent", "memory_used_percent", "disk_used_percent", "container_down"}
+
+func maidcafeAlarmKindOptionLabel(kind string) string {
+	switch kind {
+	case "cpu_percent":
+		return "CPU"
+	case "memory_used_percent":
+		return "Memory"
+	case "disk_used_percent":
+		return "Disk"
+	case "container_down":
+		return "Container down"
+	default:
+		return kind
+	}
 }
 
 type maidcafeCfgFieldSpec struct {
@@ -140,6 +228,10 @@ var maidcafeCfgFieldSpecs = []maidcafeCfgFieldSpec{
 	{"cloudUrl", "Cloud URL", false, false},
 	{"cloudSecret", "Cloud secret", false, true},
 	{"cloudTransport", "Cloud transport (auto/grpc/http)", false, false},
+	{"cloudGrpcUrl", "Cloud gRPC URL", false, false},
+	{"cloudGrpcTls", "Cloud gRPC TLS", true, false},
+	{"cloudGrpcCaFile", "Cloud gRPC CA file", false, false},
+	{"cloudGrpcServerName", "Cloud gRPC server name", false, false},
 
 	{"metricsInterval", "Metrics interval", false, false},
 	{"streamInterval", "Stream interval", false, false},
@@ -157,8 +249,14 @@ var maidcafeCfgFieldSpecs = []maidcafeCfgFieldSpec{
 	{"processesLimit", "Processes limit", false, false},
 	{"maxBodyBytes", "Max body bytes", false, false},
 	{"maxConcurrentRuns", "Max concurrent runs", false, false},
+	{"metricsRetentionDays", "Metrics retention days", false, false},
 	{"runtimes", "Runtimes (comma separated)", false, false},
 	{"watchedProcesses", "Watched processes (comma separated)", false, false},
+	{"watchedProcessesFile", "Watched processes file", false, false},
+
+	{"logsUploadInterval", "Log upload interval", false, false},
+	{"logsUploadBatchLines", "Log upload batch lines", false, false},
+	{"logsUploadMinLevel", "Log upload min level", false, false},
 
 	{"modulesEnabled", "Modules allowlist (empty = all)", false, false},
 	{"modulesDisabled", "Modules denylist", false, false},
@@ -167,6 +265,8 @@ var maidcafeCfgFieldSpecs = []maidcafeCfgFieldSpec{
 	{"terminalSecret", "Terminal secret", false, true},
 	{"terminalShells", "Terminal shells", false, false},
 	{"terminalUsers", "Terminal users", false, false},
+	{"terminalCwd", "Terminal working directory", false, false},
+	{"terminalEnv", "Terminal environment (comma separated)", false, false},
 	{"terminalOrigins", "Terminal allowed origins", false, false},
 	{"terminalAllowRemote", "Allow remote terminal", true, false},
 	{"terminalMaxSessions", "Terminal max sessions", false, false},
@@ -204,21 +304,31 @@ var maidcafeCfgFieldSpecs = []maidcafeCfgFieldSpec{
 	{"privSystemd", "Priv systemd routing", true, false},
 	{"privPackages", "Priv packages routing", true, false},
 	{"privFirewall", "Priv firewall routing", true, false},
+
+	{"metricsHistoryPath", "Metrics history path", false, false},
+	{"auditPath", "Audit log path", false, false},
+	{"actionsDir", "Actions directory", false, false},
+	{"alarmsDir", "Alarms directory", false, false},
+	{"jobsDir", "Jobs directory", false, false},
+	{"logsDir", "Logs directory", false, false},
+	{"logAlertsDir", "Log alerts directory", false, false},
 }
 
 var maidcafeCfgGroups = []struct {
 	Title string
 	Keys  []string
 }{
-	{"Identity & cloud", []string{"id", "version", "transport", "listenHost", "port", "metricsSecret", "cloudUrl", "cloudSecret", "cloudTransport"}},
-	{"Runtime & limits", []string{"metricsInterval", "streamInterval", "containersInterval", "imagesInterval", "processesInterval", "systemdInterval", "runtimesInterval", "databaseMetricsInterval", "logsInterval", "updateCheckInterval", "requestTimeout", "scriptTimeout", "slowOpTimeout", "processesLimit", "maxBodyBytes", "maxConcurrentRuns", "runtimes", "watchedProcesses"}},
+	{"Identity & cloud", []string{"id", "version", "transport", "listenHost", "port", "metricsSecret", "cloudUrl", "cloudSecret", "cloudTransport", "cloudGrpcUrl", "cloudGrpcTls", "cloudGrpcCaFile", "cloudGrpcServerName"}},
+	{"Runtime & limits", []string{"metricsInterval", "streamInterval", "containersInterval", "imagesInterval", "processesInterval", "systemdInterval", "runtimesInterval", "databaseMetricsInterval", "logsInterval", "updateCheckInterval", "requestTimeout", "scriptTimeout", "slowOpTimeout", "processesLimit", "maxBodyBytes", "maxConcurrentRuns", "metricsRetentionDays", "runtimes", "watchedProcesses", "watchedProcessesFile"}},
+	{"Log uploads", []string{"logsUploadInterval", "logsUploadBatchLines", "logsUploadMinLevel"}},
 	{"Modules", []string{"modulesEnabled", "modulesDisabled"}},
-	{"Terminal & relay", []string{"terminalEnabled", "terminalSecret", "terminalShells", "terminalUsers", "terminalOrigins", "terminalAllowRemote", "terminalMaxSessions", "terminalIdleTimeout", "terminalMaxLifetime", "relayEnabled", "relayUsers", "relayPollWait"}},
+	{"Terminal & relay", []string{"terminalEnabled", "terminalSecret", "terminalShells", "terminalUsers", "terminalCwd", "terminalEnv", "terminalOrigins", "terminalAllowRemote", "terminalMaxSessions", "terminalIdleTimeout", "terminalMaxLifetime", "relayEnabled", "relayUsers", "relayPollWait"}},
 	{"File API", []string{"filesEnabled", "filesSecret", "filesAllowWrite", "filesMaxRead", "filesMaxWrite", "filesMaxList", "filesRoots"}},
 	{"Agent", []string{"agentEnabled", "agentSecret"}},
 	{"Compose", []string{"composeStacksPath", "composeScanRoots", "composeScanDepth"}},
 	{"Auto-update", []string{"autoUpdateEnabled", "autoUpdateChannel", "autoUpdateInterval", "autoUpdateAPI", "autoUpdateProduct", "autoUpdateProfile", "autoUpdateBinary", "autoUpdateStateFile"}},
 	{"Privileged helper", []string{"privHelper", "privSystemd", "privPackages", "privFirewall"}},
+	{"Storage", []string{"metricsHistoryPath", "auditPath", "actionsDir", "alarmsDir", "jobsDir", "logsDir", "logAlertsDir"}},
 }
 
 func newMaidcafeTabState() *maidcafeTabState {
@@ -230,7 +340,6 @@ func newMaidcafeTabState() *maidcafeTabState {
 		connTerminal:   ui.NewSignal(false),
 		artBusy:        ui.NewSignal(false),
 		artResult:      ui.NewSignal[*maidcafeOpResult](nil),
-		artURL:         ui.NewSignal(""),
 		detect:         ui.NewSignal[*maidcafe.InstallDetection](nil),
 		detectBusy:     ui.NewSignal(false),
 		uninstallUser:  ui.NewSignal(false),
@@ -277,6 +386,62 @@ func newMaidcafeTabState() *maidcafeTabState {
 		auditError:     ui.NewSignal(""),
 		auditEntries:   ui.NewSignalFunc[[]maidcafe.AuditEntry](nil, nil),
 		auditBusy:      ui.NewSignal(false),
+		auditFilter:    ui.NewSignal(""),
+		histLoading:    ui.NewSignal(false),
+		histError:      ui.NewSignal(""),
+		histPoints:     ui.NewSignalFunc[[]maidcafe.MetricsHistoryPoint](nil, nil),
+		histCPU:        ui.NewSignal(true),
+		histMemory:     ui.NewSignal(true),
+		histLoad:       ui.NewSignal(true),
+		updateBusy:     ui.NewSignal(false),
+		updateLatest:   ui.NewSignal(""),
+		updateMessage:  ui.NewSignal(""),
+		updateError:    ui.NewSignal(""),
+		logsLoading:    ui.NewSignal(false),
+		logsError:      ui.NewSignal(""),
+		logsOutput:     ui.NewSignal(""),
+		rotateBusy:     ui.NewSignal(false),
+
+		alarmDialogOpen:      ui.NewSignal(false),
+		alarmEditingIndex:    ui.NewSignal(-1),
+		alarmDialogKind:      ui.NewSignal("cpu_percent"),
+		alarmDialogThreshold: ui.NewSignal("80"),
+		alarmDialogTarget:    ui.NewSignal(""),
+		alarmDialogCooldown:  ui.NewSignal("5"),
+		alarmDialogError:     ui.NewSignal(""),
+		alarmSaving:          ui.NewSignal(false),
+
+		actDefsLoading:    ui.NewSignal(false),
+		actDefsError:      ui.NewSignal(""),
+		actDefsSource:     ui.NewSignal(""),
+		actDefs:           ui.NewSignalFunc[[]maidcafe.ActionDefinition](nil, nil),
+		actDefDialogOpen:  ui.NewSignal(false),
+		actDefEditing:     ui.NewSignal(-1),
+		actDefName:        ui.NewSignal(""),
+		actDefDisplayName: ui.NewSignal(""),
+		actDefScript:      ui.NewSignal(""),
+		actDefCwd:         ui.NewSignal(""),
+		actDefUser:        ui.NewSignal(""),
+		actDefTimeout:     ui.NewSignal(""),
+		actDefEnv:         ui.NewSignal(""),
+		actDefEnabled:     ui.NewSignal(true),
+		actDefNotifyOK:    ui.NewSignal(false),
+		actDefNotifyFail:  ui.NewSignal(false),
+		actDefDialogError: ui.NewSignal(""),
+		actDefSaving:      ui.NewSignal(false),
+		actTestBusy:       ui.NewSignal(false),
+
+		rootDialogOpen:   ui.NewSignal(false),
+		rootEditingIndex: ui.NewSignal(-1),
+		rootPath:         ui.NewSignal(""),
+		rootPrivileged:   ui.NewSignal(false),
+		rootProfile:      ui.NewSignal(""),
+		rootDialogError:  ui.NewSignal(""),
+		rootSaving:       ui.NewSignal(false),
+		rootModes:        map[string]*ui.Signal[bool]{},
+	}
+	for _, mode := range maidcafeRootModeChoices {
+		ms.rootModes[mode] = ui.NewSignal(false)
 	}
 	for _, spec := range maidcafeCfgFieldSpecs {
 		if spec.Bool {
@@ -376,6 +541,12 @@ func maidcafeCfgTextField(cfg maidcafe.DaemonConfig, key string) string {
 		return cfg.CloudSecret
 	case "cloudTransport":
 		return cfg.CloudTransport
+	case "cloudGrpcUrl":
+		return cfg.CloudGrpcURL
+	case "cloudGrpcCaFile":
+		return cfg.CloudGrpcCaFile
+	case "cloudGrpcServerName":
+		return cfg.CloudGrpcServerName
 	case "metricsInterval":
 		return cfg.MetricsInterval
 	case "streamInterval":
@@ -408,10 +579,20 @@ func maidcafeCfgTextField(cfg maidcafe.DaemonConfig, key string) string {
 		return strconv.Itoa(cfg.MaxBodyBytes)
 	case "maxConcurrentRuns":
 		return strconv.Itoa(cfg.MaxConcurrentRuns)
+	case "metricsRetentionDays":
+		return strconv.Itoa(cfg.MetricsRetentionDays)
+	case "logsUploadInterval":
+		return cfg.LogsUploadInterval
+	case "logsUploadBatchLines":
+		return strconv.Itoa(cfg.LogsUploadBatchLines)
+	case "logsUploadMinLevel":
+		return cfg.LogsUploadMinLevel
 	case "runtimes":
 		return strings.Join(cfg.Runtimes, ", ")
 	case "watchedProcesses":
 		return strings.Join(cfg.WatchedProcesses, ", ")
+	case "watchedProcessesFile":
+		return cfg.WatchedProcessesFile
 	case "modulesEnabled":
 		return strings.Join(cfg.ModulesEnabled, ", ")
 	case "modulesDisabled":
@@ -422,6 +603,10 @@ func maidcafeCfgTextField(cfg maidcafe.DaemonConfig, key string) string {
 		return strings.Join(cfg.TerminalShells, ", ")
 	case "terminalUsers":
 		return strings.Join(cfg.TerminalUsers, ", ")
+	case "terminalCwd":
+		return cfg.TerminalCwd
+	case "terminalEnv":
+		return strings.Join(cfg.TerminalEnv, ", ")
 	case "terminalOrigins":
 		return strings.Join(cfg.TerminalOrigins, ", ")
 	case "terminalMaxSessions":
@@ -468,6 +653,20 @@ func maidcafeCfgTextField(cfg maidcafe.DaemonConfig, key string) string {
 		return cfg.AutoUpdateStateFile
 	case "privHelper":
 		return cfg.PrivHelper
+	case "metricsHistoryPath":
+		return cfg.MetricsHistoryPath
+	case "auditPath":
+		return cfg.AuditPath
+	case "actionsDir":
+		return cfg.ActionsDir
+	case "alarmsDir":
+		return cfg.AlarmsDir
+	case "jobsDir":
+		return cfg.JobsDir
+	case "logsDir":
+		return cfg.LogsDir
+	case "logAlertsDir":
+		return cfg.LogAlertsDir
 	}
 	return ""
 }
@@ -505,6 +704,12 @@ func maidcafeSetCfgTextField(cfg *maidcafe.DaemonConfig, key, value string) {
 		cfg.CloudSecret = value
 	case "cloudTransport":
 		cfg.CloudTransport = value
+	case "cloudGrpcUrl":
+		cfg.CloudGrpcURL = value
+	case "cloudGrpcCaFile":
+		cfg.CloudGrpcCaFile = value
+	case "cloudGrpcServerName":
+		cfg.CloudGrpcServerName = value
 	case "metricsInterval":
 		cfg.MetricsInterval = value
 	case "streamInterval":
@@ -537,10 +742,20 @@ func maidcafeSetCfgTextField(cfg *maidcafe.DaemonConfig, key, value string) {
 		cfg.MaxBodyBytes = intVal(cfg.MaxBodyBytes)
 	case "maxConcurrentRuns":
 		cfg.MaxConcurrentRuns = intVal(cfg.MaxConcurrentRuns)
+	case "metricsRetentionDays":
+		cfg.MetricsRetentionDays = intVal(cfg.MetricsRetentionDays)
+	case "logsUploadInterval":
+		cfg.LogsUploadInterval = value
+	case "logsUploadBatchLines":
+		cfg.LogsUploadBatchLines = intVal(cfg.LogsUploadBatchLines)
+	case "logsUploadMinLevel":
+		cfg.LogsUploadMinLevel = value
 	case "runtimes":
 		cfg.Runtimes = splitMaidcafeListInput(value)
 	case "watchedProcesses":
 		cfg.WatchedProcesses = splitMaidcafeListInput(value)
+	case "watchedProcessesFile":
+		cfg.WatchedProcessesFile = value
 	case "modulesEnabled":
 		cfg.ModulesEnabled = splitMaidcafeListInput(value)
 	case "modulesDisabled":
@@ -551,6 +766,10 @@ func maidcafeSetCfgTextField(cfg *maidcafe.DaemonConfig, key, value string) {
 		cfg.TerminalShells = splitMaidcafeListInput(value)
 	case "terminalUsers":
 		cfg.TerminalUsers = splitMaidcafeListInput(value)
+	case "terminalCwd":
+		cfg.TerminalCwd = value
+	case "terminalEnv":
+		cfg.TerminalEnv = splitMaidcafeListInput(value)
 	case "terminalOrigins":
 		cfg.TerminalOrigins = splitMaidcafeListInput(value)
 	case "terminalMaxSessions":
@@ -597,6 +816,20 @@ func maidcafeSetCfgTextField(cfg *maidcafe.DaemonConfig, key, value string) {
 		cfg.AutoUpdateStateFile = value
 	case "privHelper":
 		cfg.PrivHelper = value
+	case "metricsHistoryPath":
+		cfg.MetricsHistoryPath = value
+	case "auditPath":
+		cfg.AuditPath = value
+	case "actionsDir":
+		cfg.ActionsDir = value
+	case "alarmsDir":
+		cfg.AlarmsDir = value
+	case "jobsDir":
+		cfg.JobsDir = value
+	case "logsDir":
+		cfg.LogsDir = value
+	case "logAlertsDir":
+		cfg.LogAlertsDir = value
 	}
 }
 
@@ -616,6 +849,8 @@ func maidcafeCfgBoolField(cfg maidcafe.DaemonConfig, key string) bool {
 		return cfg.AgentEnabled
 	case "autoUpdateEnabled":
 		return cfg.AutoUpdateEnabled
+	case "cloudGrpcTls":
+		return cfg.CloudGrpcTLS
 	case "privSystemd":
 		return cfg.PrivSystemd
 	case "privPackages":
@@ -642,6 +877,8 @@ func maidcafeSetCfgBoolField(cfg *maidcafe.DaemonConfig, key string, value bool)
 		cfg.AgentEnabled = value
 	case "autoUpdateEnabled":
 		cfg.AutoUpdateEnabled = value
+	case "cloudGrpcTls":
+		cfg.CloudGrpcTLS = value
 	case "privSystemd":
 		cfg.PrivSystemd = value
 	case "privPackages":
@@ -1228,7 +1465,8 @@ func (a *App) loadMaidCafeFiles(srv model.Server, m *serverMetric, st *serverDet
 		a.post(func() {
 			ms.filesLoading.Set(false)
 			ms.filesSource.Set(source)
-			ms.fileRoots.Set(roots)
+			ms.fileRoots.Set(append([]maidcafe.FileRoot(nil), roots...))
+			ms.fileRootsBaseline = append([]maidcafe.FileRoot(nil), roots...)
 			ms.filesError.Set("")
 		})
 	}()
@@ -1403,16 +1641,14 @@ func (a *App) runMaidCafeDetect(srv model.Server, m *serverMetric, st *serverDet
 	}()
 }
 
+// fetchMaidCafeArtifact resolves the published daemon bundle; tests replace it.
+var fetchMaidCafeArtifact = maidcafe.FetchDistributionArtifact
+
 func (a *App) runMaidCafeInstall(srv model.Server, m *serverMetric, st *serverDetailState) {
 	ms := maidcafeStateFor(st)
 	if ms.artBusy.Peek() {
 		return
 	}
-	updateOnly := false
-	if det := ms.detect.Peek(); det != nil && det.Managed {
-		updateOnly = true
-	}
-	overrideURL := strings.TrimSpace(ms.artURL.Peek())
 	ms.artBusy.Set(true)
 	ms.artResult.Set(nil)
 	go func() {
@@ -1428,28 +1664,33 @@ func (a *App) runMaidCafeInstall(srv model.Server, m *serverMetric, st *serverDe
 				a.notify(iui.ToneDanger, title+": "+err.Error())
 			})
 		}
-		artifact := maidcafe.DistributionArtifact{DownloadURL: overrideURL}
-		if artifact.DownloadURL == "" {
-			out, _, err := a.detailRunCaptured(ctx, srv, st, maidcafe.TargetProbeScript())
-			if err != nil {
-				fail("Install / update failed", maidcafe.TargetProbeScript(), out, err)
-				return
-			}
-			target, err := maidcafe.ParseDistributionTarget(out)
-			if err != nil {
-				fail("Install / update failed", maidcafe.TargetProbeScript(), out, err)
-				return
-			}
-			if target.Platform != "linux" {
-				fail("Install / update failed", "", "", fmt.Errorf("MaidCafe daemon installation is supported on Linux only (remote host is %s)", target))
-				return
-			}
-			fetched, err := maidcafe.FetchDistributionArtifact(ctx, "", "", "", target.Platform, target.Architecture)
-			if err != nil {
-				fail("Install / update failed", "", "", fmt.Errorf("%w; enter an artifact URL to install a specific bundle", err))
-				return
-			}
-			artifact = *fetched
+		detectOut, _, err := a.detailRunCaptured(ctx, srv, st, maidcafe.BuildDetectScript())
+		if err != nil {
+			fail("Install / update failed", maidcafe.BuildDetectScript(), detectOut, err)
+			return
+		}
+		det := maidcafe.ParseInstallDetection(detectOut)
+		a.post(func() { ms.detect.Set(&det) })
+		updateOnly := det.Managed
+
+		targetOut, _, err := a.detailRunCaptured(ctx, srv, st, maidcafe.TargetProbeScript())
+		if err != nil {
+			fail("Install / update failed", maidcafe.TargetProbeScript(), targetOut, err)
+			return
+		}
+		target, err := maidcafe.ParseDistributionTarget(targetOut)
+		if err != nil {
+			fail("Install / update failed", maidcafe.TargetProbeScript(), targetOut, err)
+			return
+		}
+		if target.Platform != "linux" {
+			fail("Install / update failed", "", "", fmt.Errorf("MaidCafe daemon installation is supported on Linux only (remote host is %s)", target))
+			return
+		}
+		artifact, err := fetchMaidCafeArtifact(ctx, "", "", "", target.Platform, target.Architecture)
+		if err != nil {
+			fail("Install / update failed", "", "", err)
+			return
 		}
 
 		opts := maidcafe.DefaultInstallOptions()
@@ -1464,12 +1705,17 @@ func (a *App) runMaidCafeInstall(srv model.Server, m *serverMetric, st *serverDe
 			opts.Port = maidcafe.DefaultPort
 		}
 		opts.UpdateOnly = updateOnly
-		secret, err := maidcafe.GenerateSecret()
-		if err != nil {
-			fail("Install / update failed", "", "", err)
-			return
+		secret := ""
+		if !updateOnly {
+			secret, err = maidcafe.GenerateSecret()
+			if err != nil {
+				fail("Install / update failed", "", "", err)
+				return
+			}
+			opts.APISecret = secret
+		} else if existing, err := a.store.MaidCafeMetricsSecretFor(a.ctx, srv); err == nil {
+			opts.APISecret = existing
 		}
-		opts.APISecret = secret
 		script, err := maidcafe.BuildInstallScript(opts)
 		if err != nil {
 			fail("Install / update failed", "", "", err)
@@ -1491,7 +1737,9 @@ func (a *App) runMaidCafeInstall(srv model.Server, m *serverMetric, st *serverDe
 				a.notify(iui.ToneDanger, title+" failed: "+msg)
 				return
 			}
-			_ = a.store.SetMaidCafeMetricsSecret(a.ctx, srv.ID, secret)
+			if !updateOnly && secret != "" {
+				_ = a.store.SetMaidCafeMetricsSecret(a.ctx, srv.ID, secret)
+			}
 			ms.artResult.Set(&maidcafeOpResult{
 				Title: title + " completed", Summary: "MaidCafe daemon is installed and healthy.",
 				Success: true, Script: script, Output: truncateMaidcafeOutput(out),
@@ -1571,6 +1819,10 @@ func (a *App) ensureMaidCafeViewLoaded(srv model.Server, m *serverMetric, st *se
 		if !ms.actLoadedOnce {
 			ms.actLoadedOnce = true
 			a.loadMaidCafeActions(srv, m, st)
+			if !ms.actDefsLoadedOnce {
+				ms.actDefsLoadedOnce = true
+				a.loadMaidCafeActionDefs(srv, m, st)
+			}
 		}
 	case "files":
 		if !ms.filesLoadedOnce {
@@ -1581,6 +1833,11 @@ func (a *App) ensureMaidCafeViewLoaded(srv model.Server, m *serverMetric, st *se
 		if !ms.auditLoadedOnce {
 			ms.auditLoadedOnce = true
 			a.loadMaidCafeAudit(srv, m, st)
+		}
+	case "logs":
+		if !ms.logsLoadedOnce {
+			ms.logsLoadedOnce = true
+			a.loadMaidCafeLogs(srv, m, st)
 		}
 	}
 }
@@ -1595,11 +1852,733 @@ func (a *App) reloadMaidCafeView(srv model.Server, m *serverMetric, st *serverDe
 		a.loadMaidCafeAlarms(srv, m, st)
 	case "actions":
 		a.loadMaidCafeActions(srv, m, st)
+		a.loadMaidCafeActionDefs(srv, m, st)
 	case "files":
 		a.loadMaidCafeFiles(srv, m, st)
 	case "audit":
 		a.loadMaidCafeAudit(srv, m, st)
+	case "logs":
+		a.loadMaidCafeLogs(srv, m, st)
 	}
+}
+
+func maidcafeIsStdio(ms *maidcafeTabState) bool {
+	if ms.cfgBaseline != nil && strings.TrimSpace(ms.cfgBaseline.Transport) == "stdio" {
+		return true
+	}
+	if sig := ms.cfgText["transport"]; sig != nil && strings.TrimSpace(sig.Peek()) == "stdio" {
+		return true
+	}
+	return false
+}
+
+func maidcafeParseEnvInput(text string) map[string]string {
+	var env map[string]string
+	for _, raw := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		key = strings.TrimSpace(key)
+		if !ok || key == "" {
+			continue
+		}
+		if env == nil {
+			env = map[string]string{}
+		}
+		env[key] = strings.TrimSpace(value)
+	}
+	return env
+}
+
+func maidcafeFormatEnvInput(env map[string]string) string {
+	if len(env) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(env))
+	for key := range env {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	lines := make([]string, 0, len(keys))
+	for _, key := range keys {
+		lines = append(lines, key+"="+env[key])
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (a *App) loadMaidCafeHistory(srv model.Server, m *serverMetric, st *serverDetailState) {
+	ms := maidcafeStateFor(st)
+	if ms.histLoading.Peek() {
+		return
+	}
+	mc := m.getDaemon()
+	if mc == nil {
+		return
+	}
+	ms.histLoading.Set(true)
+	ms.histError.Set("")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		points, err := mc.MetricsHistory(ctx, 40)
+		a.post(func() {
+			ms.histLoading.Set(false)
+			if err != nil {
+				if maidcafe.IsRouteMissing(err) {
+					ms.histError.Set("")
+					return
+				}
+				ms.histError.Set(err.Error())
+				return
+			}
+			ms.histPoints.Set(points)
+			ms.histError.Set("")
+		})
+	}()
+}
+
+func (a *App) runMaidCafeCheckUpdate(srv model.Server, m *serverMetric, st *serverDetailState) {
+	ms := maidcafeStateFor(st)
+	if ms.updateBusy.Peek() {
+		return
+	}
+	ms.updateBusy.Set(true)
+	ms.updateError.Set("")
+	ms.updateMessage.Set("")
+	ms.updateLatest.Set("")
+	current := ""
+	if mc := m.getDaemon(); mc != nil {
+		current = strings.TrimSpace(mc.Version)
+	}
+	if current == "" {
+		if info := m.info.Peek(); info != nil {
+			current = strings.TrimSpace(info.DaemonVer)
+		}
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		fail := func(err error) {
+			a.post(func() {
+				ms.updateBusy.Set(false)
+				ms.updateError.Set(err.Error())
+			})
+		}
+		out, _, err := a.detailRunCaptured(ctx, srv, st, maidcafe.TargetProbeScript())
+		if err != nil {
+			fail(err)
+			return
+		}
+		target, err := maidcafe.ParseDistributionTarget(out)
+		if err != nil {
+			fail(err)
+			return
+		}
+		if target.Platform != "linux" {
+			fail(fmt.Errorf("MaidCafe daemon is supported on Linux only (remote host is %s)", target))
+			return
+		}
+		artifact, err := fetchMaidCafeArtifact(ctx, "", "", "", target.Platform, target.Architecture)
+		if err != nil {
+			fail(err)
+			return
+		}
+		latest := strings.TrimSpace(artifact.Version)
+		a.post(func() {
+			ms.updateBusy.Set(false)
+			if latest == "" {
+				ms.updateMessage.Set("The distribution channel did not report a version.")
+				return
+			}
+			if current != "" && latest == current {
+				ms.updateLatest.Set("")
+				ms.updateMessage.Set("MaidCafe is up to date (" + current + ").")
+				return
+			}
+			ms.updateLatest.Set(latest)
+			if current != "" {
+				ms.updateMessage.Set("Update available: " + latest + " (current " + current + ")")
+			} else {
+				ms.updateMessage.Set("Update available: " + latest)
+			}
+		})
+	}()
+}
+
+func (a *App) loadMaidCafeLogs(srv model.Server, m *serverMetric, st *serverDetailState) {
+	ms := maidcafeStateFor(st)
+	if ms.logsLoading.Peek() {
+		return
+	}
+	ms.logsLoading.Set(true)
+	ms.logsError.Set("")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		cmd := rootCommandPrefix(srv.Username) + maidcafe.SystemdLogsCommand(maidcafe.DaemonUnit, 200)
+		out, rc, err := a.detailRunCaptured(ctx, srv, st, cmd)
+		a.post(func() {
+			ms.logsLoading.Set(false)
+			if err != nil {
+				ms.logsError.Set(err.Error())
+				return
+			}
+			text := strings.TrimSpace(out)
+			if rc != 0 && text == "" {
+				ms.logsError.Set(fmt.Sprintf("journalctl failed (exit %d)", rc))
+				return
+			}
+			if text == "" {
+				text = "No journal entries for " + maidcafe.DaemonUnit + "."
+			}
+			ms.logsOutput.Set(text)
+			ms.logsError.Set("")
+		})
+	}()
+}
+
+func (a *App) requestRotateMaidCafeSecret(srv model.Server, m *serverMetric, st *serverDetailState) {
+	a.openConfirm("Rotate API secret?", "Generate a new API secret, write it to the daemon config, restart maidcafe-daemon and update the stored secret. Active sessions may need to reconnect.", "Rotate secret", iui.ToneDanger, func() {
+		a.confirmOpen.Set(false)
+		a.rotateMaidCafeAPISecret(srv, m, st)
+	})
+}
+
+func (a *App) rotateMaidCafeAPISecret(srv model.Server, m *serverMetric, st *serverDetailState) {
+	ms := maidcafeStateFor(st)
+	if ms.rotateBusy.Peek() || ms.cfgSaving.Peek() {
+		return
+	}
+	if ms.cfgBaseline == nil {
+		a.notify(iui.ToneNeutral, "Load the configuration before rotating the API secret.")
+		return
+	}
+	secret, err := maidcafe.GenerateSecret()
+	if err != nil {
+		a.notify(iui.ToneDanger, "Could not generate an API secret: "+err.Error())
+		return
+	}
+	draft := ms.configFromForm()
+	draft.MetricsSecret = secret
+	if err := maidcafe.ValidateDaemonConfig(draft); err != nil {
+		ms.cfgError.Set(err.Error())
+		a.notify(iui.ToneDanger, "Configuration not saved: "+err.Error())
+		return
+	}
+	ms.rotateBusy.Set(true)
+	ms.cfgError.Set("")
+	raw := ms.cfgRaw.Peek()
+	stdio := strings.TrimSpace(draft.Transport) == "stdio"
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		current := raw
+		if strings.TrimSpace(current) == "" {
+			if text, err := a.readMaidCafeConfigSSH(ctx, srv, st); err == nil {
+				current = text
+			}
+		}
+		script, patched, err := maidcafe.BuildStructuredConfigWriteScript(current, draft, stdio, true)
+		if err != nil {
+			a.post(func() {
+				ms.rotateBusy.Set(false)
+				ms.cfgError.Set(err.Error())
+				a.notify(iui.ToneDanger, "Configuration not saved: "+err.Error())
+			})
+			return
+		}
+		out, rc, err := a.detailRunCaptured(ctx, srv, st, privilegedScriptCommand(srv.Username, script))
+		a.post(func() {
+			ms.rotateBusy.Set(false)
+			if err != nil || rc != 0 {
+				msg := summarizeMaidcafeCommandError(out, err, rc)
+				ms.cfgError.Set("API secret rotation failed: " + msg)
+				a.notify(iui.ToneDanger, "API secret rotation failed: "+msg)
+				return
+			}
+			saved := draft
+			ms.cfgRaw.Set(patched)
+			ms.cfgRawText.Set(patched)
+			ms.cfgBaseline = &saved
+			if sig := ms.cfgText["metricsSecret"]; sig != nil {
+				sig.Set(secret)
+			}
+			ms.cfgError.Set("")
+			if a.store != nil {
+				if err := a.store.SetMaidCafeMetricsSecret(a.ctx, srv.ID, secret); err != nil {
+					a.notify(iui.ToneDanger, "API secret rotated on host but could not be saved locally: "+err.Error())
+					return
+				}
+			}
+			a.notify(iui.ToneSuccess, "API secret rotated")
+			if m != nil {
+				m.setDaemon(nil)
+			}
+			a.refreshMetrics(srv)
+		})
+	}()
+}
+
+func (a *App) loadMaidCafeActionDefs(srv model.Server, m *serverMetric, st *serverDetailState) {
+	ms := maidcafeStateFor(st)
+	if ms.actDefsLoading.Peek() {
+		return
+	}
+	ms.actDefsLoading.Set(true)
+	ms.actDefsError.Set("")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		out, rc, err := a.detailRunCaptured(ctx, srv, st, privilegedScriptCommand(srv.Username, maidcafe.ConfigReadScript()))
+		a.post(func() {
+			ms.actDefsLoading.Set(false)
+			if err != nil {
+				ms.actDefsError.Set(err.Error())
+				return
+			}
+			if rc != 0 && strings.TrimSpace(out) == "" {
+				ms.actDefsError.Set(fmt.Sprintf("could not read action definitions (exit %d)", rc))
+				return
+			}
+			bundle := maidcafe.ParseConfigReadOutput(out)
+			defs := maidcafe.ParseActionDefinitions(bundle)
+			ms.actDefs.Set(defs)
+			ms.actDefBaseline = maidcafe.CloneActionDefinitions(defs)
+			ms.actDefsSource.Set("SSH")
+			ms.actDefsError.Set("")
+		})
+	}()
+}
+
+func (a *App) openMaidCafeAlarmDialog(ms *maidcafeTabState, index int) {
+	alarms := ms.alarms.Peek()
+	if index >= 0 && index < len(alarms) {
+		alarm := alarms[index]
+		ms.alarmEditingIndex.Set(index)
+		ms.alarmDialogKind.Set(alarm.Kind)
+		ms.alarmDialogThreshold.Set(strconv.FormatFloat(alarm.Threshold, 'f', 0, 64))
+		ms.alarmDialogTarget.Set(alarm.Target)
+		minutes := alarm.CooldownSeconds / 60
+		if minutes <= 0 {
+			minutes = 5
+		}
+		ms.alarmDialogCooldown.Set(strconv.Itoa(minutes))
+	} else {
+		ms.alarmEditingIndex.Set(-1)
+		ms.alarmDialogKind.Set("cpu_percent")
+		ms.alarmDialogThreshold.Set("80")
+		ms.alarmDialogTarget.Set("")
+		ms.alarmDialogCooldown.Set("5")
+	}
+	ms.alarmDialogError.Set("")
+	ms.alarmDialogOpen.Set(true)
+}
+
+func (a *App) submitMaidCafeAlarmDialog(ms *maidcafeTabState) {
+	kind := strings.TrimSpace(ms.alarmDialogKind.Peek())
+	threshold := 0.0
+	if parsed, err := strconv.ParseFloat(strings.TrimSpace(ms.alarmDialogThreshold.Peek()), 64); err == nil {
+		threshold = parsed
+	}
+	minutes, err := strconv.Atoi(strings.TrimSpace(ms.alarmDialogCooldown.Peek()))
+	if err != nil || minutes <= 0 {
+		ms.alarmDialogError.Set("Cooldown must be a positive number of minutes.")
+		return
+	}
+	target := strings.TrimSpace(ms.alarmDialogTarget.Peek())
+	if kind != "container_down" {
+		target = ""
+	}
+	alarm := maidcafe.Alarm{
+		Kind:            kind,
+		Threshold:       threshold,
+		Target:          target,
+		Enabled:         true,
+		CooldownSeconds: minutes * 60,
+	}
+	if kind == "container_down" {
+		alarm.Threshold = 0
+	}
+	alarms := append([]maidcafe.Alarm(nil), ms.alarms.Peek()...)
+	idx := ms.alarmEditingIndex.Peek()
+	if idx >= 0 && idx < len(alarms) {
+		alarm.Enabled = alarms[idx].Enabled
+		alarm.Message = alarms[idx].Message
+	}
+	if err := maidcafe.ValidateAlarm(alarm); err != nil {
+		ms.alarmDialogError.Set(err.Error())
+		return
+	}
+	next := make([]maidcafe.Alarm, 0, len(alarms)+1)
+	for i, existing := range alarms {
+		if i == idx {
+			continue
+		}
+		if existing.Kind == alarm.Kind && strings.TrimSpace(existing.Target) == target {
+			continue
+		}
+		next = append(next, existing)
+	}
+	next = append(next, alarm)
+	ms.alarms.Set(next)
+	ms.alarmDialogOpen.Set(false)
+	ms.alarmDialogError.Set("")
+}
+
+func (a *App) removeMaidCafeAlarm(ms *maidcafeTabState, index int) {
+	alarms := ms.alarms.Peek()
+	if index < 0 || index >= len(alarms) {
+		return
+	}
+	next := make([]maidcafe.Alarm, 0, len(alarms)-1)
+	next = append(next, alarms[:index]...)
+	next = append(next, alarms[index+1:]...)
+	ms.alarms.Set(next)
+}
+
+func (a *App) saveMaidCafeAlarms(srv model.Server, m *serverMetric, st *serverDetailState) {
+	ms := maidcafeStateFor(st)
+	if ms.alarmSaving.Peek() {
+		return
+	}
+	alarms := append([]maidcafe.Alarm(nil), ms.alarms.Peek()...)
+	if err := maidcafe.ValidateAlarms(alarms); err != nil {
+		ms.alarmError.Set(err.Error())
+		a.notify(iui.ToneDanger, "Alarms not saved: "+err.Error())
+		return
+	}
+	ms.alarmSaving.Set(true)
+	ms.alarmError.Set("")
+	stdio := maidcafeIsStdio(ms)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		script := maidcafe.BuildAlarmFragmentsScript(alarms, stdio)
+		if !stdio {
+			script += "\nsystemctl reload maidcafe-daemon 2>/dev/null || systemctl restart maidcafe-daemon\n"
+		}
+		out, rc, err := a.detailRunCaptured(ctx, srv, st, privilegedScriptCommand(srv.Username, script))
+		a.post(func() {
+			ms.alarmSaving.Set(false)
+			if err != nil || rc != 0 {
+				msg := summarizeMaidcafeCommandError(out, err, rc)
+				ms.alarmError.Set("Alarm save failed: " + msg)
+				a.notify(iui.ToneDanger, "Alarm save failed: "+msg)
+				return
+			}
+			ms.alarmError.Set("")
+			a.notify(iui.ToneSuccess, "Alarms saved")
+		})
+	}()
+}
+
+func (a *App) openMaidCafeActionDefDialog(ms *maidcafeTabState, index int) {
+	defs := ms.actDefs.Peek()
+	if index >= 0 && index < len(defs) {
+		def := defs[index]
+		ms.actDefEditing.Set(index)
+		ms.actDefName.Set(def.Name)
+		ms.actDefDisplayName.Set(def.DisplayName)
+		ms.actDefScript.Set(def.Script)
+		ms.actDefCwd.Set(def.WorkingDirectory)
+		ms.actDefUser.Set(def.User)
+		ms.actDefTimeout.Set(def.ScriptTimeout)
+		ms.actDefEnv.Set(maidcafeFormatEnvInput(def.Environment))
+		ms.actDefEnabled.Set(def.Enabled)
+		ms.actDefNotifyOK.Set(def.NotifyOnSuccess)
+		ms.actDefNotifyFail.Set(def.NotifyOnFailure)
+	} else {
+		ms.actDefEditing.Set(-1)
+		ms.actDefName.Set("")
+		ms.actDefDisplayName.Set("")
+		ms.actDefScript.Set("")
+		ms.actDefCwd.Set("")
+		ms.actDefUser.Set("")
+		ms.actDefTimeout.Set("")
+		ms.actDefEnv.Set("")
+		ms.actDefEnabled.Set(true)
+		ms.actDefNotifyOK.Set(false)
+		ms.actDefNotifyFail.Set(false)
+	}
+	ms.actDefDialogError.Set("")
+	ms.actDefDialogOpen.Set(true)
+}
+
+func (a *App) submitMaidCafeActionDefDialog(ms *maidcafeTabState) {
+	def := maidcafe.ActionDefinition{
+		Name:             strings.TrimSpace(ms.actDefName.Peek()),
+		DisplayName:      strings.TrimSpace(ms.actDefDisplayName.Peek()),
+		Script:           ms.actDefScript.Peek(),
+		Enabled:          ms.actDefEnabled.Peek(),
+		NotifyOnSuccess:  ms.actDefNotifyOK.Peek(),
+		NotifyOnFailure:  ms.actDefNotifyFail.Peek(),
+		WorkingDirectory: strings.TrimSpace(ms.actDefCwd.Peek()),
+		User:             strings.TrimSpace(ms.actDefUser.Peek()),
+		ScriptTimeout:    strings.TrimSpace(ms.actDefTimeout.Peek()),
+		Environment:      maidcafeParseEnvInput(ms.actDefEnv.Peek()),
+	}
+	if err := maidcafe.ValidateActionDefinition(def); err != nil {
+		ms.actDefDialogError.Set(err.Error())
+		return
+	}
+	defs := append([]maidcafe.ActionDefinition(nil), ms.actDefs.Peek()...)
+	idx := ms.actDefEditing.Peek()
+	for i, existing := range defs {
+		if i == idx {
+			continue
+		}
+		if strings.TrimSpace(existing.Name) == def.Name {
+			ms.actDefDialogError.Set("An action named \"" + def.Name + "\" already exists.")
+			return
+		}
+	}
+	if idx >= 0 && idx < len(defs) {
+		defs[idx] = def
+	} else {
+		defs = append(defs, def)
+	}
+	ms.actDefs.Set(defs)
+	ms.actDefDialogOpen.Set(false)
+	ms.actDefDialogError.Set("")
+}
+
+func (a *App) removeMaidCafeActionDef(ms *maidcafeTabState, index int) {
+	defs := ms.actDefs.Peek()
+	if index < 0 || index >= len(defs) {
+		return
+	}
+	next := make([]maidcafe.ActionDefinition, 0, len(defs)-1)
+	next = append(next, defs[:index]...)
+	next = append(next, defs[index+1:]...)
+	ms.actDefs.Set(next)
+}
+
+func (a *App) discardMaidCafeActionDefs(ms *maidcafeTabState) {
+	ms.actDefs.Set(maidcafe.CloneActionDefinitions(ms.actDefBaseline))
+}
+
+func (a *App) saveMaidCafeActionDefs(srv model.Server, m *serverMetric, st *serverDetailState) {
+	ms := maidcafeStateFor(st)
+	if ms.actDefSaving.Peek() {
+		return
+	}
+	defs := maidcafe.CloneActionDefinitions(ms.actDefs.Peek())
+	if err := maidcafe.ValidateActionDefinitions(defs); err != nil {
+		ms.actDefsError.Set(err.Error())
+		a.notify(iui.ToneDanger, "Actions not saved: "+err.Error())
+		return
+	}
+	ms.actDefSaving.Set(true)
+	ms.actDefsError.Set("")
+	stdio := maidcafeIsStdio(ms)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		script := maidcafe.BuildActionScriptsScript(defs, stdio, maidcafe.ActionRunAsUsers(defs))
+		if !stdio {
+			script += "\nsystemctl reload maidcafe-daemon 2>/dev/null || systemctl restart maidcafe-daemon\n"
+		}
+		out, rc, err := a.detailRunCaptured(ctx, srv, st, privilegedScriptCommand(srv.Username, script))
+		a.post(func() {
+			ms.actDefSaving.Set(false)
+			if err != nil || rc != 0 {
+				msg := summarizeMaidcafeCommandError(out, err, rc)
+				ms.actDefsError.Set("Action save failed: " + msg)
+				a.notify(iui.ToneDanger, "Action save failed: "+msg)
+				return
+			}
+			ms.actDefBaseline = maidcafe.CloneActionDefinitions(defs)
+			ms.actDefsError.Set("")
+			a.notify(iui.ToneSuccess, "Actions saved")
+		})
+	}()
+}
+
+func (a *App) sendMaidCafeTestNotification(srv model.Server, m *serverMetric, st *serverDetailState) {
+	ms := maidcafeStateFor(st)
+	if ms.actTestBusy.Peek() {
+		return
+	}
+	mc := m.getDaemon()
+	if mc == nil {
+		a.notify(iui.ToneDanger, "Test notification failed: MaidCafe daemon is not connected")
+		return
+	}
+	ms.actTestBusy.Set(true)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		err := mc.SendTestNotification(ctx)
+		a.post(func() {
+			ms.actTestBusy.Set(false)
+			if err != nil {
+				a.notify(iui.ToneDanger, "Test notification failed: "+err.Error())
+				return
+			}
+			a.notify(iui.ToneSuccess, "Test notification sent")
+		})
+	}()
+}
+
+func (a *App) openMaidCafeRootDialog(ms *maidcafeTabState, index int) {
+	roots := ms.fileRoots.Peek()
+	if index >= 0 && index < len(roots) {
+		root := roots[index]
+		ms.rootEditingIndex.Set(index)
+		ms.rootPath.Set(root.Path)
+		ms.rootPrivileged.Set(root.Privileged)
+		ms.rootProfile.Set(root.Profile)
+		selected := map[string]bool{}
+		for _, mode := range root.Normalized().Modes {
+			selected[mode] = true
+		}
+		for _, mode := range maidcafeRootModeChoices {
+			if sig := ms.rootModes[mode]; sig != nil {
+				sig.Set(selected[mode])
+			}
+		}
+	} else {
+		ms.rootEditingIndex.Set(-1)
+		ms.rootPath.Set("")
+		ms.rootPrivileged.Set(false)
+		ms.rootProfile.Set("")
+		for _, mode := range maidcafeRootModeChoices {
+			if sig := ms.rootModes[mode]; sig != nil {
+				sig.Set(mode == "0644" || mode == "0640")
+			}
+		}
+	}
+	ms.rootDialogError.Set("")
+	ms.rootDialogOpen.Set(true)
+}
+
+func (a *App) submitMaidCafeRootDialog(ms *maidcafeTabState) {
+	root := maidcafe.FileRoot{
+		Path:       strings.TrimSpace(ms.rootPath.Peek()),
+		Privileged: ms.rootPrivileged.Peek(),
+		Profile:    strings.TrimSpace(ms.rootProfile.Peek()),
+	}
+	if root.Path == "" {
+		ms.rootDialogError.Set("Root path is required.")
+		return
+	}
+	if root.Privileged {
+		for _, mode := range maidcafeRootModeChoices {
+			if sig := ms.rootModes[mode]; sig != nil && sig.Peek() {
+				root.Modes = append(root.Modes, mode)
+			}
+		}
+	}
+	root = root.Normalized()
+	if !root.Valid() {
+		ms.rootDialogError.Set("Root needs an absolute path, and a privileged one needs a profile and at least one permitted mode.")
+		return
+	}
+	roots := append([]maidcafe.FileRoot(nil), ms.fileRoots.Peek()...)
+	idx := ms.rootEditingIndex.Peek()
+	if idx >= 0 && idx < len(roots) {
+		roots[idx] = root.Clone()
+	} else {
+		roots = append(roots, root.Clone())
+	}
+	ms.fileRoots.Set(roots)
+	ms.rootDialogOpen.Set(false)
+	ms.rootDialogError.Set("")
+}
+
+func (a *App) removeMaidCafeRoot(ms *maidcafeTabState, index int) {
+	roots := ms.fileRoots.Peek()
+	if index < 0 || index >= len(roots) {
+		return
+	}
+	next := make([]maidcafe.FileRoot, 0, len(roots)-1)
+	next = append(next, roots[:index]...)
+	next = append(next, roots[index+1:]...)
+	ms.fileRoots.Set(next)
+}
+
+func (a *App) discardMaidCafeRoots(ms *maidcafeTabState) {
+	ms.fileRoots.Set(cloneMaidcafeRoots(ms.fileRootsBaseline))
+}
+
+func cloneMaidcafeRoots(roots []maidcafe.FileRoot) []maidcafe.FileRoot {
+	out := make([]maidcafe.FileRoot, len(roots))
+	for i, root := range roots {
+		out[i] = root.Clone()
+	}
+	return out
+}
+
+func (a *App) saveMaidCafeRoots(srv model.Server, m *serverMetric, st *serverDetailState) {
+	ms := maidcafeStateFor(st)
+	if ms.rootSaving.Peek() {
+		return
+	}
+	roots := cloneMaidcafeRoots(ms.fileRoots.Peek())
+	for _, root := range roots {
+		if !root.Valid() {
+			ms.filesError.Set("File root " + root.Path + " is invalid.")
+			a.notify(iui.ToneDanger, "File roots not saved: invalid root")
+			return
+		}
+	}
+	ms.rootSaving.Set(true)
+	ms.filesError.Set("")
+	raw := ms.cfgRaw.Peek()
+	stdio := maidcafeIsStdio(ms)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		current := raw
+		if strings.TrimSpace(current) == "" {
+			text, err := a.readMaidCafeConfigSSH(ctx, srv, st)
+			if err != nil {
+				a.post(func() {
+					ms.rootSaving.Set(false)
+					ms.filesError.Set(err.Error())
+					a.notify(iui.ToneDanger, "File roots save failed: "+err.Error())
+				})
+				return
+			}
+			current = text
+		}
+		cfg := maidcafe.ParseDaemonConfig(current)
+		cfg.FilesRoots = roots
+		script, patched, err := maidcafe.BuildStructuredConfigWriteScript(current, cfg, stdio, true)
+		if err != nil {
+			a.post(func() {
+				ms.rootSaving.Set(false)
+				ms.filesError.Set(err.Error())
+				a.notify(iui.ToneDanger, "File roots save failed: "+err.Error())
+			})
+			return
+		}
+		out, rc, err := a.detailRunCaptured(ctx, srv, st, privilegedScriptCommand(srv.Username, script))
+		a.post(func() {
+			ms.rootSaving.Set(false)
+			if err != nil || rc != 0 {
+				msg := summarizeMaidcafeCommandError(out, err, rc)
+				ms.filesError.Set("File roots save failed: " + msg)
+				a.notify(iui.ToneDanger, "File roots save failed: "+msg)
+				return
+			}
+			ms.fileRoots.Set(cloneMaidcafeRoots(roots))
+			ms.fileRootsBaseline = cloneMaidcafeRoots(roots)
+			ms.cfgRaw.Set(patched)
+			if ms.cfgBaseline != nil {
+				saved := *ms.cfgBaseline
+				saved.FilesRoots = cloneMaidcafeRoots(roots)
+				ms.cfgBaseline = &saved
+			}
+			if sig := ms.cfgText["filesRoots"]; sig != nil {
+				sig.Set(formatFileRootsInput(roots))
+			}
+			ms.filesError.Set("")
+			a.notify(iui.ToneSuccess, "File roots saved")
+		})
+	}()
 }
 
 func maidcafeCfgFieldSpecFor(key string) maidcafeCfgFieldSpec {
@@ -1621,12 +2600,25 @@ func (a *App) maidcafeTabStripElement(srv model.Server, m *serverMetric, st *ser
 		{Key: "actions", Label: "Actions"},
 		{Key: "files", Label: "Files"},
 		{Key: "audit", Label: "Audit"},
+		{Key: "logs", Label: "Logs"},
 	}
 	ui.Watch(ms.view.Get, func(view, prev string) {
 		if view == prev {
 			return
 		}
 		a.ensureMaidCafeViewLoaded(srv, m, st, view)
+	})
+	ui.Watch(func() string {
+		view := ms.view.Get()
+		info := m.info.Get()
+		connected := info != nil && info.FromDaemon
+		return view + "|" + strconv.FormatBool(connected)
+	}, func(key, prev string) {
+		if !strings.HasPrefix(key, "overview|true") || ms.histLoadedOnce {
+			return
+		}
+		ms.histLoadedOnce = true
+		a.loadMaidCafeHistory(srv, m, st)
 	})
 	wrap := ui.Box().Style(s.Of(
 		s.Width(s.Fill), s.NoShrink(true),
@@ -1670,6 +2662,8 @@ func (a *App) detailMaidCafeTabView(srv model.Server, m *serverMetric, st *serve
 						a.maidcafeFilesView(srv, m, st, ms)
 					case "audit":
 						a.maidcafeAuditView(srv, m, st, ms)
+					case "logs":
+						a.maidcafeLogsView(srv, m, st, ms)
 					default:
 						a.maidcafeOverviewView(srv, m, st, ms)
 					}
@@ -1677,6 +2671,9 @@ func (a *App) detailMaidCafeTabView(srv model.Server, m *serverMetric, st *serve
 			})
 		})
 		a.maidcafeActionDialog(srv, m, st, ms)
+		a.maidcafeAlarmDialog(ms)
+		a.maidcafeActionDefDialog(ms)
+		a.maidcafeRootDialog(ms)
 	})
 }
 
@@ -1835,8 +2832,11 @@ func (a *App) maidcafeOverviewView(srv model.Server, m *serverMetric, st *server
 					}
 					iui.IconButton("Refresh health", iui.RefreshIcon, iui.ButtonOptions{
 						Kind: iui.KindQuiet, Size: iui.SizeSmall,
-						Disabled: st.healthLoading.Get(),
-						OnClick:  func() { a.loadServerHealthReport(srv, m, st) },
+						Disabled: st.healthLoading.Get() || ms.histLoading.Get(),
+						OnClick: func() {
+							a.loadServerHealthReport(srv, m, st)
+							a.loadMaidCafeHistory(srv, m, st)
+						},
 					})
 				})
 				a.maidcafeSpecRow(iui.SwapHorizIcon, "Transport", info.SourceLabel)
@@ -1897,6 +2897,8 @@ func (a *App) maidcafeOverviewView(srv model.Server, m *serverMetric, st *server
 				}
 			})
 		}
+
+		a.maidcafeHistorySection(srv, m, st, ms)
 
 		// Connectivity.
 		a.maidcafeCard("Connectivity", iui.GlobeIcon, func() {
@@ -1968,21 +2970,21 @@ func (a *App) maidcafeOverviewView(srv model.Server, m *serverMetric, st *server
 
 		// Installation / update / uninstall.
 		a.maidcafeCard("Installation & updates", iui.DownloadIcon, func() {
-			if ms.detectBusy.Get() || ms.artBusy.Get() {
+			if ms.detectBusy.Get() || ms.artBusy.Get() || ms.updateBusy.Get() {
 				a.appSpinner(15)
 			}
+			iui.Button("Check for update", iui.ButtonOptions{
+				Kind: iui.KindQuiet, Size: iui.SizeSmall,
+				Disabled: ms.detectBusy.Get() || ms.artBusy.Get() || ms.updateBusy.Get(),
+				OnClick:  func() { a.runMaidCafeCheckUpdate(srv, m, st) },
+			})
 			iui.Button("Detect install", iui.ButtonOptions{
 				Kind: iui.KindQuiet, Size: iui.SizeSmall,
 				Disabled: ms.detectBusy.Get() || ms.artBusy.Get(),
 				OnClick:  func() { a.runMaidCafeDetect(srv, m, st) },
 			})
 		}, func() {
-			field := iui.TextField(ms.artURL, iui.FieldOptions{
-				Label: "Artifact URL (optional)", Placeholder: "https://distribution.example/maidcafe-daemon.tar",
-				Size: iui.FieldSmall,
-			})
-			field.Style(s.Width(s.Fill))
-			ui.Text("Leave the artifact URL empty to resolve the latest Linux bundle from Solsynth Distribution; enter one to install a specific bundle.").Style(s.Of(
+			ui.Text("Installs or updates using the latest Linux bundle resolved automatically from Solsynth Distribution.").Style(s.Of(
 				s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.4),
 			))
 			row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Align(s.Center)))
@@ -2003,6 +3005,16 @@ func (a *App) maidcafeOverviewView(srv model.Server, m *serverMetric, st *server
 					iui.Switch(ms.uninstallUser, iui.SwitchOptions{Label: "Remove maidcafe user"})
 				})
 			})
+			if errMsg := ms.updateError.Get(); errMsg != "" {
+				iui.Note(iui.ToneDanger, "Update check failed: "+errMsg)
+			}
+			if msg := ms.updateMessage.Get(); msg != "" {
+				tone := iui.ToneInfo
+				if ms.updateLatest.Get() == "" {
+					tone = iui.ToneSuccess
+				}
+				iui.Note(tone, msg)
+			}
 			if det := ms.detect.Get(); det != nil {
 				col := ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(3), s.Padding(4, 0)))
 				col.Children(func() {
@@ -2057,14 +3069,21 @@ func (a *App) maidcafeConfigView(srv model.Server, m *serverMetric, st *serverDe
 			if source != "" {
 				iui.Chip(source)
 			}
-			if loading || saving {
+			if loading || saving || ms.rotateBusy.Get() {
 				a.appSpinner(15)
 			}
 			ui.Box().Style(s.Grow(1))
 			iui.IconButton("Refresh configuration", iui.RefreshIcon, iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading || saving,
+				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading || saving || ms.rotateBusy.Get(),
 				OnClick: func() { a.loadMaidCafeConfig(srv, m, st) },
 			})
+			if loaded {
+				iui.Button("Rotate API secret", iui.ButtonOptions{
+					Kind: iui.KindDanger, Size: iui.SizeSmall,
+					Disabled: loading || saving || ms.rotateBusy.Get(),
+					OnClick:  func() { a.requestRotateMaidCafeSecret(srv, m, st) },
+				})
+			}
 			if rawMode {
 				iui.Button("Back to structured editor", iui.ButtonOptions{
 					Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: saving,
@@ -2279,6 +3298,7 @@ func (a *App) maidcafeAlarmsView(srv model.Server, m *serverMetric, st *serverDe
 	p := a.colors
 	ui.Dynamic(func() {
 		loading := ms.alarmLoading.Get()
+		saving := ms.alarmSaving.Get()
 		errMsg := ms.alarmError.Get()
 		source := ms.alarmSource.Get()
 		alarms := ms.alarms.Get()
@@ -2290,13 +3310,21 @@ func (a *App) maidcafeAlarmsView(srv model.Server, m *serverMetric, st *serverDe
 			if source != "" {
 				iui.Chip(source)
 			}
-			if loading {
+			if loading || saving {
 				a.appSpinner(15)
 			}
 			ui.Box().Style(s.Grow(1))
 			iui.IconButton("Refresh alarms", iui.RefreshIcon, iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading,
+				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading || saving,
 				OnClick: func() { a.loadMaidCafeAlarms(srv, m, st) },
+			})
+			iui.Button("Add alarm", iui.ButtonOptions{
+				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading || saving,
+				OnClick: func() { a.openMaidCafeAlarmDialog(ms, -1) },
+			})
+			iui.Button("Save alarms", iui.ButtonOptions{
+				Kind: iui.KindPrimary, Size: iui.SizeSmall, Disabled: loading || saving,
+				OnClick: func() { a.saveMaidCafeAlarms(srv, m, st) },
 			})
 		})
 		if loading && source == "" && len(alarms) == 0 {
@@ -2324,21 +3352,32 @@ func (a *App) maidcafeAlarmsView(srv model.Server, m *serverMetric, st *serverDe
 			iui.EmptyState(iui.EmptyStateOptions{
 				Icon:  iui.WarningIcon,
 				Title: "No alarms configured",
-				Body:  "The daemon has no threshold fragments in /etc/maidcafe/alarms and no /api/v1/alarms rules.",
+				Body:  "Use Add alarm to deploy a threshold fragment to /etc/maidcafe/alarms or pull rules from /api/v1/alarms.",
 			})
 			return
 		}
 		a.maidcafeCard("Threshold alarms", iui.WarningIcon, nil, func() {
-			for _, alarm := range alarms {
-				alarm := alarm
+			for idx, alarm := range alarms {
+				idx, alarm := idx, alarm
 				row := ui.Column().Style(s.Of(
-					s.Width(s.Fill), s.Padding(8, 10), s.Gap(2),
+					s.Width(s.Fill), s.Padding(8, 10), s.Gap(4),
 					s.Radius(iui.RadiusMark), s.Background(p.Container.Alpha(0.6)),
 				))
 				row.Children(func() {
-					ui.Text(maidcafeAlarmKindLabel(alarm.Kind)).Style(s.Of(
-						s.Font(uiFontSans), s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
-					))
+					head := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)))
+					head.Children(func() {
+						ui.Text(maidcafeAlarmKindLabel(alarm.Kind)).Style(s.Of(
+							s.Grow(1), s.Font(uiFontSans), s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
+						))
+						iui.Button("Edit alarm", iui.ButtonOptions{
+							Kind: iui.KindQuiet, Size: iui.SizeXSmall, Disabled: loading || saving,
+							OnClick: func() { a.openMaidCafeAlarmDialog(ms, idx) },
+						})
+						iui.Button("Delete alarm", iui.ButtonOptions{
+							Kind: iui.KindDanger, Size: iui.SizeXSmall, Disabled: loading || saving,
+							OnClick: func() { a.removeMaidCafeAlarm(ms, idx) },
+						})
+					})
 					var meta []string
 					if alarm.Kind == "container_down" {
 						if alarm.Target != "" {
@@ -2365,6 +3404,56 @@ func (a *App) maidcafeAlarmsView(srv model.Server, m *serverMetric, st *serverDe
 					}
 				})
 			}
+		})
+	})
+}
+
+func (a *App) maidcafeAlarmDialog(ms *maidcafeTabState) {
+	p := a.colors
+	appDialog(ms.alarmDialogOpen, iui.DialogOptions{
+		Title:    "Alarm",
+		MaxWidth: 520,
+		OnClose:  func() { ms.alarmDialogOpen.Set(false) },
+	}, func() {
+		ui.Dynamic(func() {
+			kind := ms.alarmDialogKind.Get()
+			errMsg := ms.alarmDialogError.Get()
+			col := ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(10)))
+			col.Children(func() {
+				ui.Text("Threshold alarms are evaluated by the daemon and deployed as fragments in /etc/maidcafe/alarms.").Style(s.Of(
+					s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.45),
+				))
+				sel := iui.SelectNamed(ms.alarmDialogKind, maidcafeAlarmKinds, maidcafeAlarmKindOptionLabel, iui.SelectOptions{
+					Label: "Alarm kind", Size: iui.FieldSmall,
+				})
+				sel.Style(s.Width(s.Fill))
+				if kind == "container_down" {
+					iui.TextField(ms.alarmDialogTarget, iui.FieldOptions{
+						Label: "Container target", Placeholder: "web", Size: iui.FieldSmall,
+					}).Style(s.Width(s.Fill))
+				} else {
+					iui.TextField(ms.alarmDialogThreshold, iui.FieldOptions{
+						Label: "Threshold (%)", Placeholder: "80", Size: iui.FieldSmall,
+					}).Style(s.Width(s.Fill))
+				}
+				iui.TextField(ms.alarmDialogCooldown, iui.FieldOptions{
+					Label: "Cooldown (minutes)", Placeholder: "5", Size: iui.FieldSmall,
+				}).Style(s.Width(s.Fill))
+				if errMsg != "" {
+					iui.Note(iui.ToneDanger, errMsg)
+				}
+				row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Justify(s.End), s.Align(s.Center)))
+				row.Children(func() {
+					iui.Button("Cancel", iui.ButtonOptions{
+						Kind: iui.KindQuiet, Size: iui.SizeSmall,
+						OnClick: func() { ms.alarmDialogOpen.Set(false) },
+					})
+					iui.Button("Save alarm", iui.ButtonOptions{
+						Kind: iui.KindPrimary, Size: iui.SizeSmall,
+						OnClick: func() { a.submitMaidCafeAlarmDialog(ms) },
+					})
+				})
+			})
 		})
 	})
 }
@@ -2420,41 +3509,37 @@ func (a *App) maidcafeActionsView(srv model.Server, m *serverMetric, st *serverD
 		actions := ms.actions.Get()
 		busy := ms.actBusy.Get()
 		result := ms.actResult.Get()
+		defs := ms.actDefs.Get()
+		defsLoading := ms.actDefsLoading.Get()
+		defsSaving := ms.actDefSaving.Get()
+		defsError := ms.actDefsError.Get()
+		defsSource := ms.actDefsSource.Get()
+		defsDirty := !maidcafe.ActionDefinitionsEqual(defs, ms.actDefBaseline)
 		bar := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Align(s.Center)))
 		bar.Children(func() {
 			ui.Text("Actions").Style(s.Of(
 				s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
 			))
-			if loading {
+			if loading || defsLoading || defsSaving || ms.actTestBusy.Get() {
 				a.appSpinner(15)
 			}
 			ui.Box().Style(s.Grow(1))
 			iui.IconButton("Refresh actions", iui.RefreshIcon, iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading || busy != "",
-				OnClick: func() { a.loadMaidCafeActions(srv, m, st) },
-			})
-		})
-		if loading && len(actions) == 0 {
-			ui.Row().Style(s.Of(s.Padding(24), s.Justify(s.Center), s.Align(s.Center), s.Gap(8))).Children(func() {
-				a.appSpinner(18)
-				ui.Text("Loading actions…").Style(s.FontSize(13), s.TextColor(p.OnSurfaceVariant))
-			})
-			return
-		}
-		if errMsg != "" && len(actions) == 0 {
-			iui.EmptyState(iui.EmptyStateOptions{
-				Icon:  iui.ToolsIcon,
-				Title: "Actions unavailable",
-				Body:  errMsg,
-				Action: func() {
-					a.tonalButton("Retry", iui.RefreshIcon, func() { a.loadMaidCafeActions(srv, m, st) })
+				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading || busy != "" || defsSaving,
+				OnClick: func() {
+					a.loadMaidCafeActions(srv, m, st)
+					a.loadMaidCafeActionDefs(srv, m, st)
 				},
 			})
-			return
-		}
-		if errMsg != "" {
-			iui.Note(iui.ToneDanger, errMsg)
-		}
+			iui.Button("Send test notification", iui.ButtonOptions{
+				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: ms.actTestBusy.Get(),
+				OnClick: func() { a.sendMaidCafeTestNotification(srv, m, st) },
+			})
+			iui.Button("Add action", iui.ButtonOptions{
+				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: defsLoading || defsSaving,
+				OnClick: func() { a.openMaidCafeActionDefDialog(ms, -1) },
+			})
+		})
 		if busy != "" {
 			ui.Row().Style(s.Of(s.Gap(8), s.Align(s.Center))).Children(func() {
 				a.appSpinner(14)
@@ -2498,55 +3583,248 @@ func (a *App) maidcafeActionsView(srv model.Server, m *serverMetric, st *serverD
 				}
 			})
 		}
-		if len(actions) == 0 {
+
+		// Runtime actions from the daemon.
+		if loading && len(actions) == 0 {
+			ui.Row().Style(s.Of(s.Padding(12), s.Align(s.Center), s.Gap(8))).Children(func() {
+				a.appSpinner(16)
+				ui.Text("Loading actions…").Style(s.FontSize(12), s.TextColor(p.OnSurfaceVariant))
+			})
+		} else if errMsg != "" && len(actions) == 0 {
+			iui.Note(iui.ToneNeutral, errMsg)
+		} else if errMsg != "" {
+			iui.Note(iui.ToneDanger, errMsg)
+		}
+		if len(actions) > 0 {
+			a.maidcafeCard("Daemon actions", iui.ToolsIcon, nil, func() {
+				for _, action := range actions {
+					action := action
+					row := ui.Row().Style(s.Of(
+						s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Align(s.Center),
+						s.Radius(iui.RadiusMark), s.Background(p.Container.Alpha(0.6)),
+					))
+					row.Children(func() {
+						col := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2)))
+						col.Children(func() {
+							label := action.Label()
+							if action.DisplayName != "" && action.Name != "" && action.DisplayName != action.Name {
+								label = action.DisplayName + " (" + action.Name + ")"
+							}
+							if !action.Enabled {
+								label += " · disabled"
+							}
+							ui.Text(label).Style(s.Of(
+								s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
+							))
+							if action.Description != "" {
+								ui.Text(action.Description).Style(s.Of(
+									s.Font(uiFontSans), s.FontSize(11.5), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.4),
+								))
+							}
+							if len(action.Params) > 0 {
+								var names []string
+								for _, param := range action.Params {
+									names = append(names, param.Name)
+								}
+								ui.Text("Parameters: " + strings.Join(names, ", ")).Style(s.Of(
+									s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
+								))
+							}
+						})
+						iui.Button("Run "+action.Label(), iui.ButtonOptions{
+							Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: busy != "" || !action.Enabled,
+							OnClick: func() { a.openMaidCafeActionDialog(ms, action) },
+						})
+					})
+				}
+			})
+		} else if len(actions) == 0 && !loading && errMsg == "" {
 			iui.EmptyState(iui.EmptyStateOptions{
 				Icon:  iui.ToolsIcon,
 				Title: "No actions configured",
 				Body:  "Actions deployed under /etc/maidcafe/actions will appear here.",
 			})
-			return
 		}
-		a.maidcafeCard("Daemon actions", iui.ToolsIcon, nil, func() {
-			for _, action := range actions {
-				action := action
-				row := ui.Row().Style(s.Of(
-					s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Align(s.Center),
+
+		// Authored action scripts and fragments.
+		a.maidcafeCard("Action definitions", iui.CodeIcon, func() {
+			if defsSource != "" {
+				iui.Chip(defsSource)
+			}
+			if defsDirty {
+				iui.Chip("Unsaved changes")
+			}
+			ui.Box().Style(s.Grow(1))
+			if defsDirty {
+				iui.Button("Discard action changes", iui.ButtonOptions{
+					Kind: iui.KindQuiet, Size: iui.SizeXSmall, Disabled: defsSaving,
+					OnClick: func() { a.discardMaidCafeActionDefs(ms) },
+				})
+			}
+			iui.Button("Save actions", iui.ButtonOptions{
+				Kind: iui.KindPrimary, Size: iui.SizeSmall, Disabled: defsLoading || defsSaving,
+				OnClick: func() { a.saveMaidCafeActionDefs(srv, m, st) },
+			})
+		}, func() {
+			ui.Text("Action scripts live in /etc/maidcafe/actions/<slug>.sh with a matching .toml fragment. Saving deploys every definition and restarts the daemon.").Style(s.Of(
+				s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.4),
+			))
+			if defsLoading && len(defs) == 0 {
+				ui.Row().Style(s.Of(s.Gap(8), s.Align(s.Center))).Children(func() {
+					a.appSpinner(14)
+					ui.Text("Reading action definitions…").Style(s.FontSize(12), s.TextColor(p.OnSurfaceVariant))
+				})
+			}
+			if defsError != "" {
+				iui.Note(iui.ToneDanger, defsError)
+			}
+			if len(defs) == 0 && !defsLoading && defsError == "" {
+				ui.Text("No action scripts deployed yet. Use Add action to author one.").Style(s.Of(
+					s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant),
+				))
+			}
+			for idx, def := range defs {
+				idx, def := idx, def
+				row := ui.Column().Style(s.Of(
+					s.Width(s.Fill), s.Padding(8, 10), s.Gap(3),
 					s.Radius(iui.RadiusMark), s.Background(p.Container.Alpha(0.6)),
 				))
 				row.Children(func() {
-					col := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2)))
-					col.Children(func() {
-						label := action.Label()
-						if action.DisplayName != "" && action.Name != "" && action.DisplayName != action.Name {
-							label = action.DisplayName + " (" + action.Name + ")"
+					head := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)))
+					head.Children(func() {
+						label := def.DisplayName
+						if strings.TrimSpace(label) == "" {
+							label = def.Name
+						} else if label != def.Name {
+							label += " (" + def.Name + ")"
 						}
-						if !action.Enabled {
+						if !def.Enabled {
 							label += " · disabled"
 						}
 						ui.Text(label).Style(s.Of(
-							s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
+							s.Grow(1), s.MinWidth(0), s.Font(uiFontSans), s.FontSize(12.5),
+							s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
 						))
-						if action.Description != "" {
-							ui.Text(action.Description).Style(s.Of(
-								s.Font(uiFontSans), s.FontSize(11.5), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.4),
-							))
+						if def.NotifyOnSuccess {
+							iui.Chip("notify ok")
 						}
-						if len(action.Params) > 0 {
-							var names []string
-							for _, param := range action.Params {
-								names = append(names, param.Name)
-							}
-							ui.Text("Parameters: " + strings.Join(names, ", ")).Style(s.Of(
-								s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
-							))
+						if def.NotifyOnFailure {
+							iui.Chip("notify fail")
 						}
+						iui.Button("Edit action", iui.ButtonOptions{
+							Kind: iui.KindQuiet, Size: iui.SizeXSmall, Disabled: defsSaving,
+							OnClick: func() { a.openMaidCafeActionDefDialog(ms, idx) },
+						})
+						iui.Button("Remove action", iui.ButtonOptions{
+							Kind: iui.KindDanger, Size: iui.SizeXSmall, Disabled: defsSaving,
+							OnClick: func() { a.removeMaidCafeActionDef(ms, idx) },
+						})
 					})
-					iui.Button("Run "+action.Label(), iui.ButtonOptions{
-						Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: busy != "" || !action.Enabled,
-						OnClick: func() { a.openMaidCafeActionDialog(ms, action) },
-					})
+					var meta []string
+					if def.WorkingDirectory != "" {
+						meta = append(meta, "cwd "+def.WorkingDirectory)
+					}
+					if def.User != "" {
+						meta = append(meta, "user "+def.User)
+					}
+					if def.ScriptTimeout != "" {
+						meta = append(meta, "timeout "+def.ScriptTimeout)
+					}
+					if len(def.Environment) > 0 {
+						meta = append(meta, fmt.Sprintf("%d env", len(def.Environment)))
+					}
+					if len(meta) > 0 {
+						ui.Text(strings.Join(meta, " · ")).Style(s.Of(
+							s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
+						))
+					}
+					if vars := maidcafe.ActionTemplateVariables(def.Script); len(vars) > 0 {
+						quoted := make([]string, len(vars))
+						for i, name := range vars {
+							quoted[i] = "{{ " + name + " }}"
+						}
+						ui.Text("Variables: " + strings.Join(quoted, "  ")).Style(s.Of(
+							s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
+						))
+					}
 				})
 			}
+		})
+	})
+}
+
+func (a *App) maidcafeActionDefDialog(ms *maidcafeTabState) {
+	p := a.colors
+	appDialog(ms.actDefDialogOpen, iui.DialogOptions{
+		Title:     "Action script",
+		MaxWidth:  620,
+		MaxHeight: 760,
+		OnClose:   func() { ms.actDefDialogOpen.Set(false) },
+	}, func() {
+		ui.Dynamic(func() {
+			errMsg := ms.actDefDialogError.Get()
+			editing := ms.actDefEditing.Get() >= 0
+			col := ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8)))
+			col.Children(func() {
+				iui.TextField(ms.actDefName, iui.FieldOptions{
+					Label: "Action slug", Placeholder: "deploy-web", Size: iui.FieldSmall, Disabled: editing,
+				}).Style(s.Width(s.Fill))
+				iui.TextField(ms.actDefDisplayName, iui.FieldOptions{
+					Label: "Display name", Placeholder: "Deploy the web app", Size: iui.FieldSmall,
+				}).Style(s.Width(s.Fill))
+				script := iui.TextArea(ms.actDefScript, iui.FieldOptions{
+					Label:       "Script",
+					Placeholder: "#!/bin/sh\necho \"deploying {{ target }}\"",
+					Size:        iui.FieldSmall,
+				})
+				script.Style(s.Width(s.Fill), s.MinHeight(132))
+				row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Wrap(true)))
+				row.Children(func() {
+					iui.TextField(ms.actDefCwd, iui.FieldOptions{
+						Label: "Working directory", Placeholder: "/srv/myapp", Size: iui.FieldSmall,
+					}).Style(s.Width(190))
+					iui.TextField(ms.actDefUser, iui.FieldOptions{
+						Label: "Run as user", Placeholder: "deploy", Size: iui.FieldSmall,
+					}).Style(s.Width(150))
+					iui.TextField(ms.actDefTimeout, iui.FieldOptions{
+						Label: "Timeout", Placeholder: "30s", Size: iui.FieldSmall,
+					}).Style(s.Width(120))
+				})
+				env := iui.TextArea(ms.actDefEnv, iui.FieldOptions{
+					Label: "Environment (KEY=VALUE per line)", Placeholder: "APP_ENV=production",
+					Size: iui.FieldSmall,
+				})
+				env.Style(s.Width(s.Fill), s.MinHeight(64))
+				a.maidcafeSwitchRow("Enabled", "Leave off to deploy the action without exposing it.", ms.actDefEnabled)
+				row2 := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(12), s.Wrap(true), s.Align(s.Center)))
+				row2.Children(func() {
+					ui.Row().Style(s.Of(s.Align(s.Center), s.Gap(6))).Children(func() {
+						ui.Text("Notify on success").Style(s.Of(s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurface)))
+						iui.Switch(ms.actDefNotifyOK, iui.SwitchOptions{Label: "Notify on success"})
+					})
+					ui.Row().Style(s.Of(s.Align(s.Center), s.Gap(6))).Children(func() {
+						ui.Text("Notify on failure").Style(s.Of(s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurface)))
+						iui.Switch(ms.actDefNotifyFail, iui.SwitchOptions{Label: "Notify on failure"})
+					})
+				})
+				ui.Text("The daemon runs absolute-path commands only, so MaidKit writes the script body to /etc/maidcafe/actions/<slug>.sh and records that path as the action command.").Style(s.Of(
+					s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.4),
+				))
+				if errMsg != "" {
+					iui.Note(iui.ToneDanger, errMsg)
+				}
+				row3 := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Justify(s.End), s.Align(s.Center)))
+				row3.Children(func() {
+					iui.Button("Cancel", iui.ButtonOptions{
+						Kind: iui.KindQuiet, Size: iui.SizeSmall,
+						OnClick: func() { ms.actDefDialogOpen.Set(false) },
+					})
+					iui.Button("Save action", iui.ButtonOptions{
+						Kind: iui.KindPrimary, Size: iui.SizeSmall,
+						OnClick: func() { a.submitMaidCafeActionDefDialog(ms) },
+					})
+				})
+			})
 		})
 	})
 }
@@ -2582,6 +3860,8 @@ func (a *App) maidcafeFilesView(srv model.Server, m *serverMetric, st *serverDet
 		listBusy := ms.filesListBusy.Get()
 		listErr := ms.filesListError.Get()
 		entries := ms.files.Get()
+		saving := ms.rootSaving.Get()
+		rootsDirty := !maidcafe.FileRootsEqual(roots, ms.fileRootsBaseline)
 		bar := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Align(s.Center)))
 		bar.Children(func() {
 			ui.Text("Files").Style(s.Of(
@@ -2590,13 +3870,27 @@ func (a *App) maidcafeFilesView(srv model.Server, m *serverMetric, st *serverDet
 			if source != "" {
 				iui.Chip(source)
 			}
-			if loading || listBusy {
+			if loading || listBusy || saving {
 				a.appSpinner(15)
 			}
 			ui.Box().Style(s.Grow(1))
 			iui.IconButton("Refresh files", iui.RefreshIcon, iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading || listBusy,
+				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading || listBusy || saving,
 				OnClick: func() { a.loadMaidCafeFiles(srv, m, st) },
+			})
+			iui.Button("Add root", iui.ButtonOptions{
+				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading || saving,
+				OnClick: func() { a.openMaidCafeRootDialog(ms, -1) },
+			})
+			if rootsDirty {
+				iui.Button("Discard roots", iui.ButtonOptions{
+					Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: saving,
+					OnClick: func() { a.discardMaidCafeRoots(ms) },
+				})
+			}
+			iui.Button("Save roots", iui.ButtonOptions{
+				Kind: iui.KindPrimary, Size: iui.SizeSmall, Disabled: loading || saving || listBusy,
+				OnClick: func() { a.saveMaidCafeRoots(srv, m, st) },
 			})
 		})
 		if loading && len(roots) == 0 {
@@ -2634,11 +3928,17 @@ func (a *App) maidcafeFilesView(srv model.Server, m *serverMetric, st *serverDet
 					s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
 				))
 			}
+			if rootsDirty {
+				iui.Chip("Unsaved changes")
+			}
 		}, func() {
+			ui.Text("File roots declare the directories the daemon file API may serve. A privileged root adds a profile and sudoers rule for the maidkit-priv helper so its writes run as root.").Style(s.Of(
+				s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.4),
+			))
 			row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(6), s.Wrap(true), s.Align(s.Center)))
 			row.Children(func() {
-				for _, root := range roots {
-					root := root
+				for idx, root := range roots {
+					idx, root := idx, root
 					row := ui.Row().Style(s.Of(
 						s.Padding(4, 8), s.Gap(6), s.Align(s.Center), s.Radius(iui.RadiusMark),
 						s.Background(p.Container.Alpha(0.65)),
@@ -2649,10 +3949,21 @@ func (a *App) maidcafeFilesView(srv model.Server, m *serverMetric, st *serverDet
 						))
 						if root.Privileged {
 							iui.Chip("privileged " + root.Profile)
+							if len(root.Modes) > 0 {
+								iui.Chip(strings.Join(root.Modes, ","))
+							}
 						}
 						iui.Button("Browse "+root.Path, iui.ButtonOptions{
-							Kind: iui.KindQuiet, Size: iui.SizeXSmall, Disabled: listBusy,
+							Kind: iui.KindQuiet, Size: iui.SizeXSmall, Disabled: listBusy || saving,
 							OnClick: func() { a.browseMaidCafePath(srv, m, st, root.Path) },
+						})
+						iui.Button("Edit root", iui.ButtonOptions{
+							Kind: iui.KindQuiet, Size: iui.SizeXSmall, Disabled: saving,
+							OnClick: func() { a.openMaidCafeRootDialog(ms, idx) },
+						})
+						iui.Button("Remove root", iui.ButtonOptions{
+							Kind: iui.KindDanger, Size: iui.SizeXSmall, Disabled: saving,
+							OnClick: func() { a.removeMaidCafeRoot(ms, idx) },
 						})
 					})
 				}
@@ -2729,6 +4040,320 @@ func (a *App) maidcafeFilesView(srv model.Server, m *serverMetric, st *serverDet
 	})
 }
 
+func (a *App) maidcafeRootDialog(ms *maidcafeTabState) {
+	p := a.colors
+	appDialog(ms.rootDialogOpen, iui.DialogOptions{
+		Title:    "File root",
+		MaxWidth: 520,
+		OnClose:  func() { ms.rootDialogOpen.Set(false) },
+	}, func() {
+		ui.Dynamic(func() {
+			errMsg := ms.rootDialogError.Get()
+			privileged := ms.rootPrivileged.Get()
+			selectedModes := map[string]bool{}
+			for _, mode := range maidcafeRootModeChoices {
+				if sig := ms.rootModes[mode]; sig != nil {
+					selectedModes[mode] = sig.Get()
+				}
+			}
+			col := ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(10)))
+			col.Children(func() {
+				iui.TextField(ms.rootPath, iui.FieldOptions{
+					Label: "Root path", Placeholder: "/srv/app", Size: iui.FieldSmall,
+				}).Style(s.Width(s.Fill))
+				a.maidcafeSwitchRow("Privileged root", "Writes go through the maidkit-priv helper as root with a profile-scoped sudoers rule.", ms.rootPrivileged)
+				if privileged {
+					iui.TextField(ms.rootProfile, iui.FieldOptions{
+						Label: "Profile", Placeholder: "nginx", Size: iui.FieldSmall,
+					}).Style(s.Width(s.Fill))
+					ui.Text("Allowed modes").Style(s.Of(
+						s.Font(uiFontSans), s.FontSize(11.5), s.FontWeight(s.Medium), s.TextColor(p.OnSurfaceVariant),
+					))
+					modes := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(6), s.Wrap(true), s.Align(s.Center)))
+					modes.Children(func() {
+						for _, mode := range maidcafeRootModeChoices {
+							mode := mode
+							sig := ms.rootModes[mode]
+							kind := iui.KindQuiet
+							if selectedModes[mode] {
+								kind = iui.KindPrimary
+							}
+							iui.Button(mode, iui.ButtonOptions{
+								Kind: kind, Size: iui.SizeXSmall,
+								OnClick: func() {
+									if sig == nil {
+										return
+									}
+									next := !sig.Peek()
+									if !next {
+										anyOther := false
+										for _, other := range maidcafeRootModeChoices {
+											if other != mode && ms.rootModes[other] != nil && ms.rootModes[other].Peek() {
+												anyOther = true
+												break
+											}
+										}
+										if !anyOther {
+											return
+										}
+									}
+									sig.Set(next)
+								},
+							})
+						}
+					})
+					ui.Text("A privileged root writes the profile into /etc/maidkit/priv.toml and a scoped sudoers rule for the helper; it is not a general root shell.").Style(s.Of(
+						s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.4),
+					))
+				}
+				if errMsg != "" {
+					iui.Note(iui.ToneDanger, errMsg)
+				}
+				row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Justify(s.End), s.Align(s.Center)))
+				row.Children(func() {
+					iui.Button("Cancel", iui.ButtonOptions{
+						Kind: iui.KindQuiet, Size: iui.SizeSmall,
+						OnClick: func() { ms.rootDialogOpen.Set(false) },
+					})
+					iui.Button("Save root", iui.ButtonOptions{
+						Kind: iui.KindPrimary, Size: iui.SizeSmall,
+						OnClick: func() { a.submitMaidCafeRootDialog(ms) },
+					})
+				})
+			})
+		})
+	})
+}
+
+func (a *App) maidcafeLogsView(srv model.Server, m *serverMetric, st *serverDetailState, ms *maidcafeTabState) {
+	p := a.colors
+	ui.Dynamic(func() {
+		loading := ms.logsLoading.Get()
+		errMsg := ms.logsError.Get()
+		output := ms.logsOutput.Get()
+		bar := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Align(s.Center)))
+		bar.Children(func() {
+			ui.Text("Daemon logs").Style(s.Of(
+				s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
+			))
+			iui.Chip(maidcafe.DaemonUnit)
+			if loading {
+				a.appSpinner(15)
+			}
+			ui.Box().Style(s.Grow(1))
+			iui.IconButton("Refresh daemon logs", iui.RefreshIcon, iui.ButtonOptions{
+				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading,
+				OnClick: func() { a.loadMaidCafeLogs(srv, m, st) },
+			})
+		})
+		ui.Text("Recent journal entries for maidcafe-daemon.service (journalctl, up to 200 lines).").Style(s.Of(
+			s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant), s.LineHeight(1.4),
+		))
+		if loading && output == "" {
+			ui.Row().Style(s.Of(s.Padding(24), s.Justify(s.Center), s.Align(s.Center), s.Gap(8))).Children(func() {
+				a.appSpinner(18)
+				ui.Text("Loading daemon logs…").Style(s.FontSize(13), s.TextColor(p.OnSurfaceVariant))
+			})
+			return
+		}
+		if errMsg != "" && output == "" {
+			iui.EmptyState(iui.EmptyStateOptions{
+				Icon:  iui.DescriptionIcon,
+				Title: "Daemon logs unavailable",
+				Body:  errMsg,
+				Action: func() {
+					a.tonalButton("Retry", iui.RefreshIcon, func() { a.loadMaidCafeLogs(srv, m, st) })
+				},
+			})
+			return
+		}
+		if errMsg != "" {
+			iui.Note(iui.ToneDanger, errMsg)
+		}
+		a.maidcafeCard("Journal", iui.DescriptionIcon, func() {
+			if loading {
+				a.appSpinner(14)
+			}
+		}, func() {
+			panel := ui.Column().Style(s.Of(
+				s.Width(s.Fill), s.Padding(10, 12), s.Gap(2),
+				s.Radius(iui.RadiusMark), s.Background(p.Container.Alpha(0.75)),
+			))
+			panel.Children(func() {
+				ui.Text(output).Style(s.Of(
+					s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurface), s.LineHeight(1.4),
+				))
+			})
+		})
+	})
+}
+
+func (a *App) maidcafeHistorySection(srv model.Server, m *serverMetric, st *serverDetailState, ms *maidcafeTabState) {
+	points := ms.histPoints.Get()
+	if len(points) == 0 {
+		return
+	}
+	loading := ms.histLoading.Get()
+	errMsg := ms.histError.Get()
+	showCPU := ms.histCPU.Get()
+	showMemory := ms.histMemory.Get()
+	showLoad := ms.histLoad.Get()
+	latest := points[len(points)-1]
+	a.maidcafeCard("Metrics history", iui.InsightsIcon, func() {
+		if loading {
+			a.appSpinner(14)
+		}
+		iui.IconButton("Refresh metrics history", iui.RefreshIcon, iui.ButtonOptions{
+			Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading,
+			OnClick: func() { a.loadMaidCafeHistory(srv, m, st) },
+		})
+	}, func() {
+		toggle := func(sig *ui.Signal[bool]) {
+			if sig.Peek() {
+				active := 0
+				if ms.histCPU.Peek() {
+					active++
+				}
+				if ms.histMemory.Peek() {
+					active++
+				}
+				if ms.histLoad.Peek() {
+					active++
+				}
+				if active <= 1 {
+					return
+				}
+			}
+			sig.Set(!sig.Peek())
+		}
+		row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Align(s.Center)))
+		row.Children(func() {
+			kindFor := func(on bool) iui.ButtonKind {
+				if on {
+					return iui.KindPrimary
+				}
+				return iui.KindQuiet
+			}
+			iui.Button(fmt.Sprintf("CPU %.1f%%", latest.CPUPercent), iui.ButtonOptions{
+				Kind: kindFor(showCPU), Size: iui.SizeXSmall,
+				OnClick: func() { toggle(ms.histCPU) },
+			})
+			iui.Button(fmt.Sprintf("Memory %.1f%%", latest.MemoryUsedPct), iui.ButtonOptions{
+				Kind: kindFor(showMemory), Size: iui.SizeXSmall,
+				OnClick: func() { toggle(ms.histMemory) },
+			})
+			iui.Button(fmt.Sprintf("Load %.2f", latest.Load1), iui.ButtonOptions{
+				Kind: kindFor(showLoad), Size: iui.SizeXSmall,
+				OnClick: func() { toggle(ms.histLoad) },
+			})
+		})
+		if errMsg != "" {
+			iui.Note(iui.ToneDanger, "Metrics history refresh failed: "+errMsg)
+		}
+		a.maidcafeHistoryChart(points, showCPU, showMemory, showLoad)
+	})
+}
+
+type maidcafeChartSeries struct {
+	values []float64
+	color  s.Color
+}
+
+func (a *App) maidcafeHistoryChart(points []maidcafe.MetricsHistoryPoint, showCPU, showMemory, showLoad bool) {
+	p := a.colors
+	var series []maidcafeChartSeries
+	if showCPU {
+		values := make([]float64, 0, len(points))
+		for _, pt := range points {
+			values = append(values, maidcafeClampPercent(pt.CPUPercent))
+		}
+		series = append(series, maidcafeChartSeries{values: values, color: p.Primary})
+	}
+	if showMemory {
+		values := make([]float64, 0, len(points))
+		for _, pt := range points {
+			values = append(values, maidcafeClampPercent(pt.MemoryUsedPct))
+		}
+		series = append(series, maidcafeChartSeries{values: values, color: p.Tertiary})
+	}
+	if showLoad {
+		values := make([]float64, 0, len(points))
+		for _, pt := range points {
+			cores := pt.CPUCount
+			if cores < 1 {
+				cores = 1
+			}
+			values = append(values, maidcafeClampPercent(pt.Load1/float64(cores)*100))
+		}
+		series = append(series, maidcafeChartSeries{values: values, color: p.Secondary})
+	}
+	if len(series) == 0 {
+		return
+	}
+	gridColor := p.OutlineVariant.Alpha(0.45)
+	row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Height(132), s.Gap(8), s.Align(s.Stretch)))
+	row.Children(func() {
+		yAxis := ui.Column().Style(s.Of(
+			s.Width(44), s.NoShrink(true), s.Height(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.End),
+		))
+		yAxis.Children(func() {
+			for _, label := range []string{"100%", "50%", "0%"} {
+				ui.Text(label).Style(s.Of(
+					s.Font(uiFontSans), s.FontSize(10.5), s.TextColor(p.OnSurfaceVariant), s.NoWrap(true),
+				))
+			}
+		})
+		plot := ui.Box().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)))
+		plot.Draw(func(painter *ui.Painter, r ui.Rect) {
+			if r.W <= 2 || r.H <= 2 {
+				return
+			}
+			padY := float32(4)
+			h := r.H - padY*2
+			for _, frac := range []float32{0, 0.5, 1} {
+				y := r.Y + padY + h*frac
+				var grid ui.Path
+				grid.MoveTo(r.X, y).LineTo(r.X+r.W, y)
+				painter.StrokePath(&grid, 1, gridColor)
+			}
+			for _, item := range series {
+				vals := item.values
+				if len(vals) == 0 {
+					continue
+				}
+				var line ui.Path
+				n := len(vals)
+				if n == 1 {
+					y := r.Y + padY + h*float32(1-vals[0]/100)
+					line.MoveTo(r.X, y).LineTo(r.X+r.W, y)
+				} else {
+					for i, v := range vals {
+						x := r.X + float32(i)/float32(n-1)*r.W
+						y := r.Y + padY + h*float32(1-v/100)
+						if i == 0 {
+							line.MoveTo(x, y)
+						} else {
+							line.LineTo(x, y)
+						}
+					}
+				}
+				line.Join(ui.RoundJoin).Cap(ui.RoundCap)
+				painter.StrokePath(&line, 1.8, item.color)
+			}
+		})
+	})
+}
+
+func maidcafeClampPercent(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 100 {
+		return 100
+	}
+	return v
+}
+
 func (a *App) maidcafeAuditView(srv model.Server, m *serverMetric, st *serverDetailState, ms *maidcafeTabState) {
 	p := a.colors
 	ui.Dynamic(func() {
@@ -2736,11 +4361,31 @@ func (a *App) maidcafeAuditView(srv model.Server, m *serverMetric, st *serverDet
 		errMsg := ms.auditError.Get()
 		entries := ms.auditEntries.Get()
 		busy := ms.auditBusy.Get()
+		filter := ms.auditFilter.Get()
 		bar := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Align(s.Center)))
 		bar.Children(func() {
 			ui.Text("Audit log").Style(s.Of(
 				s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
 			))
+			if len(entries) > 0 {
+				seen := map[string]bool{}
+				for _, entry := range entries {
+					seen[maidcafeAuditActionName(entry)] = true
+				}
+				names := make([]string, 0, len(seen)+1)
+				for name := range seen {
+					names = append(names, name)
+				}
+				sort.Strings(names)
+				options := append([]string{""}, names...)
+				sel := iui.SelectNamed(ms.auditFilter, options, func(value string) string {
+					if value == "" {
+						return "All actions"
+					}
+					return value
+				}, iui.SelectOptions{Label: "Action filter", Size: iui.FieldSmall})
+				sel.Style(s.Width(190))
+			}
 			if loading || busy {
 				a.appSpinner(15)
 			}
@@ -2783,8 +4428,25 @@ func (a *App) maidcafeAuditView(srv model.Server, m *serverMetric, st *serverDet
 			})
 			return
 		}
-		a.maidcafeCard("Recent executions", iui.ScheduleIcon, nil, func() {
+		visible := entries
+		if filter != "" {
+			visible = make([]maidcafe.AuditEntry, 0, len(entries))
 			for _, entry := range entries {
+				if maidcafeAuditActionName(entry) == filter {
+					visible = append(visible, entry)
+				}
+			}
+			if len(visible) == 0 {
+				iui.EmptyState(iui.EmptyStateOptions{
+					Icon:  iui.FilterIcon,
+					Title: "No matching audit entries",
+					Body:  "No audit entries match \"" + filter + "\".",
+				})
+				return
+			}
+		}
+		a.maidcafeCard("Recent executions", iui.ScheduleIcon, nil, func() {
+			for _, entry := range visible {
 				entry := entry
 				row := ui.Column().Style(s.Of(
 					s.Width(s.Fill), s.Padding(7, 10), s.Gap(2),
@@ -2793,13 +4455,7 @@ func (a *App) maidcafeAuditView(srv model.Server, m *serverMetric, st *serverDet
 				row.Children(func() {
 					head := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)))
 					head.Children(func() {
-						action := entry.Action
-						if action == "" {
-							action = entry.ID
-						}
-						if action == "" {
-							action = "event"
-						}
+						action := maidcafeAuditActionName(entry)
 						ui.Text(action).Style(s.Of(
 							s.Font(uiFontMono), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(p.OnSurface),
 						))
@@ -2838,6 +4494,17 @@ func (a *App) maidcafeAuditView(srv model.Server, m *serverMetric, st *serverDet
 			}
 		})
 	})
+}
+
+func maidcafeAuditActionName(entry maidcafe.AuditEntry) string {
+	action := entry.Action
+	if action == "" {
+		action = entry.ID
+	}
+	if action == "" {
+		action = "event"
+	}
+	return action
 }
 
 func maidcafeParentPath(p string) string {

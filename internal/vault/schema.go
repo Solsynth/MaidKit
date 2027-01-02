@@ -77,17 +77,6 @@ var schemaStatements = []string{
 		file_management_favorites TEXT
 	)`,
 	`CREATE UNIQUE INDEX IF NOT EXISTS servers_sync_id_unique ON servers (sync_id)`,
-	`CREATE TABLE IF NOT EXISTS compose_project_links (
-		id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-		server_id INTEGER NOT NULL,
-		name TEXT NOT NULL,
-		directory TEXT NOT NULL,
-		runtime TEXT NOT NULL,
-		scope TEXT NOT NULL,
-		linked_at INTEGER NOT NULL
-	)`,
-	`CREATE UNIQUE INDEX IF NOT EXISTS compose_project_links_location_unique
-		ON compose_project_links (server_id, directory, scope)`,
 	`CREATE TABLE IF NOT EXISTS container_cache_entries (
 		server_id INTEGER NOT NULL,
 		runtime TEXT NOT NULL,
@@ -100,23 +89,6 @@ var schemaStatements = []string{
 		compose_project TEXT,
 		cached_at INTEGER NOT NULL,
 		PRIMARY KEY (server_id, runtime, scope, container_id)
-	)`,
-	`CREATE TABLE IF NOT EXISTS deployment_projects (
-		id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-		name TEXT NOT NULL,
-		description TEXT,
-		created_at INTEGER NOT NULL,
-		updated_at INTEGER NOT NULL
-	)`,
-	`CREATE TABLE IF NOT EXISTS deployment_resources (
-		id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-		project_id INTEGER NOT NULL,
-		kind TEXT NOT NULL,
-		name TEXT NOT NULL,
-		server_id INTEGER,
-		configuration TEXT NOT NULL DEFAULT '{}',
-		created_at INTEGER NOT NULL,
-		updated_at INTEGER NOT NULL
 	)`,
 	`CREATE TABLE IF NOT EXISTS script_snippets (
 		id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
@@ -214,4 +186,13 @@ var schemaStatements = []string{
 		imported_credentials INTEGER NOT NULL DEFAULT 0,
 		created_at INTEGER NOT NULL
 	)`,
+}
+
+// removedSchemaStatements drops tables from features that no longer exist.
+// Older vaults (including Flutter-created ones) may still carry them.
+var removedSchemaStatements = []string{
+	`DROP INDEX IF EXISTS compose_project_links_location_unique`,
+	`DROP TABLE IF EXISTS deployment_resources`,
+	`DROP TABLE IF EXISTS deployment_projects`,
+	`DROP TABLE IF EXISTS compose_project_links`,
 }

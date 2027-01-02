@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"maidkit/internal/cloud"
 
 	"src.solsynth.dev/islandui/iuf/blueprints/iui"
 	s "src.solsynth.dev/islandui/iuf/style"
 	"src.solsynth.dev/islandui/iuf/ui"
+	"src.solsynth.dev/islandui/iuf/ui/chart"
 )
 
 func (a *App) maidcafeCloudPage() {
@@ -210,6 +212,8 @@ func (a *App) cloudDaemonList(daemons []cloud.Daemon) {
 	c := a.cloud
 	metrics := c.metrics.Get()
 	health := c.health.Get()
+	histories := c.metricHistory.Get()
+	expanded := c.showHistory.Get()
 	ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 		for _, d := range daemons {
 			d := d
@@ -281,6 +285,16 @@ func (a *App) cloudDaemonList(daemons []cloud.Daemon) {
 						relaySw.OnChange(func() { c.setDaemonRelay(d, relaySig.Peek()) })
 						ui.Text("Terminal relay").Style(s.FontSize(12), s.TextColor(iui.Dim))
 					})
+					if samples := histories[d.ID]; len(samples) > 0 {
+						label := "Show history"
+						if expanded[d.ID] {
+							label = "Hide history"
+						}
+						iui.Button(label, iui.ButtonOptions{
+							Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+							OnClick: func() { c.toggleDaemonHistory(d.ID) },
+						})
+					}
 					iui.IconButton("Rename "+d.Name, iui.EditIcon, iui.ButtonOptions{
 						Kind: iui.KindQuiet, Size: iui.SizeXSmall,
 						OnClick: func() { c.openRenameDaemon(d) },
@@ -294,9 +308,135 @@ func (a *App) cloudDaemonList(daemons []cloud.Daemon) {
 						OnClick: func() { c.confirmDeleteDaemon(d) },
 					})
 				})
+				if expanded[d.ID] {
+					if samples := histories[d.ID]; len(samples) > 0 {
+						a.cloudMetricHistoryChart(samples)
+					}
+				}
 			})
 		}
 	})
+}
+
+// toggleDaemonHistory flips one daemon card's metric history chart.
+func (c *cloudState) toggleDaemonHistory(id string) {
+	next := map[string]bool{}
+	for k, v := range c.showHistory.Peek() {
+		next[k] = v
+	}
+	next[id] = !next[id]
+	c.showHistory.Set(next)
+}
+
+// cloudMetricHistoryChart plots the recent CPU, memory and per-core load of
+// one daemon from its metric samples, oldest to newest.
+func (a *App) cloudMetricHistoryChart(samples []cloud.Metric) {
+	p := a.colors
+	ordered := make([]cloud.Metric, len(samples))
+	copy(ordered, samples)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		ti, tj := metricTime(ordered[i]), metricTime(ordered[j])
+		return ti.Before(tj)
+	})
+	if len(ordered) > 24 {
+		ordered = ordered[len(ordered)-24:]
+	}
+	latest := ordered[len(ordered)-1]
+	cpu := make([]float32, len(ordered))
+	mem := make([]float32, len(ordered))
+	load := make([]float32, len(ordered))
+	xs := make([]float32, len(ordered))
+	for i, m := range ordered {
+		if len(ordered) == 1 {
+			xs[i] = 0.5
+		} else {
+			xs[i] = float32(i) / float32(len(ordered)-1)
+		}
+		cpu[i] = float32(clampPercent(m.CPUPercent))
+		mem[i] = float32(clampPercent(m.MemoryUsedPct))
+		cores := m.CPUCount
+		if cores <= 0 {
+			cores = 1
+		}
+		load[i] = float32(clampPercent(m.Load1 / float64(cores) * 100))
+	}
+	card := ui.Column().Style(s.Of(
+		s.Width(s.Fill), s.Padding(10, 12), s.Gap(6),
+		s.Radius(iui.RadiusControl), s.Background(iui.Base100),
+	))
+	card.Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Wrap(true), s.Align(s.Center)).Children(func() {
+			metricLegend("CPU", fmt.Sprintf("%.1f%%", latest.CPUPercent), p.Primary)
+			metricLegend("Memory", fmt.Sprintf("%.1f%%", latest.MemoryUsedPct), p.Tertiary)
+			metricLegend("Load / core", fmt.Sprintf("%.2f", latest.Load1), p.Secondary)
+		})
+		plot := ui.Box().Style(s.Of(s.Width(s.Fill), s.Height(130)))
+		plot.Label("Metric history chart")
+		grid := p.OutlineVariant.Alpha(0.45)
+		plot.Draw(func(painter *ui.Painter, r ui.Rect) {
+			if r.W <= 2 || r.H <= 2 {
+				return
+			}
+			padY := float32(6)
+			for _, frac := range []float32{0, 0.25, 0.5, 0.75, 1} {
+				y := r.Y + padY + (r.H-2*padY)*frac
+				var line ui.Path
+				line.MoveTo(r.X, y).LineTo(r.X+r.W, y)
+				painter.StrokePath(&line, 1, grid)
+			}
+			inner := ui.Rect{X: r.X, Y: r.Y + padY, W: r.W, H: r.H - 2*padY}
+			drawSeries := func(ys []float32, c s.Color) {
+				if len(ys) == 0 {
+					return
+				}
+				fracs := make([]float32, len(ys))
+				for i, v := range ys {
+					fracs[i] = v / 100
+				}
+				path := chart.Line(inner, xs, fracs, chart.CurveMonotone)
+				painter.StrokePath(path, 1.8, c)
+			}
+			drawSeries(cpu, p.Primary)
+			drawSeries(mem, p.Tertiary)
+			drawSeries(load, p.Secondary)
+		})
+		if len(ordered) > 1 {
+			first := metricTime(ordered[0]).Local().Format("15:04")
+			last := metricTime(latest).Local().Format("15:04")
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.SpaceBetween)).Children(func() {
+				ui.Text(first).Style(s.FontSize(10.5), s.TextColor(iui.Faint))
+				ui.Text(fmt.Sprintf("%d samples", len(ordered))).Style(s.FontSize(10.5), s.TextColor(iui.Faint))
+				ui.Text(last).Style(s.FontSize(10.5), s.TextColor(iui.Faint))
+			})
+		}
+	})
+}
+
+func metricLegend(label, value string, c s.Color) {
+	ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+		ui.Box().Style(s.Of(s.Width(8), s.Height(8), s.Radius(iui.RadiusCapsule), s.Background(c)))
+		ui.Text(label+" "+value).Style(s.FontSize(11), s.TextColor(iui.BaseContent), s.NoWrap(true))
+	})
+}
+
+func metricTime(m cloud.Metric) time.Time {
+	if m.SentAt != nil && !m.SentAt.IsZero() {
+		return *m.SentAt
+	}
+	if m.ReceivedAt != nil && !m.ReceivedAt.IsZero() {
+		return *m.ReceivedAt
+	}
+	return time.Time{}
+}
+
+func clampPercent(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 100 {
+		return 100
+	}
+	return v
 }
 
 // --- daemon detail ---
@@ -522,6 +662,12 @@ func (a *App) cloudDaemonActions(daemonID string, nativeOnly bool) {
 			if res := c.actionResult.Get(); res != nil {
 				a.cloudActionResult(res)
 			}
+			if !nativeOnly {
+				iui.Button("Request notification", iui.ButtonOptions{
+					Kind: iui.KindNeutral, Size: iui.SizeSmall,
+					OnClick: func() { c.openRequestNotification(daemonID) },
+				})
+			}
 			allActions := c.actions.Get()
 			actions := make([]cloud.Action, 0, len(allActions))
 			for _, act := range allActions {
@@ -551,17 +697,25 @@ func (a *App) cloudDaemonActions(daemonID string, nativeOnly bool) {
 						s.Radius(iui.RadiusControl), s.Background(iui.CardBg),
 					))
 					label := action.Name
-					if strings.TrimSpace(action.DisplayName) != "" {
+					if isNativeCloudOp(action.Name) {
+						if human := nativeOpLabel(action); human != "" {
+							label = human
+						}
+					} else if strings.TrimSpace(action.DisplayName) != "" {
 						label = action.DisplayName
 					}
 					kind := iui.KindNeutral
 					if isDestructiveCloudOp(action.Name) {
 						kind = iui.KindDanger
 					}
+					needsParams := len(nativeOpParamFields(action.Name)) > 0
 					row.Children(func() {
 						ui.Column().Style(s.Grow(1), s.MinWidth(160), s.Gap(2)).Children(func() {
 							ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
 								ui.Text(label).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent))
+								if needsParams {
+									iui.Chip("Parameters")
+								}
 								if !action.Enabled {
 									iui.Chip("Disabled")
 								}

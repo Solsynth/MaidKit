@@ -140,6 +140,11 @@ func (v *Vault) ensureSchema(ctx context.Context) error {
 			return err
 		}
 	}
+	for _, stmt := range removedSchemaStatements {
+		if _, err := v.db.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

@@ -22,6 +22,7 @@ func (a *App) cloudSettingsSolar() {
 		a.cloudWorkspaceSettingRow(),
 	)
 	a.cloudSolarSummaryPanel()
+	a.cloudSolarBillingPanel()
 	a.cloudSolarPushPanel()
 	a.cloudSolarTopicsPanel()
 }
@@ -63,7 +64,15 @@ func (a *App) cloudSolarAccountPanel() {
 					}
 					ui.Text(handle).Style(s.FontSize(12), s.TextColor(iui.Dim))
 				})
-				iui.Button("Sign out", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: a.cloud.signOut})
+				ui.Row().Style(s.Gap(8), s.Wrap(true), s.Align(s.Center)).Children(func() {
+					iui.Button("Account details", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: func() { a.cloud.accountDialogOpen.Set(true) }})
+					iui.Button("Sign out", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: func() {
+						a.openConfirm("Sign out of Solar Network?", "Signed-in cloud features, notifications and sync stop until you sign in again. The vault and its data stay on this device.", "Sign out", iui.ToneDanger, func() {
+							a.confirmOpen.Set(false)
+							a.cloud.signOut()
+						})
+					}})
+				})
 			})
 		})
 	})
@@ -83,6 +92,12 @@ func (a *App) applyCloudURLSetting(raw string) bool {
 	}
 	a.cloud.urlError.Set("")
 	a.setStringSetting(settings.KeyMaidCafeCloudURL, normalized)
+	if a.cloud != nil {
+		a.cloud.pushStatus.Set("unknown")
+		if a.cloud.auth.SignedIn() {
+			a.cloud.subscribePush(false)
+		}
+	}
 	return true
 }
 
@@ -171,6 +186,18 @@ func (a *App) cloudSolarSummaryPanel() {
 					daemons := len(a.cloud.daemons.Get())
 					ui.Text("Workspace: "+wsLabel).Style(s.FontSize(12.5), s.TextColor(iui.BaseContent))
 					ui.Text(fmt.Sprintf("%d registered daemon%s", daemons, plural(daemons))).Style(s.FontSize(12), s.TextColor(iui.Dim))
+					q := a.cloud.quota.Get()
+					quota := "Quota unlimited"
+					if q.MaxDaemons > 0 {
+						quota = fmt.Sprintf("Daemons %d / %d", daemons, q.MaxDaemons)
+					}
+					if q.PollingIntervalSeconds > 0 {
+						quota += fmt.Sprintf(" · polling %d s", q.PollingIntervalSeconds)
+					}
+					if q.MetricsRetentionDays > 0 {
+						quota += fmt.Sprintf(" · retention %d days", q.MetricsRetentionDays)
+					}
+					ui.Text(quota).Style(s.FontSize(11.5), s.TextColor(iui.Faint))
 				} else {
 					ui.Text("Sign in to manage MaidCafe Cloud workspaces and daemons.").Style(s.FontSize(12.5), s.TextColor(iui.Dim))
 				}
@@ -195,10 +222,41 @@ func (a *App) cloudSolarSummaryPanel() {
 }
 
 func (a *App) cloudSolarPushPanel() {
-	settingsPanel(iui.NotificationsIcon, "Push notifications", "Desktop delivery of Metoer notifications.", func() {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-			iui.Note(iui.ToneInfo, "Push registration is unavailable on this desktop build. Notifications still appear in the workspace bell menu.")
-			ui.Text("In-app notifications are fetched from Metoer while signed in.").Style(s.FontSize(12), s.TextColor(iui.Dim))
+	c := a.cloud
+	settingsPanel(iui.NotificationsIcon, "Push notifications", "Registration of this device with Metoer, and the subscriptions registered to your account.", func() {
+		ui.Dynamic(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				if !c.signedIn.Get() {
+					iui.Note(iui.ToneInfo, "Sign in with Solarpass to register for push notifications.")
+					return
+				}
+				if !c.pushAllowed() {
+					iui.Note(iui.ToneInfo, "Push notifications are unavailable for self-hosted MaidCafe clouds. Notifications still appear in the workspace bell menu.")
+				}
+				status := c.pushStatus.Get()
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Align(s.Center)).Children(func() {
+					iui.Chip(pushStatusLabel(status))
+					ui.Text("In-app notifications are always fetched from Metoer while signed in.").Style(s.FontSize(11.5), s.TextColor(iui.Faint), s.Grow(1), s.MinWidth(160))
+				})
+				if msg := c.pushError.Get(); msg != "" {
+					iui.Note(iui.ToneDanger, msg)
+				}
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Align(s.Center)).Children(func() {
+					if status == "registered" || status == "failed" || status == "waitingForToken" || status == "unknown" {
+						label := "Register for push notifications"
+						if status == "registered" || status == "failed" || status == "waitingForToken" {
+							label = "Retry push registration"
+						}
+						iui.Button(label, iui.ButtonOptions{
+							Kind: iui.KindNeutral, Disabled: c.pushBusy.Get(),
+							OnClick: func() { c.subscribePush(true) },
+						})
+					}
+					iui.Button("Push subscriptions", iui.ButtonOptions{
+						Kind: iui.KindQuiet, OnClick: c.openPushSubscriptions,
+					})
+				})
+			})
 		})
 	})
 }
@@ -230,6 +288,13 @@ func (a *App) cloudSolarTopicsPanel() {
 				return
 			}
 			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Align(s.Center)).Children(func() {
+					iui.Button("Per-daemon overrides & batch reset", iui.ButtonOptions{
+						Kind: iui.KindNeutral, Size: iui.SizeSmall,
+						OnClick: a.cloud.openNotificationScopes,
+					})
+					ui.Text("Workspace defaults; daemons can override each topic.").Style(s.FontSize(11.5), s.TextColor(iui.Faint), s.Grow(1), s.MinWidth(160))
+				})
 				if a.cloud.solarBusy.Get() {
 					ui.Text("Loading notification settings…").Style(s.FontSize(12), s.TextColor(iui.Dim))
 				}
@@ -238,7 +303,7 @@ func (a *App) cloudSolarTopicsPanel() {
 					iui.Button("Retry notification settings", iui.ButtonOptions{Kind: iui.KindQuiet, Size: iui.SizeSmall, OnClick: a.cloud.refreshNotificationSettings})
 				}
 				topics := a.cloud.topics.Get()
-				prefs := a.cloud.prefs.Get()
+				_ = a.cloud.prefs.Get()
 				if len(topics) == 0 && !a.cloud.solarBusy.Get() {
 					ui.Text("No notification topics available.").Style(s.FontSize(12), s.TextColor(iui.Faint))
 					return
@@ -249,13 +314,7 @@ func (a *App) cloudSolarTopicsPanel() {
 					if label == "" {
 						label = topic.Topic
 					}
-					current := 0
-					for _, p := range prefs {
-						if p.Topic == topic.Topic {
-							current = p.Preference
-							break
-						}
-					}
+					current, _ := a.cloud.preferenceForScope(topic.Topic, "")
 					row := ui.Row().Style(s.Of(
 						s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Align(s.Center), s.Wrap(true),
 						s.Radius(iui.RadiusControl), s.Background(iui.Base100),
@@ -331,6 +390,7 @@ func (a *App) cloudSyncStatus(cfg *cloud.CloudSyncConfig) {
 		if cfg.LastSyncedAt != nil {
 			last = relativeTime(*cfg.LastSyncedAt, a.now())
 		}
+		ui.Text(a.cloud.autoSyncStatusLabel()).Style(s.FontSize(11.5), s.TextColor(iui.Faint))
 		fingerprint := cfg.LastContentFingerprint
 		if fingerprint == "" {
 			fingerprint = "—"

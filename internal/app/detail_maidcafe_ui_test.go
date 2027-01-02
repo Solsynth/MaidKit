@@ -26,14 +26,15 @@ type maidcafeDaemonRequest struct {
 }
 
 type maidcafeFakeDaemon struct {
-	mu       sync.Mutex
-	requests []maidcafeDaemonRequest
-	logs     bool
-	status   bool
-	conts    []string
-	composes []string
-	metric   string
-	history  []map[string]any
+	mu            sync.Mutex
+	requests      []maidcafeDaemonRequest
+	logs          bool
+	status        bool
+	conts         []string
+	composes      []string
+	metric        string
+	history       []map[string]any
+	metricHistory []map[string]any
 }
 
 func (d *maidcafeFakeDaemon) record(r *http.Request) (maidcafeDaemonRequest, []byte) {
@@ -165,6 +166,17 @@ func newMaidcafeFakeDaemon(t *testing.T) (*maidcafeFakeDaemon, *httptest.Server)
 				map[string]any{"name": "logs", "path": "/srv/app/logs", "is_dir": true},
 				map[string]any{"name": "app.yml", "path": "/srv/app/app.yml", "size": 128, "modified": "2027-01-01T00:00:00Z"},
 			}})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/metrics/history":
+			fake.mu.Lock()
+			points := append([]map[string]any(nil), fake.metricHistory...)
+			fake.mu.Unlock()
+			writeJSON(map[string]any{"points": points})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/notifications/test":
+			if req.Auth != "Bearer ops-secret" || req.Sig == "" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/audit":
 			fake.mu.Lock()
 			entries := append([]map[string]any(nil), fake.history...)
@@ -352,6 +364,20 @@ func TestDetailMaidCafeTabSSHFallbacksAndInstall(t *testing.T) {
 	st := application.detailStateFor(srv.ID)
 	ms := maidcafeStateFor(st)
 	calls := &detailCalls{}
+	installedManaged := true
+	var targetMu sync.Mutex
+	var resolvedTarget string
+	oldFetchArtifact := fetchMaidCafeArtifact
+	fetchMaidCafeArtifact = func(ctx context.Context, apiBase, productID, channel, platform, architecture string) (*maidcafe.DistributionArtifact, error) {
+		targetMu.Lock()
+		resolvedTarget = platform + "/" + architecture
+		targetMu.Unlock()
+		return &maidcafe.DistributionArtifact{
+			DownloadURL: "https://dist.example/maidcafe-daemon.tar",
+			Version:     "v2.0.0",
+		}, nil
+	}
+	defer func() { fetchMaidCafeArtifact = oldFetchArtifact }()
 	baseConfig := `[daemon]
 id = "maidkit-1"
 listen = "127.0.0.1:8747"
@@ -370,7 +396,12 @@ managedComposes = []
 		case strings.Contains(cmd, "useradd --system --home /var/lib/maidcafe"):
 			return detailTestCapture("install ok", 0), nil
 		case strings.Contains(cmd, "systemctl is-active --quiet maidcafe-daemon"):
+			if !installedManaged {
+				return detailTestCapture("", 0), nil
+			}
 			return detailTestCapture("path:/usr/local/bin/maidcafe-daemon\nmanaged\nservice:maidcafe-daemon(active)\n", 0), nil
+		case strings.Contains(cmd, "MAIDKIT_OS=%s"):
+			return detailTestCapture("MAIDKIT_OS=Linux\nMAIDKIT_ARCH=x86_64\n", 0), nil
 		case strings.Contains(cmd, "managed_marker=/etc/maidcafe/maidkit-managed"):
 			return detailTestCapture("uninstall ok", 0), nil
 		case strings.Contains(cmd, "/usr/local/bin/maidcafe-daemon") && strings.Contains(cmd, "maidcafe-daemon.tar"):
@@ -395,6 +426,9 @@ managedComposes = []
 		t.Fatal(err)
 	}
 	waitFor(t, tt, func() bool { return tt.HasText("Installation & updates") }, "overview install card")
+	if tt.HasText("Artifact URL") {
+		t.Fatal("install card must not ask for an artifact URL")
+	}
 
 	// Connectivity with no endpoint configured reports skipped, not failed.
 	if err := tt.Click("Check connectivity"); err != nil {
@@ -415,29 +449,32 @@ managedComposes = []
 		t.Fatalf("detect signal = %+v", got)
 	}
 
-	// Explicit artifact URL avoids the distribution probe and runs the full
-	// privileged install script (or binary update when managed).
-	ms.artURL.Set("https://dist.example/maidcafe-daemon.tar")
-	tt.Frame()
+	// The artifact URL is preset from the distribution lookup and the managed
+	// installation is auto-detected, so Install / Update runs the binary update
+	// without any user input.
 	if err := tt.Click("Install / Update"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, tt, func() bool {
 		return tt.HasText("Update completed") && tt.HasText("update ok")
 	}, "update result")
-	updateCmd := ""
-	for _, cmd := range calls.snapshot() {
-		if strings.Contains(cmd, "useradd --system") {
-			updateCmd = cmd
-		}
+	targetMu.Lock()
+	target := resolvedTarget
+	targetMu.Unlock()
+	if target != "linux/amd64" {
+		t.Fatalf("artifact target = %q, want linux/amd64", target)
 	}
-	// While managed, the UI updates only the binary; clear detect to exercise
-	// the full install script path.
+	// Clearing detect and switching the host to an unmanaged state exercises
+	// the full install script path; the install still auto-detects first.
+	mu.Lock()
+	installedManaged = false
+	mu.Unlock()
 	ms.detect.Set(nil)
 	tt.Frame()
 	if err := tt.Click("Install / Update"); err != nil {
 		t.Fatal(err)
 	}
+	updateCmd := ""
 	waitFor(t, tt, func() bool {
 		return calls.countContaining("install -o root -g maidcafe -m 0660") >= 1 &&
 			calls.countContaining("systemctl enable maidcafe-daemon") >= 1 &&
@@ -453,6 +490,9 @@ managedComposes = []
 	}
 	if strings.Contains(updateCmd, "https://dist.example/maidcafe-daemon.tar") {
 		t.Fatalf("raw artifact URL leaked into command")
+	}
+	if got := ms.detect.Peek(); got == nil || got.Managed {
+		t.Fatalf("auto-detect signal = %+v, want unmanaged", got)
 	}
 
 	// Uninstall requires confirm and runs the guarded cleanup script.

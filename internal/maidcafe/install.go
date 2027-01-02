@@ -581,7 +581,9 @@ func ParseDistributionTarget(output string) (DistributionTarget, error) {
 }
 
 // FetchDistributionArtifact resolves the latest published MaidCafe bundle for
-// platform/architecture through the Distribution API.
+// platform/architecture through the Distribution API. An empty channel picks
+// the first published channel that carries a matching artifact, mirroring the
+// Flutter app's automatic preset so the user never has to supply a URL.
 func FetchDistributionArtifact(ctx context.Context, apiBase, productID, channel, platform, architecture string) (*DistributionArtifact, error) {
 	if strings.TrimSpace(apiBase) == "" {
 		apiBase = MaidCafeDistributionAPI
@@ -589,17 +591,75 @@ func FetchDistributionArtifact(ctx context.Context, apiBase, productID, channel,
 	if strings.TrimSpace(productID) == "" {
 		productID = MaidCafeProductID
 	}
-	svc := update.NewService(apiBase, productID, channel)
+	svc := update.NewService(apiBase, productID, "")
+	channels, err := svc.FetchChannels(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("MaidCafe channel lookup failed: %w", err)
+	}
+	if len(channels) == 0 {
+		return nil, fmt.Errorf("MaidCafe has no published distribution channels")
+	}
+	requested := strings.TrimSpace(channel)
+	selected := -1
+	if requested != "" {
+		for i, ch := range channels {
+			if ch.Name == requested || (ch.ID != "" && ch.ID == requested) {
+				selected = i
+				break
+			}
+		}
+		if selected < 0 {
+			names := make([]string, 0, len(channels))
+			for _, ch := range channels {
+				names = append(names, ch.Name)
+			}
+			return nil, fmt.Errorf("MaidCafe distribution channel %q is unavailable (available: %s)", requested, strings.Join(names, ", "))
+		}
+	}
+
+	if selected >= 0 {
+		return artifactFromChannel(ctx, apiBase, productID, channels[selected], platform, architecture)
+	}
+	for _, ch := range channels {
+		if ch.Latest != nil && ch.Latest.ArtifactFor(platform, architecture) != nil {
+			return artifactFromChannel(ctx, apiBase, productID, ch, platform, architecture)
+		}
+	}
+	// Channels without an inline latest release still resolve through the
+	// release listing endpoint.
+	for _, ch := range channels {
+		if ch.Latest != nil {
+			continue
+		}
+		art, err := artifactFromChannel(ctx, apiBase, productID, ch, platform, architecture)
+		if err == nil {
+			return art, nil
+		}
+	}
+	return nil, fmt.Errorf("MaidCafe is not available on %s %s yet (no distribution channel publishes a matching artifact)", platform, architecture)
+}
+
+func artifactFromChannel(ctx context.Context, apiBase, productID string, channel update.Channel, platform, architecture string) (*DistributionArtifact, error) {
+	if channel.Latest != nil {
+		if art := channel.Latest.ArtifactFor(platform, architecture); art != nil && strings.TrimSpace(art.DownloadURL) != "" {
+			version := strings.TrimSpace(channel.Latest.Version)
+			if version == "" {
+				version = strings.TrimSpace(channel.Latest.TagName)
+			}
+			return &DistributionArtifact{DownloadURL: art.DownloadURL, Version: version}, nil
+		}
+	}
+	svc := update.NewService(apiBase, productID, channel.Name)
 	rel, err := svc.FetchLatestRelease(ctx, platform, architecture)
 	if err != nil {
-		return nil, fmt.Errorf("MaidCafe release lookup failed: %w", err)
+		return nil, fmt.Errorf("MaidCafe release lookup failed on channel %q: %w", channel.Name, err)
 	}
 	if rel == nil {
-		return nil, fmt.Errorf("no MaidCafe release is published for %s/%s", platform, architecture)
+		return nil, fmt.Errorf("no MaidCafe release is published on channel %q for %s/%s", channel.Name, platform, architecture)
 	}
 	art := rel.ArtifactFor(platform, architecture)
 	if art == nil || strings.TrimSpace(art.DownloadURL) == "" {
-		return nil, fmt.Errorf("MaidCafe is not available on %s %s yet (no matching artifact)", platform, architecture)
+		return nil, fmt.Errorf("MaidCafe is not available on %s %s yet (no matching artifact on channel %q)", platform, architecture, channel.Name)
 	}
 	version := strings.TrimSpace(rel.Version)
 	if version == "" {

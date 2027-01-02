@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 
 	"maidkit/internal/cloud"
-	"maidkit/internal/maidcafe"
 	"maidkit/internal/settings"
 
 	"src.solsynth.dev/islandui/iuf/blueprints/iui"
@@ -41,6 +41,8 @@ type cloudState struct {
 	auth     *cloud.AuthClient
 	metoer   *cloud.MetoerClient
 	flywheel *cloud.FlywheelClient
+	// personalityAPI is the PersonalityCore base URL for billing/agents.
+	personalityAPI string
 
 	signedIn    *ui.Signal[bool]
 	user        *ui.Signal[cloud.User]
@@ -137,6 +139,66 @@ type cloudState struct {
 
 	pageTimer func()
 
+	// Background vault sync state (the Flutter vault gate's auto-sync).
+	autoSyncTimer    func()
+	autoSyncInFlight atomic.Bool
+	autoSyncAt       *ui.Signal[time.Time]
+	autoSyncResult   *ui.Signal[string]
+
+	// Vault file management dialogs and bindings.
+	vaultUI *vaultUIState
+
+	// Notification feed pagination/marking.
+	notifMarking *ui.Signal[bool]
+	notifTotal   *ui.Signal[int]
+
+	// Push notification registration and subscriptions.
+	pushStatus   *ui.Signal[string]
+	pushBusy     *ui.Signal[bool]
+	pushError    *ui.Signal[string]
+	pushSubs     *ui.Signal[[]cloud.PushSubscription]
+	pushListOpen *ui.Signal[bool]
+	pushListBusy *ui.Signal[bool]
+	pushListErr  *ui.Signal[string]
+	pushSubOpen  *ui.Signal[bool]
+	pushSubID    *ui.Signal[string]
+	pushSubLabel *ui.Signal[string]
+	pushSubBusy  *ui.Signal[bool]
+	pushProvider func(ctx context.Context) (token string, provider int, deviceName string, err error)
+	pushAllowFn  func() bool
+
+	// Notification preference dialogs: workspace default and per-daemon
+	// overrides, topics and batch reset.
+	prefScopeOpen   *ui.Signal[bool]
+	prefScopeDaemon *ui.Signal[string]
+	prefTopicsOpen  *ui.Signal[bool]
+	prefTopicOpen   *ui.Signal[bool]
+	prefTopic       *ui.Signal[string]
+	prefTopicLabel  *ui.Signal[string]
+	prefCurrent     *ui.Signal[int]
+	prefBatchOpen   *ui.Signal[bool]
+	prefBusy        *ui.Signal[bool]
+	prefDaemon      *ui.Signal[string] // active scope for prefTopics/prefBatch
+	daemonPrefs     *ui.Signal[[]cloud.NotificationPreference]
+
+	// Solar billing, account details and personality agents.
+	billing           *ui.Signal[*billingPolicy]
+	billingBusy       *ui.Signal[bool]
+	billingError      *ui.Signal[string]
+	billingSettleBusy *ui.Signal[bool]
+	accountDialogOpen *ui.Signal[bool]
+
+	// Cloud daemon detail metric history and action dialogs.
+	metricHistory *ui.Signal[map[string][]cloud.Metric]
+	showHistory   *ui.Signal[map[string]bool]
+	actionDialog  *ui.Signal[*cloudActionDialogState]
+	notifyDialog  *ui.Signal[bool]
+	notifyDaemon  *ui.Signal[string]
+	notifyTitle   *ui.Signal[string]
+	notifyBody    *ui.Signal[string]
+	notifyErr     *ui.Signal[string]
+	notifyBusy    *ui.Signal[bool]
+
 	enabledSigs map[string]*ui.Signal[bool]
 	relaySigs   map[string]*ui.Signal[bool]
 }
@@ -156,12 +218,21 @@ func newCloudState(a *App, opts Options) *cloudState {
 	}
 	metoer := cloud.NewMetoerClient(metoerAPI, auth)
 	flywheel := cloud.NewFlywheelClient(auth)
+	personalityAPI := strings.TrimRight(strings.TrimSpace(opts.PersonalityAPI), "/")
+	if personalityAPI == "" {
+		if base := strings.TrimRight(strings.TrimSpace(opts.SolarpassAPI), "/"); base != "" {
+			personalityAPI = base + "/personality"
+		} else {
+			personalityAPI = defaultPersonalityBaseURL
+		}
+	}
 	st := &cloudState{
-		app:      a,
-		secrets:  secrets,
-		auth:     auth,
-		metoer:   metoer,
-		flywheel: flywheel,
+		app:            a,
+		secrets:        secrets,
+		auth:           auth,
+		metoer:         metoer,
+		flywheel:       flywheel,
+		personalityAPI: personalityAPI,
 
 		signedIn:    ui.NewSignal(false),
 		user:        ui.NewSignal(cloud.User{}),
@@ -248,9 +319,57 @@ func newCloudState(a *App, opts Options) *cloudState {
 		syncBlobNew:       ui.NewSignal(false),
 		syncConflict:      ui.NewSignal(false),
 
+		autoSyncAt:     ui.NewSignal(time.Time{}),
+		autoSyncResult: ui.NewSignal(""),
+
+		notifMarking: ui.NewSignal(false),
+		notifTotal:   ui.NewSignal(0),
+
+		pushStatus:   ui.NewSignal("unknown"),
+		pushBusy:     ui.NewSignal(false),
+		pushError:    ui.NewSignal(""),
+		pushSubs:     ui.NewSignalFunc[[]cloud.PushSubscription](nil, nil),
+		pushListOpen: ui.NewSignal(false),
+		pushListBusy: ui.NewSignal(false),
+		pushListErr:  ui.NewSignal(""),
+		pushSubOpen:  ui.NewSignal(false),
+		pushSubID:    ui.NewSignal(""),
+		pushSubLabel: ui.NewSignal(""),
+		pushSubBusy:  ui.NewSignal(false),
+
+		prefScopeOpen:   ui.NewSignal(false),
+		prefScopeDaemon: ui.NewSignal(""),
+		prefTopicsOpen:  ui.NewSignal(false),
+		prefTopicOpen:   ui.NewSignal(false),
+		prefTopic:       ui.NewSignal(""),
+		prefTopicLabel:  ui.NewSignal(""),
+		prefCurrent:     ui.NewSignal(0),
+		prefBatchOpen:   ui.NewSignal(false),
+		prefBusy:        ui.NewSignal(false),
+		prefDaemon:      ui.NewSignal(""),
+		daemonPrefs:     ui.NewSignalFunc[[]cloud.NotificationPreference](nil, nil),
+
+		billing:           ui.NewSignal[*billingPolicy](nil),
+		billingBusy:       ui.NewSignal(false),
+		billingError:      ui.NewSignal(""),
+		billingSettleBusy: ui.NewSignal(false),
+		accountDialogOpen: ui.NewSignal(false),
+
+		metricHistory: ui.NewSignalFunc[map[string][]cloud.Metric](nil, nil),
+		showHistory:   ui.NewSignalFunc[map[string]bool](nil, nil),
+		actionDialog:  ui.NewSignal[*cloudActionDialogState](nil),
+		notifyDialog:  ui.NewSignal(false),
+		notifyDaemon:  ui.NewSignal(""),
+		notifyTitle:   ui.NewSignal(""),
+		notifyBody:    ui.NewSignal(""),
+		notifyErr:     ui.NewSignal(""),
+		notifyBusy:    ui.NewSignal(false),
+
 		enabledSigs: map[string]*ui.Signal[bool]{},
 		relaySigs:   map[string]*ui.Signal[bool]{},
 	}
+	st.vaultUI = newVaultUIState(a)
+	st.pushProvider = defaultPushProvider
 	_ = auth.LoadSession()
 	st.signedIn.Set(auth.SignedIn())
 	return st
@@ -260,6 +379,7 @@ func newCloudState(a *App, opts Options) *cloudState {
 
 func (c *cloudState) onUnlock() {
 	_ = c.auth.LoadSession()
+	c.startAutoSync()
 	if !c.auth.SignedIn() {
 		c.signedIn.Set(false)
 		c.clearVolatile()
@@ -269,6 +389,9 @@ func (c *cloudState) onUnlock() {
 	c.loadSyncConfig()
 	c.refreshAccount()
 	c.refreshNotificationsCount()
+	c.app.ensurePersonalityProvider()
+	c.refreshBilling()
+	c.subscribePush(false)
 }
 
 func (c *cloudState) onLock() {
@@ -277,6 +400,7 @@ func (c *cloudState) onLock() {
 		c.deviceCancel = nil
 	}
 	c.stopPageTimer()
+	c.stopAutoSyncTimer()
 	c.clearVolatile()
 	c.signedIn.Set(false)
 }
@@ -335,6 +459,38 @@ func (c *cloudState) clearVolatile() {
 	c.healthError.Set("")
 	c.enabledSigs = map[string]*ui.Signal[bool]{}
 	c.relaySigs = map[string]*ui.Signal[bool]{}
+
+	c.notifMarking.Set(false)
+	c.notifTotal.Set(0)
+	c.pushStatus.Set("unknown")
+	c.pushBusy.Set(false)
+	c.pushError.Set("")
+	c.pushSubs.Set(nil)
+	c.pushListOpen.Set(false)
+	c.pushSubListClose()
+	c.prefScopeOpen.Set(false)
+	c.prefTopicsOpen.Set(false)
+	c.prefTopicOpen.Set(false)
+	c.prefBatchOpen.Set(false)
+	c.pushSubOpen.Set(false)
+	c.pushListErr.Set("")
+	c.pushSubBusy.Set(false)
+	c.prefBusy.Set(false)
+	c.prefDaemon.Set("")
+	c.daemonPrefs.Set(nil)
+	c.billing.Set(nil)
+	c.billingBusy.Set(false)
+	c.billingError.Set("")
+	c.billingSettleBusy.Set(false)
+	c.accountDialogOpen.Set(false)
+	c.metricHistory.Set(nil)
+	c.showHistory.Set(nil)
+	c.actionDialog.Set(nil)
+	c.notifyDialog.Set(false)
+	c.notifyBusy.Set(false)
+	c.notifyErr.Set("")
+	c.autoSyncAt.Set(time.Time{})
+	c.autoSyncResult.Set("")
 }
 
 func (c *cloudState) stopPageTimer() {
@@ -480,10 +636,12 @@ func (c *cloudState) refreshCloudData() {
 		daemons, daemonErr := client.ListDaemons(ctx, ws)
 		creds, credErr := client.ListCredentials(ctx)
 		metrics := map[string]cloud.Metric{}
+		history := map[string][]cloud.Metric{}
 		health := map[string]cloud.HealthReport{}
 		for _, d := range daemons {
-			if list, err := client.Metrics(ctx, d.ID, 1, ""); err == nil && len(list) > 0 {
+			if list, err := client.Metrics(ctx, d.ID, 40, ""); err == nil && len(list) > 0 {
 				metrics[d.ID] = list[0]
+				history[d.ID] = list
 			}
 			if report, err := client.DaemonHealth(ctx, d.ID); err == nil {
 				health[d.ID] = report
@@ -501,6 +659,7 @@ func (c *cloudState) refreshCloudData() {
 				c.credentials.Set(creds)
 			}
 			c.metrics.Set(metrics)
+			c.metricHistory.Set(history)
 			c.health.Set(health)
 			switch {
 			case daemonErr != nil:
@@ -548,7 +707,7 @@ func (c *cloudState) loadNotifications() {
 	go func() {
 		ctx, cancel := c.context()
 		defer cancel()
-		list, _, err := c.metoer.ListNotifications(ctx, 50, 0, false)
+		list, total, err := c.metoer.ListNotifications(ctx, 50, 0, false)
 		count, countErr := c.metoer.UnreadCount(ctx)
 		c.app.post(func() {
 			c.notifBusy.Set(false)
@@ -557,6 +716,7 @@ func (c *cloudState) loadNotifications() {
 				return
 			}
 			c.notifications.Set(list)
+			c.notifTotal.Set(total)
 			if countErr == nil {
 				c.unread.Set(count)
 			}
@@ -565,24 +725,30 @@ func (c *cloudState) loadNotifications() {
 }
 
 func (c *cloudState) markAllNotificationsRead() {
-	if !c.auth.SignedIn() {
+	if !c.auth.SignedIn() || c.notifMarking.Peek() {
 		return
 	}
+	c.notifMarking.Set(true)
 	go func() {
 		ctx, cancel := c.context()
 		defer cancel()
 		if err := c.metoer.MarkAllRead(ctx); err != nil {
-			c.app.post(func() { c.notifError.Set(err.Error()) })
+			c.app.post(func() {
+				c.notifMarking.Set(false)
+				c.notifError.Set(err.Error())
+			})
 			return
 		}
-		list, _, err := c.metoer.ListNotifications(ctx, 50, 0, false)
+		list, total, err := c.metoer.ListNotifications(ctx, 50, 0, false)
 		count, countErr := c.metoer.UnreadCount(ctx)
 		c.app.post(func() {
+			c.notifMarking.Set(false)
 			if err != nil {
 				c.notifError.Set(err.Error())
 				return
 			}
 			c.notifications.Set(list)
+			c.notifTotal.Set(total)
 			if countErr == nil {
 				c.unread.Set(count)
 			} else {
@@ -737,6 +903,7 @@ func (c *cloudState) finishSignIn() {
 	c.app.notify(iui.ToneSuccess, "Signed in to Solar Network")
 	c.refreshAccount()
 	c.refreshNotificationsCount()
+	c.app.ensurePersonalityProvider()
 }
 
 // closeSignInDialog hides the dialog while leaving an in-flight device flow
@@ -1077,48 +1244,8 @@ func (c *cloudState) loadDaemonDetail() {
 	}()
 }
 
-func (c *cloudState) confirmRunAction(daemonID, name string) {
-	c.app.openConfirm("Run action \""+name+"\"?", "The cloud relays this action to the daemon. The request is signed with the daemon's stored cloud secret when one is available.", "Run action", iui.ToneNeutral, func() {
-		c.app.confirmOpen.Set(false)
-		c.runAction(daemonID, name)
-	})
-}
-
-func (c *cloudState) runAction(daemonID, name string) {
-	c.actionBusy.Set(name)
-	c.actionResult.Set(nil)
-	c.actionError.Set("")
-	go func() {
-		ctx, cancel := context.WithTimeout(c.app.ctx, 60*time.Second)
-		defer cancel()
-		client, err := c.app.cloudClient(ctx)
-		if err != nil {
-			c.app.post(func() {
-				c.actionBusy.Set("")
-				c.actionError.Set(err.Error())
-			})
-			return
-		}
-		body := []byte("{}")
-		signature := ""
-		if secret := strings.TrimSpace(c.daemonSecret(daemonID)); secret != "" {
-			signature = maidcafe.Signature(secret, body)
-		}
-		requestID, err := client.InvokeWebhook(ctx, daemonID, name, body, signature)
-		var result cloud.WebhookResult
-		if err == nil {
-			result, err = client.WaitWebhook(ctx, daemonID, requestID, 2*time.Second)
-		}
-		c.app.post(func() {
-			c.actionBusy.Set("")
-			if err != nil {
-				c.actionError.Set(err.Error())
-				return
-			}
-			c.actionResult.Set(&result)
-		})
-	}()
-}
+// confirmRunAction and runAction live in cloud_actions.go, alongside the
+// native operation parameter dialog they share.
 
 // --- credentials ---
 
@@ -1274,16 +1401,51 @@ func (c *cloudState) refreshNotificationSettings() {
 	}()
 }
 
+// preferenceFor returns the workspace default preference for topic. It is
+// kept for callers that only need the workspace scope; per-daemon overrides
+// use preferenceForScope.
 func (c *cloudState) preferenceFor(topic string) int {
+	pref, _ := c.preferenceForScope(topic, "")
+	return pref
+}
+
+// preferenceForScope returns the stored preference for topic in daemonID's
+// scope. An empty daemonID is the workspace default; ok reports whether an
+// explicit preference exists (false means inherit/normal).
+func (c *cloudState) preferenceForScope(topic, daemonID string) (int, bool) {
 	for _, p := range c.prefs.Peek() {
-		if p.Topic == topic {
-			return p.Preference
+		if p.Topic == topic && p.DaemonID == daemonID {
+			return p.Preference, true
 		}
+	}
+	return 0, false
+}
+
+// effectivePreference resolves a daemon override against the workspace
+// default, matching the Flutter scope sheet's inheritance rules.
+func (c *cloudState) effectivePreference(topic, daemonID string) int {
+	if daemonID != "" {
+		if pref, ok := c.preferenceForScope(topic, daemonID); ok {
+			return pref
+		}
+	}
+	if pref, ok := c.preferenceForScope(topic, ""); ok {
+		return pref
 	}
 	return 0
 }
 
+// setTopicPreference sets a workspace-default topic preference.
 func (c *cloudState) setTopicPreference(topic string, pref int) {
+	c.setScopedPreference("", topic, pref)
+}
+
+// resetTopicPreference clears a workspace-default topic preference.
+func (c *cloudState) resetTopicPreference(topic string) {
+	c.resetScopedPreference("", topic)
+}
+
+func (c *cloudState) setScopedPreference(daemonID, topic string, pref int) {
 	if !c.auth.SignedIn() {
 		return
 	}
@@ -1293,7 +1455,7 @@ func (c *cloudState) setTopicPreference(topic string, pref int) {
 		defer cancel()
 		client, err := c.app.cloudClient(ctx)
 		if err == nil {
-			err = client.SetNotificationPreference(ctx, ws, "", topic, pref)
+			err = client.SetNotificationPreference(ctx, ws, daemonID, topic, pref)
 		}
 		c.app.post(func() {
 			if err != nil {
@@ -1301,13 +1463,17 @@ func (c *cloudState) setTopicPreference(topic string, pref int) {
 				c.app.notify(iui.ToneDanger, err.Error())
 				return
 			}
-			c.app.notify(iui.ToneSuccess, "Updated notification preference for "+topic)
+			if daemonID == "" {
+				c.app.notify(iui.ToneSuccess, "Updated notification preference for "+topic)
+			} else {
+				c.app.notify(iui.ToneSuccess, "Updated daemon notification override for "+topic)
+			}
 			c.refreshNotificationSettings()
 		})
 	}()
 }
 
-func (c *cloudState) resetTopicPreference(topic string) {
+func (c *cloudState) resetScopedPreference(daemonID, topic string) {
 	if !c.auth.SignedIn() {
 		return
 	}
@@ -1317,7 +1483,7 @@ func (c *cloudState) resetTopicPreference(topic string) {
 		defer cancel()
 		client, err := c.app.cloudClient(ctx)
 		if err == nil {
-			err = client.ResetNotificationPreference(ctx, ws, "", topic)
+			err = client.ResetNotificationPreference(ctx, ws, daemonID, topic)
 		}
 		c.app.post(func() {
 			if err != nil {
@@ -1325,7 +1491,62 @@ func (c *cloudState) resetTopicPreference(topic string) {
 				c.app.notify(iui.ToneDanger, err.Error())
 				return
 			}
-			c.app.notify(iui.ToneSuccess, "Reset notification preference for "+topic)
+			if daemonID == "" {
+				c.app.notify(iui.ToneSuccess, "Reset notification preference for "+topic)
+			} else {
+				c.app.notify(iui.ToneSuccess, "Reset daemon override for "+topic)
+			}
+			c.refreshNotificationSettings()
+		})
+	}()
+}
+
+// setAllDaemonPreferences sets every topic's override for one daemon.
+func (c *cloudState) setAllDaemonPreferences(daemonID string, pref int) {
+	if !c.auth.SignedIn() || daemonID == "" {
+		return
+	}
+	ws := c.workspaceID.Peek()
+	go func() {
+		ctx, cancel := c.context()
+		defer cancel()
+		client, err := c.app.cloudClient(ctx)
+		if err == nil {
+			err = client.SetAllDaemonNotificationPreferences(ctx, ws, daemonID, pref)
+		}
+		c.app.post(func() {
+			if err != nil {
+				c.solarError.Set(err.Error())
+				c.app.notify(iui.ToneDanger, err.Error())
+				return
+			}
+			c.app.notify(iui.ToneSuccess, "Applied "+preferenceLabel(pref)+" to every topic")
+			c.refreshNotificationSettings()
+		})
+	}()
+}
+
+// resetAllDaemonPreferences clears every override for one daemon, so it
+// falls back to the workspace defaults.
+func (c *cloudState) resetAllDaemonPreferences(daemonID string) {
+	if !c.auth.SignedIn() || daemonID == "" {
+		return
+	}
+	ws := c.workspaceID.Peek()
+	go func() {
+		ctx, cancel := c.context()
+		defer cancel()
+		client, err := c.app.cloudClient(ctx)
+		if err == nil {
+			err = client.ResetAllDaemonNotificationPreferences(ctx, ws, daemonID)
+		}
+		c.app.post(func() {
+			if err != nil {
+				c.solarError.Set(err.Error())
+				c.app.notify(iui.ToneDanger, err.Error())
+				return
+			}
+			c.app.notify(iui.ToneSuccess, "Reset every daemon override")
 			c.refreshNotificationSettings()
 		})
 	}()
@@ -1355,6 +1576,9 @@ func (c *cloudState) loadSyncConfig() {
 		c.syncBlobNew.Set(false)
 	}
 	c.syncBlobs.Set(nil)
+	if c.vaultUI != nil {
+		c.vaultUI.loadVaultBindings()
+	}
 }
 
 func (c *cloudState) loadSyncBlobs() {
