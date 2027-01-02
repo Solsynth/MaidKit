@@ -1,3 +1,0 @@
-#include? "Pods/Target Support Files/Pods-MaidKit/Pods-MaidKit.release.xcconfig"
-#include "Generated.xcconfig"
-SWIFT_ENABLE_EXPLICIT_MODULES = NO
