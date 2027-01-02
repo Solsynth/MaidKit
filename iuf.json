@@ -2,6 +2,7 @@
   "icon": "assets/icons/icon.png",
   "name": "MaidKit",
   "identifier": "dev.solsynth.maid",
+  "urlSchemes": ["maidkit"],
   "out": "build-native",
   "version": "5.0.0",
   "copyright": "© 2027 Solsynth",

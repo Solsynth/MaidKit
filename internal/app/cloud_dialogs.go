@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 
+	"maidkit/assets"
 	"maidkit/internal/cloud"
 
 	"src.solsynth.dev/islandui/iuf/blueprints/iui"
@@ -31,69 +32,94 @@ func (a *App) cloudDialogs() {
 	a.cloudSyncConflictDialog()
 }
 
+// cloudSignInDialog is the Solarpass gate card: the app's own icon and name,
+// one plain explanation of what signing in connects, then a single full-width
+// action. The browser step runs in the system authentication sheet through
+// IUF's oauth module; failures land inline above the button.
 func (a *App) cloudSignInDialog() {
 	c := a.cloud
-	appDialog(c.signInOpen, iui.DialogOptions{
-		Title: "Sign in to Solar Network", MaxWidth: 520,
-		OnClose: c.closeSignInDialog,
-	}, func() {
-		ui.Dynamic(func() {
-			state := c.deviceState.Get()
-			ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-				switch state {
-				case "starting":
-					ui.Text("Requesting a device code from Solarpass…").Style(s.FontSize(13), s.TextColor(iui.Dim))
-					ui.Row().Style(s.Justify(s.End)).Children(func() {
-						iui.Button("Cancel", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: c.cancelSignIn})
+	p := a.colors
+	ui.DialogBase(c.signInOpen, func(backdrop, panel ui.Element) {
+		backdrop.Style(
+			s.Background(s.RGBA(0, 0, 0, 0.55)),
+			s.Padding(24), s.Align(s.Center), s.Justify(s.Center),
+		)
+		panel.Style(s.Of(
+			s.Direction(s.Vertical), s.Width(s.Fill), s.MaxWidth(420),
+			s.Radius(radiusXl), s.Background(p.ContainerLow), s.TextColor(p.OnSurface),
+			s.Font(uiFontSans), s.Padding(32, 32, 28, 32),
+			s.BorderWidth(0),
+			s.Shadow(s.BoxShadow{Y: 30, Blur: 80, Spread: -40, Color: s.RGBA(0, 0, 0, 0.70)}),
+			pageMotion, s.Enter(s.Opacity(0), s.Y(8), s.Scale(0.97)), s.Exit(s.Opacity(0), s.Y(6), s.Scale(0.98)),
+		)).Label("Sign in to Solar Network")
+		panel.Children(func() {
+			ui.Dynamic(func() {
+				busy := c.signInBusy.Get()
+				errMsg := c.signInError.Get()
+				ui.Column().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(16))).Children(func() {
+					if img := assets.AppIcon(); img != nil {
+						ui.Image(func() ui.ImageSource { return img }).Fit(ui.Cover).Style(s.Of(
+							s.Width(96), s.Height(96), s.Radius(22), s.Overflow(s.Clip),
+						))
+					}
+					ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(10), s.Align(s.Center))).Children(func() {
+						ui.Text("MaidKit").Style(s.Of(
+							s.Font(uiFontSans), s.FontSize(28), s.FontWeight(s.Bold),
+							s.LetterSpacing(-0.5), s.TextColor(p.OnSurface), s.TextAlign(s.Center),
+						))
+						ui.Text("Sign in with Solarpass to connect MaidCafe Cloud, notifications and vault sync.").Style(s.Of(
+							s.Font(uiFontSans), s.FontSize(14), s.LineHeight(1.5),
+							s.TextColor(p.OnSurfaceVariant), s.TextAlign(s.Center),
+						))
+						ui.Text("Your SSH vault stays on this device.").Style(s.Of(
+							s.Font(uiFontSans), s.FontSize(12.5), s.LineHeight(1.4),
+							s.TextColor(p.OnSurfaceVariant), s.TextAlign(s.Center), s.Opacity(0.78),
+						))
 					})
-				case "pending":
-					userCode := c.deviceUserCode.Get()
-					verifyURI := c.deviceVerifyURI.Get()
-					completeURI := c.deviceVerifyComplete.Get()
-					ui.Text("Open the verification page and enter this code:").Style(s.FontSize(13), s.TextColor(iui.Dim))
-					ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Wrap(true)).Children(func() {
-						ui.Text(userCode).Style(s.FontSize(24), s.FontWeight(s.Bold), s.TextColor(iui.BaseContent))
-						iui.CopyButton(userCode, iui.CopyOptions{Label: "Copy code"})
-					})
-					if verifyURI != "" {
-						ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
-							ui.Text(verifyURI).Style(iui.MonoStyle, s.FontSize(12), s.TextColor(iui.BaseContent))
-							iui.CopyButton(verifyURI, iui.CopyOptions{Label: "Copy verification URI"})
+					if errMsg != "" {
+						ui.Row().Style(s.Of(
+							s.Width(s.Fill), s.Background(p.ErrorContainer), s.Radius(radiusLg),
+							s.Padding(12, 14), s.Gap(10), s.Align(s.Center),
+						)).Children(func() {
+							iui.ErrorIcon.Element(20).Style(s.TextColor(p.OnErrorContainer), s.NoShrink(true))
+							ui.Text(errMsg).Style(s.Of(
+								s.Font(uiFontSans), s.FontSize(12.5), s.LineHeight(1.45),
+								s.TextColor(p.OnErrorContainer), s.Grow(1),
+							))
 						})
 					}
-					if completeURI != "" && completeURI != verifyURI {
-						ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
-							ui.Text(completeURI).Style(iui.MonoStyle, s.FontSize(11), s.TextColor(iui.Faint))
-							iui.CopyButton(completeURI, iui.CopyOptions{Label: "Copy complete URL"})
-						})
+					label := "Continue with Solar Network"
+					if busy {
+						label = "Signing in…"
 					}
-					ui.Row().Style(s.Gap(8), s.Wrap(true), s.Align(s.Center)).Children(func() {
-						target := completeURI
-						if target == "" {
-							target = verifyURI
-						}
-						iui.PillButton("Open verification page", iui.ExternalIcon, iui.ButtonOptions{
-							Kind: iui.KindPrimary,
-							OnClick: func() {
-								a.openExternalURL(target)
-							},
-						})
-						iui.Button("Cancel sign-in", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: c.cancelSignIn})
+					btn := ui.ButtonBase().Label(label).Disabled(busy)
+					base := s.Of(
+						s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.Gap(8),
+						s.Width(s.Fill), s.Height(48), s.Radius(radiusPill),
+						s.Background(p.Primary), s.TextColor(p.OnPrimary),
+					)
+					if busy {
+						btn.Style(s.Of(base, s.Disabled(s.Opacity(0.55))))
+					} else {
+						btn.Style(s.Of(base,
+							s.Hover(s.Background(p.Primary.Alpha(0.90))),
+							s.Pressed(s.Background(p.Primary.Alpha(0.80))),
+						))
+						btn.OnClick(c.startSignIn)
+					}
+					btn.Children(func() {
+						iui.LoginIcon.Element(18).Style(s.TextColor(p.OnPrimary), s.NoShrink(true))
+						ui.Text(label).Style(
+							s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Semibold),
+							s.TextColor(p.OnPrimary), s.NoWrap(true),
+						)
 					})
-					ui.Text("Waiting for approval in the browser…").Style(s.FontSize(11.5), s.TextColor(iui.Faint))
-				case "failed":
-					iui.Note(iui.ToneDanger, c.deviceError.Get())
-					ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
-						iui.Button("Cancel", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: c.cancelSignIn})
-						iui.ButtonPrimary("Try again", iui.ButtonOptions{OnClick: c.startDeviceFlow})
-					})
-				default:
-					ui.Text("Sign in with your Solarpass account to connect MaidCafe Cloud and notifications.").Style(s.FontSize(13), s.TextColor(iui.Dim))
-					ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
-						iui.Button("Cancel", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: c.cancelSignIn})
-						iui.ButtonPrimary("Start sign-in", iui.ButtonOptions{OnClick: c.startDeviceFlow})
-					})
-				}
+					quiet := "Not now"
+					if busy {
+						quiet = "Cancel sign-in"
+					}
+					iui.Button(quiet, iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: c.cancelSignIn})
+				})
 			})
 		})
 	})
@@ -127,7 +153,7 @@ func (a *App) cloudRegisterDaemonDialog() {
 					}, iui.SelectOptions{Label: "Workspace"})
 					sel.Style(s.Width(s.Fill))
 				} else {
-					iui.TextField(c.registerWorkspaceID, iui.FieldOptions{Label: "Workspace ID"}).Style(s.Width(s.Fill))
+					ui.Text("No workspaces available.").Style(s.FontSize(12), s.TextColor(iui.Faint))
 				}
 			})
 			iui.TextField(c.registerName, iui.FieldOptions{Label: "Daemon name", Placeholder: "prod-web"}).Style(s.Width(s.Fill))
@@ -228,7 +254,7 @@ func (a *App) cloudSecretDialog() {
 				if snippet != "" {
 					box := ui.Column().Style(s.Of(
 						s.Width(s.Fill), s.Padding(10, 12),
-						s.Radius(iui.RadiusControl), s.Background(iui.Base100),
+						s.Radius(radiusMd), s.Background(iui.Base100),
 					))
 					box.Children(func() {
 						ui.Text(snippet).Style(s.Of(

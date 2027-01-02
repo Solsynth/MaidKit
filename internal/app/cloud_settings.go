@@ -47,7 +47,7 @@ func (a *App) cloudSolarAccountPanel() {
 			user := a.cloud.user.Get()
 			row := ui.Row().Style(s.Of(
 				s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Wrap(true),
-				s.Padding(10, 12), s.Radius(iui.RadiusControl), s.Background(p.ContainerLowest),
+				s.Padding(10, 12), s.Radius(radiusMd), s.Background(p.ContainerLowest),
 			))
 			row.Children(func() {
 				iui.UserAvatar(user.Name, nil, iui.AvatarOptions{Size: iui.AvatarLg})
@@ -101,18 +101,6 @@ func (a *App) applyCloudURLSetting(raw string) bool {
 	return true
 }
 
-// applyCloudWorkspaceSetting validates and persists the default workspace ID.
-func (a *App) applyCloudWorkspaceSetting(raw string) bool {
-	raw = strings.TrimSpace(raw)
-	if strings.ContainsAny(raw, " \t\r\n") {
-		a.cloud.workspaceErr.Set("Workspace ID cannot contain spaces.")
-		return false
-	}
-	a.cloud.workspaceErr.Set("")
-	a.setStringSetting(settings.KeyMaidCafeWorkspaceID, raw)
-	return true
-}
-
 func (a *App) cloudURLSettingRow() func() {
 	return func() {
 		settingRow("MaidCafe cloud URL", "Absolute HTTPS URL of the cloud service (HTTPS required except loopback).", func() {
@@ -144,28 +132,52 @@ func (a *App) cloudURLSettingRow() func() {
 	}
 }
 
+// cloudWorkspaceSettingRow picks the account's cloud workspace from the list
+// fetched over the Solar Network Valve API.
 func (a *App) cloudWorkspaceSettingRow() func() {
 	return func() {
-		settingRow("Workspace ID", "Cloud workspace this vault belongs to (optional).", func() {
-			sig := a.stringSignal(settings.KeyMaidCafeWorkspaceID)
-			field := iui.TextField(sig, iui.FieldOptions{
-				Placeholder: "Optional",
-				Size:        iui.FieldXSmall,
-			})
-			field.Input.Label("Workspace ID")
-			apply := func() {
-				raw := strings.TrimSpace(sig.Peek())
-				if a.applyCloudWorkspaceSetting(raw) && raw != strings.TrimSpace(a.prefs.StringValue(settings.KeyMaidCafeWorkspaceID)) {
-					sig.Set(strings.TrimSpace(a.prefs.StringValue(settings.KeyMaidCafeWorkspaceID)))
-				}
-			}
-			field.Input.OnChange(apply)
-			field.Input.OnSubmit(apply)
-			field.Style(s.Width(240))
+		settingRow("Cloud workspace", "Workspace this account uses for MaidCafe, notifications and cloud sync.", func() {
 			ui.Dynamic(func() {
-				if msg := a.cloud.workspaceErr.Get(); msg != "" {
-					ui.Text(msg).Style(s.FontSize(11), s.TextColor(iui.Error))
+				c := a.cloud
+				if !c.signedIn.Get() {
+					iui.Button("Sign in", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: c.openSignIn})
+					return
 				}
+				workspaces := c.workspaces.Get()
+				if len(workspaces) == 0 {
+					if msg := c.errorMsg.Get(); msg != "" {
+						ui.Text(msg).Style(s.FontSize(11), s.TextColor(iui.Error))
+					} else {
+						ui.Text("Loading workspaces…").Style(s.FontSize(12), s.TextColor(iui.Dim))
+					}
+					iui.IconButton("Refresh workspaces", iui.RefreshIcon, iui.ButtonOptions{
+						Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+						OnClick: c.refreshAccount,
+					})
+					return
+				}
+				ids := make([]string, 0, len(workspaces))
+				names := make(map[string]string, len(workspaces))
+				for _, ws := range workspaces {
+					ids = append(ids, ws.ID)
+					label := ws.Name
+					if label == "" {
+						label = ws.Slug
+					}
+					names[ws.ID] = label
+				}
+				settingSelect(c.workspaceID, ids, func(id string) string {
+					if name, ok := names[id]; ok {
+						return name
+					}
+					return id
+				}, "Workspace", 220, func() {
+					c.workspaceChanged()
+				})
+				iui.IconButton("Refresh workspaces", iui.RefreshIcon, iui.ButtonOptions{
+					Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+					OnClick: c.refreshAccount,
+				})
 			})
 		})
 	}
@@ -317,7 +329,7 @@ func (a *App) cloudSolarTopicsPanel() {
 					current, _ := a.cloud.preferenceForScope(topic.Topic, "")
 					row := ui.Row().Style(s.Of(
 						s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Align(s.Center), s.Wrap(true),
-						s.Radius(iui.RadiusControl), s.Background(iui.Base100),
+						s.Radius(radiusMd), s.Background(iui.Base100),
 					))
 					row.Children(func() {
 						ui.Column().Style(s.Grow(1), s.MinWidth(140), s.Gap(2)).Children(func() {
@@ -376,7 +388,7 @@ func (a *App) cloudSyncCard() {
 func (a *App) cloudSyncStatus(cfg *cloud.CloudSyncConfig) {
 	row := ui.Column().Style(s.Of(
 		s.Width(s.Fill), s.Padding(12, 14), s.Gap(6),
-		s.Radius(iui.RadiusCard), s.Background(iui.Base100),
+		s.Radius(radiusMd), s.Background(iui.Base100),
 	))
 	row.Children(func() {
 		workspace := cfg.WorkspaceName
@@ -435,7 +447,7 @@ func (a *App) cloudSyncBindForm() {
 			}, iui.SelectOptions{Label: "Workspace"})
 			sel.Style(s.Width(s.Fill))
 		} else {
-			iui.TextField(a.cloud.syncBindWorkspace, iui.FieldOptions{Label: "Workspace ID"}).Style(s.Width(s.Fill))
+			ui.Text("No workspaces available.").Style(s.FontSize(12), s.TextColor(iui.Faint))
 		}
 	})
 	ui.Dynamic(func() {

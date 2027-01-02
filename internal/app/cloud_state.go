@@ -14,6 +14,7 @@ import (
 	"maidkit/internal/settings"
 
 	"src.solsynth.dev/islandui/iuf/blueprints/iui"
+	"src.solsynth.dev/islandui/iuf/oauth"
 	iufsecrets "src.solsynth.dev/islandui/iuf/secrets"
 	"src.solsynth.dev/islandui/iuf/ui"
 )
@@ -78,14 +79,12 @@ type cloudState struct {
 	actionResult *ui.Signal[*cloud.WebhookResult]
 	actionError  *ui.Signal[string]
 
-	// Solarpass device-code sign-in.
-	signInOpen           *ui.Signal[bool]
-	deviceState          *ui.Signal[string]
-	deviceUserCode       *ui.Signal[string]
-	deviceVerifyURI      *ui.Signal[string]
-	deviceVerifyComplete *ui.Signal[string]
-	deviceError          *ui.Signal[string]
-	deviceCancel         context.CancelFunc
+	// Solarpass sign-in dialog.
+	signInOpen   *ui.Signal[bool]
+	signInBusy   *ui.Signal[bool]
+	signInError  *ui.Signal[string]
+	signInCancel context.CancelFunc
+	signInGen    int
 
 	// One-time secret dialog (daemon registration, rotation, credential token).
 	secretOpen    *ui.Signal[bool]
@@ -124,7 +123,6 @@ type cloudState struct {
 	healthStatus *ui.Signal[string]
 	healthError  *ui.Signal[string]
 	urlError     *ui.Signal[string]
-	workspaceErr *ui.Signal[string]
 
 	// Cloud sync settings.
 	syncCfg           *ui.Signal[*cloud.CloudSyncConfig]
@@ -267,12 +265,9 @@ func newCloudState(a *App, opts Options) *cloudState {
 		actionResult: ui.NewSignal[*cloud.WebhookResult](nil),
 		actionError:  ui.NewSignal(""),
 
-		signInOpen:           ui.NewSignal(false),
-		deviceState:          ui.NewSignal("idle"),
-		deviceUserCode:       ui.NewSignal(""),
-		deviceVerifyURI:      ui.NewSignal(""),
-		deviceVerifyComplete: ui.NewSignal(""),
-		deviceError:          ui.NewSignal(""),
+		signInOpen:  ui.NewSignal(false),
+		signInBusy:  ui.NewSignal(false),
+		signInError: ui.NewSignal(""),
 
 		secretOpen:    ui.NewSignal(false),
 		secretTitle:   ui.NewSignal(""),
@@ -307,7 +302,6 @@ func newCloudState(a *App, opts Options) *cloudState {
 		healthStatus: ui.NewSignal(""),
 		healthError:  ui.NewSignal(""),
 		urlError:     ui.NewSignal(""),
-		workspaceErr: ui.NewSignal(""),
 
 		syncCfg:           ui.NewSignal[*cloud.CloudSyncConfig](nil),
 		syncBlobs:         ui.NewSignalFunc[[]cloud.Blob](nil, nil),
@@ -395,10 +389,6 @@ func (c *cloudState) onUnlock() {
 }
 
 func (c *cloudState) onLock() {
-	if c.deviceCancel != nil {
-		c.deviceCancel()
-		c.deviceCancel = nil
-	}
 	c.stopPageTimer()
 	c.stopAutoSyncTimer()
 	c.clearVolatile()
@@ -406,6 +396,7 @@ func (c *cloudState) onLock() {
 }
 
 func (c *cloudState) clearVolatile() {
+	c.cancelSignInFlow()
 	c.user.Set(cloud.User{})
 	c.workspaces.Set(nil)
 	c.workspaceID.Set("")
@@ -432,11 +423,8 @@ func (c *cloudState) clearVolatile() {
 	c.actionResult.Set(nil)
 	c.actionError.Set("")
 	c.signInOpen.Set(false)
-	c.deviceState.Set("idle")
-	c.deviceUserCode.Set("")
-	c.deviceVerifyURI.Set("")
-	c.deviceVerifyComplete.Set("")
-	c.deviceError.Set("")
+	c.signInBusy.Set(false)
+	c.signInError.Set("")
 	c.secretOpen.Set(false)
 	c.registerOpen.Set(false)
 	c.renameOpen.Set(false)
@@ -564,26 +552,31 @@ func (c *cloudState) refreshAccount() {
 			}
 			if wsErr == nil {
 				c.workspaces.Set(workspaces)
+				selected := c.workspaceID.Peek()
+				if selected == "" {
+					selected = strings.TrimSpace(c.app.prefs.StringValue(settings.KeyMaidCafeWorkspaceID))
+				}
+				pick := ""
+				for _, ws := range workspaces {
+					if ws.ID == selected {
+						pick = selected
+						break
+					}
+				}
+				if pick == "" && len(workspaces) > 0 {
+					pick = workspaces[0].ID
+				}
+				if pick != c.workspaceID.Peek() {
+					c.workspaceID.Set(pick)
+				}
+				if pick != strings.TrimSpace(c.app.prefs.StringValue(settings.KeyMaidCafeWorkspaceID)) {
+					c.app.setStringSetting(settings.KeyMaidCafeWorkspaceID, pick)
+				}
+				if c.syncBindWorkspace.Peek() == "" && pick != "" {
+					c.syncBindWorkspace.Set(pick)
+				}
 			} else if c.errorMsg.Peek() == "" {
 				c.errorMsg.Set(wsErr.Error())
-			}
-			selected := c.workspaceID.Peek()
-			if selected == "" {
-				selected = strings.TrimSpace(c.app.prefs.StringValue(settings.KeyMaidCafeWorkspaceID))
-			}
-			pick := ""
-			for _, ws := range workspaces {
-				if ws.ID == selected {
-					pick = selected
-					break
-				}
-			}
-			if pick == "" && len(workspaces) > 0 {
-				pick = workspaces[0].ID
-			}
-			if pick != "" && pick != c.workspaceID.Peek() {
-				c.workspaceID.Set(pick)
-				_ = c.app.prefs.SetString(settings.KeyMaidCafeWorkspaceID, pick)
 			}
 			c.refreshCloudData()
 			c.refreshNotificationSettings()
@@ -593,9 +586,7 @@ func (c *cloudState) refreshAccount() {
 
 func (c *cloudState) workspaceChanged() {
 	id := strings.TrimSpace(c.workspaceID.Peek())
-	if id != "" {
-		_ = c.app.prefs.SetString(settings.KeyMaidCafeWorkspaceID, id)
-	}
+	c.app.setStringSetting(settings.KeyMaidCafeWorkspaceID, id)
 	c.refreshCloudData()
 	c.refreshNotificationSettings()
 }
@@ -795,109 +786,68 @@ func (c *cloudState) hasPage() bool {
 	return false
 }
 
-// --- Solarpass device flow ---
+// --- Solarpass sign-in ---
 
-func (c *cloudState) openSignIn() {
-	c.signInOpen.Set(true)
-	state := c.deviceState.Peek()
-	if state == "starting" || state == "pending" {
-		return
+// HandleOpenURL feeds a maidkit:// deep link to the waiting sign-in callback.
+func (a *App) HandleOpenURL(raw string) {
+	if a.cloud != nil {
+		a.cloud.auth.HandleCallbackURL(raw)
 	}
-	c.startDeviceFlow()
 }
 
-func (c *cloudState) startDeviceFlow() {
-	if c.deviceCancel != nil {
-		c.deviceCancel()
-		c.deviceCancel = nil
+func (c *cloudState) openSignIn() {
+	c.signInError.Set("")
+	c.signInOpen.Set(true)
+}
+
+func (c *cloudState) startSignIn() {
+	if c.signInBusy.Peek() {
+		return
 	}
-	c.deviceState.Set("starting")
-	c.deviceUserCode.Set("")
-	c.deviceVerifyURI.Set("")
-	c.deviceVerifyComplete.Set("")
-	c.deviceError.Set("")
+	c.signInGen++
+	gen := c.signInGen
+	c.signInError.Set("")
+	c.signInBusy.Set(true)
 	ctx, cancel := context.WithCancel(c.app.ctx)
-	c.deviceCancel = cancel
+	c.signInCancel = cancel
 	go func() {
-		flow, err := c.auth.BeginDeviceFlow(ctx)
-		if err != nil {
-			c.app.post(func() {
-				if ctx.Err() != nil {
-					return
-				}
-				c.deviceState.Set("failed")
-				c.deviceError.Set(err.Error())
-			})
-			return
-		}
+		err := c.auth.SignIn(ctx)
+		cancel()
 		c.app.post(func() {
-			if ctx.Err() != nil {
+			if c.signInGen != gen {
 				return
 			}
-			c.deviceState.Set("pending")
-			c.deviceUserCode.Set(flow.UserCode)
-			c.deviceVerifyURI.Set(flow.VerificationURI)
-			c.deviceVerifyComplete.Set(flow.VerificationURIComplete)
-			go c.pollDeviceFlow(ctx, flow)
+			c.signInCancel = nil
+			c.signInBusy.Set(false)
+			if err != nil {
+				if errors.Is(err, oauth.ErrCanceled) || errors.Is(err, context.Canceled) {
+					return
+				}
+				c.signInError.Set(signInErrorText(err))
+				return
+			}
+			c.finishSignIn()
 		})
 	}()
 }
 
-func (c *cloudState) pollDeviceFlow(ctx context.Context, flow *cloud.DeviceAuthorization) {
-	interval := flow.Interval
-	if interval <= 0 {
-		interval = 5 * time.Second
+func signInErrorText(err error) string {
+	switch {
+	case errors.Is(err, oauth.ErrInvalidRequest):
+		return "Solarpass returned an invalid sign-in response. Try again."
+	case errors.Is(err, oauth.ErrFailed):
+		return "Could not open the sign-in sheet. Try again."
 	}
-	for {
-		timer := time.NewTimer(interval)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-		_, err := flow.Poll(ctx)
-		if err == nil {
-			c.app.post(func() {
-				if ctx.Err() != nil {
-					return
-				}
-				c.finishSignIn()
-			})
-			return
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		if errors.Is(err, cloud.ErrSlowDown) {
-			interval += 5 * time.Second
-			continue
-		}
-		if errors.Is(err, cloud.ErrAuthorizationPending) {
-			continue
-		}
-		message := err.Error()
-		if errors.Is(err, cloud.ErrExpiredToken) {
-			message = "The sign-in code expired. Start sign-in again."
-		}
-		if errors.Is(err, cloud.ErrAccessDenied) {
-			message = "Sign-in was denied."
-		}
-		c.app.post(func() {
-			if ctx.Err() != nil {
-				return
-			}
-			c.deviceState.Set("failed")
-			c.deviceError.Set(message)
-		})
-		return
+	msg := strings.TrimPrefix(err.Error(), "solarpass: ")
+	if strings.HasPrefix(msg, "Get \"") || strings.HasPrefix(msg, "Post \"") || strings.Contains(msg, "no such host") {
+		return "Could not reach Solarpass. Check your connection and try again."
 	}
+	return msg
 }
 
 func (c *cloudState) finishSignIn() {
-	c.deviceCancel = nil
-	c.deviceState.Set("success")
-	c.deviceError.Set("")
+	c.signInCancel = nil
+	c.signInError.Set("")
 	c.signInOpen.Set(false)
 	c.signedIn.Set(true)
 	c.app.notify(iui.ToneSuccess, "Signed in to Solar Network")
@@ -906,30 +856,29 @@ func (c *cloudState) finishSignIn() {
 	c.app.ensurePersonalityProvider()
 }
 
-// closeSignInDialog hides the dialog while leaving an in-flight device flow
-// polling until it succeeds or is cancelled.
+// closeSignInDialog hides the dialog while leaving an in-flight sign-in until
+// it succeeds or is cancelled.
 func (c *cloudState) closeSignInDialog() {
 	c.signInOpen.Set(false)
 }
 
-func (c *cloudState) cancelSignIn() {
-	if c.deviceCancel != nil {
-		c.deviceCancel()
-		c.deviceCancel = nil
+func (c *cloudState) cancelSignInFlow() {
+	c.signInGen++
+	if c.signInCancel != nil {
+		c.signInCancel()
+		c.signInCancel = nil
 	}
-	c.deviceState.Set("idle")
-	c.deviceUserCode.Set("")
-	c.deviceVerifyURI.Set("")
-	c.deviceVerifyComplete.Set("")
-	c.deviceError.Set("")
+}
+
+func (c *cloudState) cancelSignIn() {
+	c.cancelSignInFlow()
+	c.signInBusy.Set(false)
+	c.signInError.Set("")
 	c.signInOpen.Set(false)
 }
 
 func (c *cloudState) signOut() {
-	if c.deviceCancel != nil {
-		c.deviceCancel()
-		c.deviceCancel = nil
-	}
+	c.cancelSignInFlow()
 	if err := c.auth.SignOut(); err != nil {
 		c.app.notify(iui.ToneDanger, "Sign out failed: "+err.Error())
 		return

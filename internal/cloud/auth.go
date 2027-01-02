@@ -3,27 +3,29 @@ package cloud
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
+
+	"src.solsynth.dev/islandui/iuf"
+	"src.solsynth.dev/islandui/iuf/oauth"
 )
 
 const (
 	DefaultSolarpassAPI = "https://api.solian.app"
 	MaidKitAppID        = "dev.solsynth.maidkit"
 	MaidKitClientID     = "maidkit"
+	MaidKitCallbackPort = 42871
 	MaidKitRedirectURI  = "http://127.0.0.1:42871/oauth/callback"
 	MaidKitOAuthScheme  = "maidkit://oauth/callback"
-	DefaultScope        = "openid profile offline_access"
+	DefaultScope        = "*"
 	SessionSecretKey    = "maidkit_solar_network_oauth_session"
 )
 
@@ -43,10 +45,9 @@ type Session struct {
 
 // OIDCConfig is the discovered Solarpass OpenID configuration.
 type OIDCConfig struct {
-	AuthorizationEndpoint       string `json:"authorization_endpoint"`
-	TokenEndpoint               string `json:"token_endpoint"`
-	DeviceAuthorizationEndpoint string `json:"device_authorization_endpoint"`
-	EndSessionEndpoint          string `json:"end_session_endpoint"`
+	AuthorizationEndpoint string `json:"authorization_endpoint"`
+	TokenEndpoint         string `json:"token_endpoint"`
+	EndSessionEndpoint    string `json:"end_session_endpoint"`
 }
 
 // AuthClient holds Solarpass authentication state and refreshes tokens
@@ -59,9 +60,27 @@ type AuthClient struct {
 	Secrets  SecretStore
 	Now      func() time.Time
 
+	// OpenURL opens a browser at a URL. Nil uses IUF's external opener.
+	OpenURL func(url string) error
+	// WaitCallback waits for the OAuth callback after the browser is opened.
+	// Nil uses the default: a loopback HTTP listener for http redirect URIs,
+	// or the deep-link channel for scheme callbacks. When nil on macOS and
+	// iOS, the native ASWebAuthenticationSession flow is tried first.
+	WaitCallback func(ctx context.Context, redirectURI, state string) (url.Values, error)
+	// NativeAuthorize runs the system authentication session for the browser
+	// step of Authorization Code + PKCE. Nil uses IUF's native oauth module
+	// (ASWebAuthenticationSession) on macOS and iOS when it is available;
+	// other platforms and non-native builds keep the browser/deep-link flow.
+	NativeAuthorize func(ctx context.Context, cfg oauth.Config) (oauth.Code, error)
+	// LoopbackPort overrides 42871 in tests.
+	LoopbackPort int
+
 	mu      sync.Mutex
 	session *Session
 	oidc    *OIDCConfig
+
+	cbMu sync.Mutex
+	cbCh chan *url.URL
 }
 
 // NewAuthClient builds an AuthClient; APIBase empty uses the default host.
@@ -73,6 +92,7 @@ func NewAuthClient(apiBase string, secrets SecretStore) *AuthClient {
 	return &AuthClient{
 		APIBase: apiBase, ClientID: MaidKitClientID, Scope: DefaultScope,
 		HTTP: &http.Client{Timeout: 15 * time.Second}, Secrets: secrets, Now: time.Now,
+		cbCh: make(chan *url.URL, 4),
 	}
 }
 
@@ -178,31 +198,195 @@ func (a *AuthClient) Discovery(ctx context.Context) (*OIDCConfig, error) {
 	return &cfg, nil
 }
 
-// GeneratePKCE returns a verifier and its S256 challenge.
-func GeneratePKCE() (verifier, challenge string, err error) {
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", "", err
+// RedirectURI is the callback the signed-in platform uses: the custom
+// maidkit:// scheme on Apple platforms (where the system sheet intercepts it)
+// and a loopback listener on Linux and Windows.
+func (a *AuthClient) RedirectURI() string {
+	switch runtime.GOOS {
+	case "linux", "windows":
+		port := a.LoopbackPort
+		if port <= 0 {
+			port = MaidKitCallbackPort
+		}
+		return fmt.Sprintf("http://127.0.0.1:%d/oauth/callback", port)
+	default:
+		return MaidKitOAuthScheme
 	}
-	verifier = base64.RawURLEncoding.EncodeToString(buf)
-	sum := sha256.Sum256([]byte(verifier))
-	challenge = base64.RawURLEncoding.EncodeToString(sum[:])
-	return verifier, challenge, nil
 }
 
-// AuthorizationURL builds the browser authorization URL for PKCE.
-func (a *AuthClient) AuthorizationURL(cfg *OIDCConfig, redirectURI, state, challenge string) string {
-	u, _ := url.Parse(cfg.AuthorizationEndpoint)
-	q := u.Query()
-	q.Set("response_type", "code")
-	q.Set("client_id", a.ClientID)
-	q.Set("redirect_uri", redirectURI)
-	q.Set("scope", a.Scope)
-	q.Set("state", state)
-	q.Set("code_challenge", challenge)
-	q.Set("code_challenge_method", "S256")
-	u.RawQuery = q.Encode()
-	return u.String()
+// HandleCallbackURL feeds a maidkit://oauth/callback deep link from the app's
+// open-URL handler to a waiting sign-in.
+func (a *AuthClient) HandleCallbackURL(raw string) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !strings.EqualFold(u.Scheme, "maidkit") {
+		return
+	}
+	a.cbMu.Lock()
+	ch := a.cbCh
+	a.cbMu.Unlock()
+	if ch == nil {
+		return
+	}
+	select {
+	case ch <- u:
+	default:
+	}
+}
+
+// SignIn runs Authorization Code + PKCE and stores the session. On macOS and
+// iOS it presents the authorization page in ASWebAuthenticationSession through
+// IUF's native oauth module; elsewhere it opens the browser and waits on the
+// loopback listener or deep link.
+func (a *AuthClient) SignIn(ctx context.Context) error {
+	cfg, err := a.Discovery(ctx)
+	if err != nil {
+		return err
+	}
+	code, err := a.authorizeCode(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	_, err = a.ExchangeCode(ctx, code.Value, code.RedirectURI, code.Verifier)
+	return err
+}
+
+func (a *AuthClient) authorizeCode(ctx context.Context, cfg *OIDCConfig) (oauth.Code, error) {
+	request := oauth.Config{
+		AuthorizationEndpoint: cfg.AuthorizationEndpoint,
+		ClientID:              a.ClientID,
+		RedirectURI:           a.RedirectURI(),
+		Scopes:                []string{a.Scope},
+	}
+	// Native first on macOS and iOS: ASWebAuthenticationSession presents the
+	// authorization page in the system browser sheet and hands back the
+	// callback URL directly. Public clients use PKCE; no client secret exists.
+	if a.WaitCallback == nil {
+		authorize := a.NativeAuthorize
+		if authorize == nil && oauth.Available() == nil {
+			authorize = oauth.AuthorizeCode
+		}
+		if authorize != nil {
+			code, err := authorize(ctx, request)
+			if err != nil {
+				if errors.Is(err, oauth.ErrFailed) {
+					return oauth.Code{}, errors.New("Could not start the system sign-in session.")
+				}
+				return oauth.Code{}, err
+			}
+			return code, nil
+		}
+	}
+	pkce, err := oauth.NewPKCE()
+	if err != nil {
+		return oauth.Code{}, err
+	}
+	authURL, err := pkce.AuthorizationURL(request)
+	if err != nil {
+		return oauth.Code{}, err
+	}
+	wait := a.WaitCallback
+	if wait == nil {
+		wait = a.defaultWaitCallback
+	}
+	waitCtx, cancelWait := context.WithCancel(ctx)
+	defer cancelWait()
+	// Start waiting before opening the browser so a fast callback is never
+	// missed.
+	resultCh := make(chan struct {
+		values url.Values
+		err    error
+	}, 1)
+	go func() {
+		v, err := wait(waitCtx, request.RedirectURI, pkce.State)
+		resultCh <- struct {
+			values url.Values
+			err    error
+		}{v, err}
+	}()
+	if err := a.openBrowser(authURL); err != nil {
+		cancelWait()
+		return oauth.Code{}, fmt.Errorf("Could not open the browser for sign-in: %w", err)
+	}
+	res := <-resultCh
+	if res.err != nil {
+		return oauth.Code{}, res.err
+	}
+	values := res.values
+	if values.Get("state") != pkce.State {
+		return oauth.Code{}, fmt.Errorf("%w: OAuth state verification failed", oauth.ErrInvalidRequest)
+	}
+	if e := values.Get("error"); e != "" {
+		if d := values.Get("error_description"); d != "" {
+			return oauth.Code{}, errors.New(d)
+		}
+		return oauth.Code{}, errors.New(e)
+	}
+	code := values.Get("code")
+	if code == "" {
+		return oauth.Code{}, fmt.Errorf("%w: OAuth did not return an authorization code", oauth.ErrFailed)
+	}
+	return oauth.Code{Value: code, Verifier: pkce.Verifier, RedirectURI: request.RedirectURI}, nil
+}
+
+func (a *AuthClient) openBrowser(u string) error {
+	if a.OpenURL != nil {
+		return a.OpenURL(u)
+	}
+	return iuf.Shell.OpenExternal(u)
+}
+
+func (a *AuthClient) defaultWaitCallback(ctx context.Context, redirectURI, state string) (url.Values, error) {
+	if strings.HasPrefix(redirectURI, "maidkit://") {
+		for {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case u := <-a.cbCh:
+				if u == nil {
+					continue
+				}
+				return u.Query(), nil
+			}
+		}
+	}
+	u, err := url.Parse(redirectURI)
+	if err != nil {
+		return nil, err
+	}
+	srv := &http.Server{Addr: u.Host}
+	values := make(chan url.Values, 1)
+	mux := http.NewServeMux()
+	mux.HandleFunc(u.Path, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		select {
+		case values <- q:
+		default:
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, "<!doctype html><html><body style=\"font-family:sans-serif;text-align:center;padding:48px\"><h2>MaidKit</h2><p>You can close this window and return to the app.</p></body></html>")
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		go func() {
+			time.Sleep(200 * time.Millisecond)
+			_ = srv.Shutdown(context.Background())
+		}()
+	})
+	errCh := make(chan error, 1)
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+	}()
+	select {
+	case <-ctx.Done():
+		_ = srv.Shutdown(context.Background())
+		return nil, ctx.Err()
+	case err := <-errCh:
+		return nil, err
+	case v := <-values:
+		return v, nil
+	}
 }
 
 // ExchangeCode exchanges an authorization code for a session.
@@ -219,125 +403,6 @@ func (a *AuthClient) ExchangeCode(ctx context.Context, code, redirectURI, verifi
 		"code_verifier": {verifier},
 	}
 	return a.tokenRequest(ctx, cfg.TokenEndpoint, form)
-}
-
-// DeviceAuthorization is one RFC 8628 device authorization response.
-type DeviceAuthorization struct {
-	DeviceCode              string
-	UserCode                string
-	VerificationURI         string
-	VerificationURIComplete string
-	Interval                time.Duration
-	ExpiresIn               time.Duration
-	TokenEndpoint           string
-	client                  *AuthClient
-}
-
-// Device errors.
-var (
-	ErrAuthorizationPending = errors.New("authorization pending")
-	ErrSlowDown             = errors.New("slow down")
-	ErrExpiredToken         = errors.New("expired token")
-	ErrAccessDenied         = errors.New("access denied")
-)
-
-// BeginDeviceFlow starts the RFC 8628 device authorization flow.
-func (a *AuthClient) BeginDeviceFlow(ctx context.Context) (*DeviceAuthorization, error) {
-	cfg, err := a.Discovery(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if cfg.DeviceAuthorizationEndpoint == "" {
-		return nil, errors.New("solarpass: device authorization is not available")
-	}
-	form := url.Values{"client_id": {a.ClientID}, "scope": {a.Scope}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.DeviceAuthorizationEndpoint, strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	resp, err := a.httpClient().Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("solarpass: device authorization HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	var raw struct {
-		DeviceCode              string `json:"device_code"`
-		UserCode                string `json:"user_code"`
-		VerificationURI         string `json:"verification_uri"`
-		VerificationURIComplete string `json:"verification_uri_complete"`
-		ExpiresIn               int    `json:"expires_in"`
-		Interval                int    `json:"interval"`
-	}
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return nil, err
-	}
-	interval := time.Duration(raw.Interval) * time.Second
-	if interval <= 0 {
-		interval = 5 * time.Second
-	}
-	return &DeviceAuthorization{
-		DeviceCode: raw.DeviceCode, UserCode: raw.UserCode,
-		VerificationURI: raw.VerificationURI, VerificationURIComplete: raw.VerificationURIComplete,
-		Interval: interval, ExpiresIn: time.Duration(raw.ExpiresIn) * time.Second,
-		TokenEndpoint: cfg.TokenEndpoint, client: a,
-	}, nil
-}
-
-// Poll attempts one token exchange for the device flow.
-func (d *DeviceAuthorization) Poll(ctx context.Context) (*Session, error) {
-	form := url.Values{
-		"grant_type":  {"urn:ietf:params:oauth:grant-type:device_code"},
-		"device_code": {d.DeviceCode},
-		"client_id":   {d.client.ClientID},
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.TokenEndpoint, strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	resp, err := d.client.httpClient().Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode == http.StatusBadRequest {
-		var oauthErr struct {
-			Error string `json:"error"`
-		}
-		_ = json.Unmarshal(body, &oauthErr)
-		switch oauthErr.Error {
-		case "authorization_pending":
-			return nil, ErrAuthorizationPending
-		case "slow_down":
-			return nil, ErrSlowDown
-		case "expired_token":
-			return nil, ErrExpiredToken
-		case "access_denied":
-			return nil, ErrAccessDenied
-		}
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("solarpass: token HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	session, err := parseTokenResponse(body, d.client.clock())
-	if err != nil {
-		return nil, err
-	}
-	d.client.mu.Lock()
-	err = d.client.saveSessionLocked(session)
-	d.client.mu.Unlock()
-	if err != nil {
-		return nil, err
-	}
-	return session, nil
 }
 
 func (a *AuthClient) tokenRequest(ctx context.Context, endpoint string, form url.Values) (*Session, error) {
@@ -584,26 +649,19 @@ type Workspace struct {
 	Name string
 }
 
-// Workspaces lists the account's workspaces.
+// Workspaces lists the account's workspaces. Valve returns a bare JSON array
+// of workspace objects.
 func (a *AuthClient) Workspaces(ctx context.Context) ([]Workspace, error) {
 	data, _, err := a.DoAuthorized(ctx, http.MethodGet, strings.TrimRight(a.APIBase, "/")+"/valve/workspaces", nil, "")
 	if err != nil {
 		return nil, err
 	}
-	var raw map[string]any
-	if err := json.Unmarshal(data, &raw); err != nil {
+	var list []map[string]any
+	if err := json.Unmarshal(data, &list); err != nil {
 		return nil, err
 	}
-	list, _ := raw["data"].([]any)
-	if list == nil {
-		list, _ = raw["workspaces"].([]any)
-	}
 	out := make([]Workspace, 0, len(list))
-	for _, item := range list {
-		obj, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
+	for _, obj := range list {
 		id := stringValue(obj, "id")
 		if id == "" {
 			continue

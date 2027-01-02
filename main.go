@@ -14,6 +14,19 @@ import (
 )
 
 func main() {
+	var (
+		application *app.App
+		pendingURLs []string
+	)
+	// Register before Run so a maidkit://oauth/callback URL that launched the
+	// app reaches the waiting sign-in too.
+	iuf.App.OnOpenURL(func(raw string) {
+		if application != nil {
+			application.HandleOpenURL(raw)
+			return
+		}
+		pendingURLs = append(pendingURLs, raw)
+	})
 	iuf.App.WhenReady(func() {
 		dataDir := os.Getenv("MAIDKIT_DATA_DIR")
 		if dataDir == "" {
@@ -24,7 +37,11 @@ func main() {
 				dataDir = filepath.Join(config, "MaidKit")
 			}
 		}
-		application := app.New(app.Options{DataDir: dataDir})
+		application = app.New(app.Options{DataDir: dataDir})
+		for _, raw := range pendingURLs {
+			application.HandleOpenURL(raw)
+		}
+		pendingURLs = nil
 		iuf.NewWindow(iuf.WindowOptions{
 			Title:          "MaidKit",
 			Width:          1240,

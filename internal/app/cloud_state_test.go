@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -26,6 +27,7 @@ import (
 	"maidkit/internal/store"
 	"maidkit/internal/vault"
 
+	"src.solsynth.dev/islandui/iuf/oauth"
 	"src.solsynth.dev/islandui/iuf/ui"
 )
 
@@ -84,15 +86,13 @@ type fakeBackend struct {
 	URL  string
 	reqs []fakeRequest
 
-	devicePolls   int
-	deviceDelay   int
-	deviceExpired bool
-	tokenCalls    int
+	tokenCalls int
 
 	metoerUnread  int
 	metoerError   bool
 	markedRead    bool
 	notifications []map[string]any
+	workspaces    []map[string]any
 
 	daemons     []map[string]any
 	actions     []map[string]any
@@ -149,6 +149,9 @@ func newFakeBackend(t *testing.T) *fakeBackend {
 		blobs: []map[string]any{
 			{"blob_id": "blob-1", "current_revision": 1},
 		},
+		workspaces: []map[string]any{
+			{"id": "ws1", "slug": "main", "name": "Main"},
+		},
 	}
 	b.srv = httptest.NewServer(http.HandlerFunc(b.handle))
 	b.URL = b.srv.URL
@@ -194,34 +197,19 @@ func (b *fakeBackend) handle(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/.well-known/openid-configuration":
 		writeFakeJSON(w, 200, map[string]string{
-			"authorization_endpoint":        b.URL + "/oauth/authorize",
-			"token_endpoint":                b.URL + "/oauth/token",
-			"device_authorization_endpoint": b.URL + "/oauth/device",
+			"authorization_endpoint": b.URL + "/oauth/authorize",
+			"token_endpoint":         b.URL + "/oauth/token",
 		})
-	case path == "/oauth/device" && r.Method == http.MethodPost:
-		_, _ = w.Write([]byte(`{"device_code":"dev","user_code":"ABCD-EFGH","verification_uri":"https://verify.example/device","verification_uri_complete":"https://verify.example/device?code=ABCD-EFGH","expires_in":600,"interval":1}`))
 	case path == "/oauth/token" && r.Method == http.MethodPost:
-		_ = r.ParseForm()
-		grant := r.Form.Get("grant_type")
-		if grant == "refresh_token" {
+		form, _ := url.ParseQuery(string(data))
+		switch form.Get("grant_type") {
+		case "refresh_token":
 			b.mu.Lock()
 			b.tokenCalls++
 			b.mu.Unlock()
-			writeFakeJSON(w, 200, map[string]any{"access_token": "acc", "refresh_token": "ref", "expires_in": 3600})
-			return
-		}
-		b.mu.Lock()
-		b.devicePolls++
-		polls := b.devicePolls
-		delay := b.deviceDelay
-		expired := b.deviceExpired
-		b.mu.Unlock()
-		if expired {
-			writeFakeJSON(w, http.StatusBadRequest, map[string]string{"error": "expired_token"})
-			return
-		}
-		if polls <= delay {
-			writeFakeJSON(w, http.StatusBadRequest, map[string]string{"error": "authorization_pending"})
+		case "authorization_code":
+		default:
+			writeFakeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported_grant_type"})
 			return
 		}
 		writeFakeJSON(w, 200, map[string]any{"access_token": "acc", "refresh_token": "ref", "expires_in": 3600})
@@ -231,9 +219,10 @@ func (b *fakeBackend) handle(w http.ResponseWriter, r *http.Request) {
 			"profile": map[string]any{"picture": map[string]any{"storage_url": "https://cdn.example/avatar.png"}},
 		})
 	case path == "/valve/workspaces":
-		writeFakeJSON(w, 200, map[string]any{"data": []any{
-			map[string]any{"id": "ws1", "slug": "main", "name": "Main"},
-		}})
+		b.mu.Lock()
+		list := append([]map[string]any(nil), b.workspaces...)
+		b.mu.Unlock()
+		writeFakeJSON(w, 200, list)
 	case path == "/metoer/notifications/count":
 		b.mu.Lock()
 		errFlag, marked, unread := b.metoerError, b.markedRead, b.metoerUnread
@@ -1129,94 +1118,148 @@ func TestCloudPageSignedOut(s *testing.T) {
 	noUntracked(s, tt)
 }
 
-func TestDeviceFlowExpiredAndCancel(t *testing.T) {
+func TestNativeSignInGateCardSignsIn(t *testing.T) {
 	backend := newFakeBackend(t)
-	backend.deviceExpired = true
 	application, tt, secrets, _ := unlockedCloudApp(t, backend, false)
 	application.openAuxPage("maidcafe-cloud")
 	tt.Frame()
 	if err := tt.Click("Sign in with Solarpass"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool {
-		return tt.HasText("The sign-in code expired. Start sign-in again.")
-	}, "expired sign-in error")
-	if application.cloud.signedIn.Peek() {
-		t.Fatal("expired flow should not sign in")
-	}
-	if err := tt.Click("Cancel"); err != nil {
-		t.Fatal(err)
-	}
 	tt.Frame()
-	if application.cloud.signInOpen.Peek() || application.cloud.deviceState.Peek() != "idle" {
-		t.Fatalf("sign-in dialog state after cancel = open:%v state:%q",
-			application.cloud.signInOpen.Peek(), application.cloud.deviceState.Peek())
-	}
-	if secrets.has(cloud.SessionSecretKey) {
-		t.Fatal("expired flow stored a session")
-	}
-	// Cancel an in-flight pending flow.
-	backend.mu.Lock()
-	backend.deviceExpired = false
-	backend.deviceDelay = 10
-	backend.devicePolls = 0
-	backend.mu.Unlock()
-	application.cloud.openSignIn()
-	waitFor(t, tt, func() bool { return tt.HasText("ABCD-EFGH") }, "pending code")
-	if err := tt.Click("Cancel sign-in"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if application.cloud.deviceState.Peek() != "idle" {
-		t.Fatalf("state after cancel = %q", application.cloud.deviceState.Peek())
-	}
-}
-
-func TestDeviceFlowSignInDialog(t *testing.T) {
-	backend := newFakeBackend(t)
-	backend.deviceDelay = 1 // first poll answers authorization_pending
-	application, tt, secrets, _ := unlockedCloudApp(t, backend, false)
-
-	application.openAuxPage("maidcafe-cloud")
-	tt.Frame()
-	if err := tt.Click("Sign in with Solarpass"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool {
-		return tt.HasText("ABCD-EFGH") && tt.HasText("https://verify.example/device") &&
-			tt.HasText("https://verify.example/device?code=ABCD-EFGH")
-	}, "device code dialog")
-
-	if err := tt.Click("Copy code"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if tt.Clipboard() != "ABCD-EFGH" {
-		t.Fatalf("clipboard = %q", tt.Clipboard())
-	}
-	if err := tt.Click("Open verification page"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if got := tt.OpenedURLs(); len(got) != 1 || got[0] != "https://verify.example/device?code=ABCD-EFGH" {
-		t.Fatalf("opened URLs = %q", got)
+	if !tt.HasText("MaidKit") ||
+		!tt.HasText("Sign in with Solarpass to connect MaidCafe Cloud, notifications and vault sync.") ||
+		!tt.HasText("Your SSH vault stays on this device.") ||
+		!tt.HasText("Continue with Solar Network") || !tt.HasText("Not now") {
+		t.Fatalf("sign-in card missing copy: %q", tt.Texts())
 	}
 
-	// Closing the dialog while pending keeps the flow alive.
-	application.cloud.closeSignInDialog()
-	tt.Frame()
+	var gotCfg oauth.Config
+	application.cloud.auth.NativeAuthorize = func(ctx context.Context, cfg oauth.Config) (oauth.Code, error) {
+		gotCfg = cfg
+		return oauth.Code{Value: "auth-code", Verifier: "pkce-verifier", RedirectURI: cfg.RedirectURI}, nil
+	}
+	if err := tt.Click("Continue with Solar Network"); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, tt, func() bool {
 		return application.cloud.signedIn.Peek() && application.cloud.user.Peek().Name == "Alice"
-	}, "device flow completion after closing dialog")
+	}, "native sign-in completion")
+	if gotCfg.AuthorizationEndpoint != backend.URL+"/oauth/authorize" ||
+		gotCfg.ClientID != cloud.MaidKitClientID || gotCfg.RedirectURI != application.cloud.auth.RedirectURI() ||
+		len(gotCfg.Scopes) != 1 || gotCfg.Scopes[0] != "*" {
+		t.Fatalf("native config = %+v", gotCfg)
+	}
 	if !secrets.has(cloud.SessionSecretKey) {
 		t.Fatal("session was not stored in the secret store")
+	}
+	posts := backend.requestsMatching(http.MethodPost, "/oauth/token")
+	if len(posts) != 1 {
+		t.Fatalf("token exchanges = %d, want 1", len(posts))
+	}
+	form, err := url.ParseQuery(posts[0].Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if form.Get("grant_type") != "authorization_code" || form.Get("code") != "auth-code" ||
+		form.Get("code_verifier") != "pkce-verifier" || form.Get("client_id") != cloud.MaidKitClientID ||
+		form.Get("redirect_uri") != application.cloud.auth.RedirectURI() || form.Has("client_secret") {
+		t.Fatalf("token form = %v", form)
 	}
 	waitFor(t, tt, func() bool { return len(application.cloud.workspaces.Peek()) == 1 }, "workspaces loaded")
 	if !tt.HasText("Alice") || !tt.HasText("@alice") {
 		t.Fatalf("signed-in page missing account: %q", tt.Texts())
 	}
-	if len(backend.requestsMatching(http.MethodPost, "/oauth/token")) < 2 {
-		t.Fatalf("expected pending then success poll, requests=%d", len(backend.requestsMatching(http.MethodPost, "/oauth/token")))
+}
+
+func TestSignInCancelRetryAndDialogClose(t *testing.T) {
+	backend := newFakeBackend(t)
+	application, tt, secrets, _ := unlockedCloudApp(t, backend, false)
+	application.openAuxPage("maidcafe-cloud")
+	tt.Frame()
+	if err := tt.Click("Sign in with Solarpass"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	// Dismissing the system sign-in sheet leaves the card open with no error.
+	application.cloud.auth.NativeAuthorize = func(ctx context.Context, cfg oauth.Config) (oauth.Code, error) {
+		return oauth.Code{}, oauth.ErrCanceled
+	}
+	if err := tt.Click("Continue with Solar Network"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, func() bool { return !application.cloud.signInBusy.Peek() }, "sheet dismissal settles")
+	if !application.cloud.signInOpen.Peek() || application.cloud.signInError.Peek() != "" {
+		t.Fatalf("after dismissal open=%v error=%q", application.cloud.signInOpen.Peek(), application.cloud.signInError.Peek())
+	}
+	if secrets.has(cloud.SessionSecretKey) {
+		t.Fatal("dismissed sign-in stored a session")
+	}
+
+	// A failure lands inline above the button; the button retries.
+	application.cloud.auth.NativeAuthorize = func(ctx context.Context, cfg oauth.Config) (oauth.Code, error) {
+		return oauth.Code{}, fmt.Errorf("Solarpass is unavailable")
+	}
+	if err := tt.Click("Continue with Solar Network"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, func() bool { return tt.HasText("Solarpass is unavailable") }, "sign-in error card")
+	if application.cloud.signedIn.Peek() {
+		t.Fatal("failed sign-in should stay signed out")
+	}
+
+	// Cancelling an in-flight sign-in cancels the flow and closes the dialog.
+	started := make(chan struct{})
+	application.cloud.auth.NativeAuthorize = func(ctx context.Context, cfg oauth.Config) (oauth.Code, error) {
+		close(started)
+		<-ctx.Done()
+		return oauth.Code{}, ctx.Err()
+	}
+	if err := tt.Click("Continue with Solar Network"); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	tt.Frame()
+	if !tt.HasText("Signing in…") {
+		t.Fatalf("busy label missing: %q", tt.Texts())
+	}
+	if err := tt.Click("Cancel sign-in"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if application.cloud.signInOpen.Peek() || application.cloud.signInBusy.Peek() || application.cloud.signInError.Peek() != "" {
+		t.Fatalf("after cancel open=%v busy=%v error=%q",
+			application.cloud.signInOpen.Peek(), application.cloud.signInBusy.Peek(), application.cloud.signInError.Peek())
+	}
+
+	// Closing the dialog while signing in leaves the flow to finish.
+	application.cloud.openSignIn()
+	tt.Frame()
+	started2 := make(chan struct{})
+	release := make(chan struct{})
+	application.cloud.auth.NativeAuthorize = func(ctx context.Context, cfg oauth.Config) (oauth.Code, error) {
+		close(started2)
+		select {
+		case <-release:
+			return oauth.Code{Value: "auth-code", Verifier: "v", RedirectURI: cfg.RedirectURI}, nil
+		case <-ctx.Done():
+			return oauth.Code{}, ctx.Err()
+		}
+	}
+	if err := tt.Click("Continue with Solar Network"); err != nil {
+		t.Fatal(err)
+	}
+	<-started2
+	tt.Frame()
+	application.cloud.closeSignInDialog()
+	tt.Frame()
+	close(release)
+	waitFor(t, tt, func() bool {
+		return application.cloud.signedIn.Peek() && application.cloud.user.Peek().Name == "Alice"
+	}, "sign-in completion after closing dialog")
+	if !secrets.has(cloud.SessionSecretKey) {
+		t.Fatal("session was not stored in the secret store")
 	}
 }
 
@@ -1271,6 +1314,10 @@ func TestNotificationsBellFeedAndActionURI(t *testing.T) {
 
 func TestSettingsSolarAccountHealthAndPreferences(t *testing.T) {
 	backend := newFakeBackend(t)
+	backend.workspaces = []map[string]any{
+		{"id": "ws1", "slug": "main", "name": "Main"},
+		{"id": "ws2", "slug": "team", "name": "Team"},
+	}
 	application, tt, secrets, store := unlockedCloudApp(t, backend, true)
 	tt.Resize(1600, 1600)
 	tt.Frame()
@@ -1278,13 +1325,14 @@ func TestSettingsSolarAccountHealthAndPreferences(t *testing.T) {
 	application.settingsTab.Set("solar")
 	tt.Frame()
 	waitFor(t, tt, func() bool {
-		return tt.HasText("Alice") && tt.HasText("@alice") && tt.HasText("Alarms") && tt.HasText("alarm · Silent")
+		return tt.HasText("Alice") && tt.HasText("@alice") && tt.HasText("Alarms") && tt.HasText("alarm · Silent") &&
+			len(application.cloud.workspaces.Peek()) == 2
 	}, "solar account and topics")
 	if !tt.HasText("Push notifications are unavailable for self-hosted MaidCafe clouds") {
 		t.Fatalf("push unavailable note missing: %q", tt.Texts())
 	}
 
-	// Cloud URL and workspace validation/persistence.
+	// Cloud URL validation and persistence.
 	if application.applyCloudURLSetting("http://remote.example") {
 		t.Fatal("non-loopback http cloud URL should be rejected")
 	}
@@ -1297,15 +1345,24 @@ func TestSettingsSolarAccountHealthAndPreferences(t *testing.T) {
 	if got := store.values[settings.KeyMaidCafeCloudURL]; got != backend.URL {
 		t.Fatalf("stored cloud URL = %v", got)
 	}
-	if application.applyCloudWorkspaceSetting("bad ws") {
-		t.Fatal("workspace id with spaces should be rejected")
-	}
-	if !application.applyCloudWorkspaceSetting("ws1") {
-		t.Fatal("valid workspace id rejected")
+	// Workspaces come from the Valve API and the settings selector persists the pick.
+	if len(backend.requestsMatching(http.MethodGet, "/valve/workspaces")) == 0 {
+		t.Fatal("workspaces were not fetched over the API")
 	}
 	if got := store.values[settings.KeyMaidCafeWorkspaceID]; got != "ws1" {
 		t.Fatalf("stored workspace id = %v", got)
 	}
+	if err := tt.Click("Workspace"); err != nil {
+		t.Fatalf("open workspace selector: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("Team"); err != nil {
+		t.Fatalf("choose workspace: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		return application.cloud.workspaceID.Peek() == "ws2" &&
+			store.values[settings.KeyMaidCafeWorkspaceID] == "ws2"
+	}, "workspace selection persisted")
 
 	// Check cloud health.
 	tt.Frame()

@@ -1289,7 +1289,7 @@ func (v *vaultUIState) bindVaultDialog() {
 					}, iui.SelectOptions{Label: "Workspace"})
 					sel.Style(s.Width(s.Fill))
 				} else {
-					iui.TextField(v.bindWorkspace, iui.FieldOptions{Label: "Workspace ID"}).Style(s.Width(s.Fill))
+					ui.Text("No workspaces available.").Style(s.FontSize(12), s.TextColor(iui.Faint))
 				}
 			})
 			iui.TextField(v.bindBlob, iui.FieldOptions{
