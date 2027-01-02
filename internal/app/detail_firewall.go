@@ -592,11 +592,14 @@ func (a *App) detailFirewallTab(srv model.Server, st *serverDetailState) {
 			busy := st.fwBusy.Get()
 			status := st.fwStatus.Get()
 
-			wrap := ui.Column().Style(s.Of(s.Width(s.Fill), s.Padding(16), s.Gap(12)))
+			wrap := ui.Column().Style(s.Of(
+				tabBodyMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
+				s.Width(s.Fill), s.Padding(16), s.Gap(12),
+			))
 			wrap.Children(func() {
 				if loading && status == nil {
 					ui.Row().Style(s.Of(s.Padding(24), s.Justify(s.Center), s.Align(s.Center), s.Gap(8))).Children(func() {
-						ui.Spinner().Style(s.Width(18), s.Height(18), s.TextColor(p.Primary))
+						a.appSpinner(18)
 						ui.Text("Detecting firewall…").Style(s.FontSize(13), s.TextColor(p.OnSurfaceVariant))
 					})
 					return
@@ -642,7 +645,7 @@ func (a *App) detailFirewallTab(srv model.Server, st *serverDetailState) {
 					}
 					ui.Box().Style(s.Grow(1))
 					if busy {
-						ui.Spinner().Style(s.Width(16), s.Height(16), s.TextColor(p.Primary))
+						a.appSpinner(16)
 					}
 					if status.Backend.supportsRuleEditing() {
 						label := "Enable " + status.Backend.label()

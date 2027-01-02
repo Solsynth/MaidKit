@@ -471,8 +471,15 @@ func PatchDaemonConfigText(current string, cfg DaemonConfig) string {
 		"enabled":  nonNilStrings(cfg.ModulesEnabled),
 		"disabled": nonNilStrings(cfg.ModulesDisabled),
 	})
+	existing := ParseDaemonConfig(current)
 	shells := cfg.TerminalShells
 	origins := cfg.TerminalOrigins
+	if len(shells) == 0 {
+		shells = existing.TerminalShells
+	}
+	if len(origins) == 0 {
+		origins = existing.TerminalOrigins
+	}
 	if len(shells) == 0 && (cfg.TerminalEnabled || cfg.RelayEnabled) {
 		shells = []string{"/bin/bash"}
 	}

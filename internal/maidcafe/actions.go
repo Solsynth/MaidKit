@@ -1,8 +1,11 @@
 package maidcafe
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -17,6 +20,7 @@ type Alarm struct {
 	Threshold       float64
 	CooldownSeconds int
 	Message         string
+	Enabled         bool
 }
 
 func getMapString(m map[string]any, keys ...string) string {
@@ -100,12 +104,16 @@ func parseAlarmMap(m map[string]any) Alarm {
 		Threshold:       getMapFloat(m["threshold"]),
 		CooldownSeconds: getMapInt(m["cooldown_seconds"]),
 		Message:         getMapString(m, "message", "description"),
+		Enabled:         getMapBool(m, true, "enabled"),
 	}
 	if alarm.CooldownSeconds == 0 {
 		alarm.CooldownSeconds = getMapInt(m["cooldownSeconds"])
 	}
 	if alarm.CooldownSeconds == 0 {
 		alarm.CooldownSeconds = getMapInt(m["cooldown"])
+	}
+	if alarm.CooldownSeconds == 0 {
+		alarm.CooldownSeconds = 300
 	}
 	if alarm.Name == "" {
 		alarm.Name = alarm.Kind
@@ -118,7 +126,7 @@ func parseAlarmMap(m map[string]any) Alarm {
 
 // ParseAlarmFragment parses one `<kind>.toml` alarm fragment.
 func ParseAlarmFragment(text string) Alarm {
-	var alarm Alarm
+	alarm := Alarm{Enabled: true, CooldownSeconds: 300}
 	for _, rawLine := range strings.Split(text, "\n") {
 		line := strings.TrimSpace(stripTOMLComment(rawLine))
 		if line == "" || strings.HasPrefix(line, "[") {
@@ -138,7 +146,13 @@ func ParseAlarmFragment(text string) Alarm {
 		case "target":
 			alarm.Target = getMapString(map[string]any{"v": value}, "v")
 		case "cooldownseconds", "cooldown_seconds", "cooldown":
-			alarm.CooldownSeconds = getMapInt(value)
+			if n := getMapInt(value); n > 0 {
+				alarm.CooldownSeconds = n
+			}
+		case "enabled":
+			if b, ok := value.(bool); ok {
+				alarm.Enabled = b
+			}
 		case "message":
 			alarm.Message = getMapString(map[string]any{"v": value}, "v")
 		case "name":
@@ -453,7 +467,7 @@ func (c *Client) InvokeAction(ctx context.Context, name string, params map[strin
 	if body == nil {
 		body = map[string]any{}
 	}
-	raw, err := c.PostSigned(ctx, "/api/v1/actions/"+url.PathEscape(name), body)
+	raw, err := c.PostSignedInvokedBy(ctx, "/api/v1/actions/"+url.PathEscape(name), body, "maidkit")
 	if err != nil {
 		return ActionRunResult{}, err
 	}
@@ -465,6 +479,8 @@ type FileEntry struct {
 	Name     string
 	Path     string
 	IsDir    bool
+	Kind     string // file, directory, symlink, other
+	Mode     int
 	Size     int64
 	Modified string
 }
@@ -513,15 +529,14 @@ func ParseFileRootsResponse(raw map[string]any) []FileRoot {
 	return out
 }
 
-// FileRoots fetches GET /api/v1/file-roots, falling back to the older
-// GET /api/v1/files/roots route when the daemon answers 404.
+// FileRoots fetches GET /api/v1/files/roots (using filesSecret when set).
 func (c *Client) FileRoots(ctx context.Context) ([]FileRoot, error) {
-	raw, err := c.GetRaw(ctx, "/api/v1/file-roots")
+	raw, err := c.GetRawWithSecret(ctx, "/api/v1/files/roots", c.effectiveFilesSecret())
 	if err != nil {
 		if !IsRouteMissing(err) {
 			return nil, err
 		}
-		raw, err = c.GetRaw(ctx, "/api/v1/files/roots")
+		raw, err = c.GetRawWithSecret(ctx, "/api/v1/file-roots", c.effectiveFilesSecret())
 		if err != nil {
 			return nil, err
 		}
@@ -597,14 +612,23 @@ func ParseFileList(raw map[string]any) []FileEntry {
 				Name:     name,
 				Path:     path,
 				IsDir:    getMapBool(x, false, "is_dir", "isDir", "dir", "directory"),
+				Kind:     strings.ToLower(getMapString(x, "type", "kind")),
+				Mode:     getMapInt(x["mode"]),
 				Size:     getMapInt64(x["size"]),
 				Modified: getMapString(x, "modified", "modified_at", "mtime", "updated_at"),
 			}
 			if entry.Path == "" {
 				entry.Path = entry.Name
 			}
-			if kind := strings.ToLower(getMapString(x, "type", "kind")); kind == "dir" || kind == "directory" {
+			if entry.Kind == "dir" || entry.Kind == "directory" {
 				entry.IsDir = true
+				entry.Kind = "directory"
+			} else if entry.Kind == "" {
+				if entry.IsDir {
+					entry.Kind = "directory"
+				} else {
+					entry.Kind = "file"
+				}
 			}
 			out = append(out, entry)
 		}
@@ -612,30 +636,91 @@ func ParseFileList(raw map[string]any) []FileEntry {
 	return out
 }
 
-// ListFiles fetches GET /api/v1/files/list?path=...
+// ListFiles fetches GET /api/v1/files/list?path=... using filesSecret when set.
 func (c *Client) ListFiles(ctx context.Context, path string) ([]FileEntry, error) {
 	route := "/api/v1/files/list"
 	if trimmed := strings.TrimSpace(path); trimmed != "" {
 		route += "?path=" + url.QueryEscape(trimmed)
 	}
-	raw, err := c.GetRaw(ctx, route)
+	raw, err := c.GetRawWithSecret(ctx, route, c.effectiveFilesSecret())
 	if err != nil {
 		return nil, err
 	}
 	return ParseFileList(raw), nil
 }
 
+// StatFile fetches GET /api/v1/files/stat?path=...&follow=true|false.
+func (c *Client) StatFile(ctx context.Context, path string, follow bool) (FileEntry, error) {
+	q := url.Values{"path": {path}}
+	if follow {
+		q.Set("follow", "true")
+	} else {
+		q.Set("follow", "false")
+	}
+	raw, err := c.GetRawWithSecret(ctx, "/api/v1/files/stat?"+q.Encode(), c.effectiveFilesSecret())
+	if err != nil {
+		return FileEntry{}, err
+	}
+	kind := strings.ToLower(getMapString(raw, "type", "kind"))
+	isDir := getMapBool(raw, false, "is_dir", "isDir", "dir", "directory") || kind == "dir" || kind == "directory"
+	return FileEntry{
+		Name:     getMapString(raw, "name", "file"),
+		Path:     getMapString(raw, "path"),
+		IsDir:    isDir,
+		Kind:     kind,
+		Mode:     getMapInt(raw["mode"]),
+		Size:     getMapInt64(raw["size"]),
+		Modified: getMapString(raw, "modified", "modified_at", "mtime", "updated_at"),
+	}, nil
+}
+
+// MkdirFile creates a directory via POST /api/v1/files/mkdir.
+func (c *Client) MkdirFile(ctx context.Context, path string, parents bool) error {
+	_, err := c.PostSignedWithSecret(ctx, "/api/v1/files/mkdir", map[string]any{
+		"path": path, "parents": parents,
+	}, c.effectiveFilesSecret())
+	return err
+}
+
+// DeleteFile deletes a path via POST /api/v1/files/delete.
+func (c *Client) DeleteFile(ctx context.Context, path string, recursive bool) error {
+	_, err := c.PostSignedWithSecret(ctx, "/api/v1/files/delete", map[string]any{
+		"path": path, "recursive": recursive,
+	}, c.effectiveFilesSecret())
+	return err
+}
+
+// MoveFile moves/renames a path via POST /api/v1/files/move.
+func (c *Client) MoveFile(ctx context.Context, from, to string) error {
+	_, err := c.PostSignedWithSecret(ctx, "/api/v1/files/move", map[string]any{
+		"from": from, "to": to,
+	}, c.effectiveFilesSecret())
+	return err
+}
+
+// CopyFile copies a path via POST /api/v1/files/copy.
+func (c *Client) CopyFile(ctx context.Context, from, to string, overwrite bool) error {
+	_, err := c.PostSignedWithSecret(ctx, "/api/v1/files/copy", map[string]any{
+		"from": from, "to": to, "overwrite": overwrite,
+	}, c.effectiveFilesSecret())
+	return err
+}
+
 // AuditEntry is one execution audit record from GET /api/v1/audit.
 type AuditEntry struct {
-	ID       string
-	Action   string
-	Actor    string
-	Message  string
-	Status   string
-	Success  bool
-	ExitCode int
-	Time     time.Time
-	Output   string
+	ID          string
+	Action      string
+	DisplayName string
+	Source      string
+	Actor       string
+	Message     string
+	Status      string
+	Success     bool
+	ExitCode    int
+	DurationMs  int64
+	Time        time.Time
+	Output      string
+	Stderr      string
 }
 
 func parseAuditTime(v any) time.Time {
@@ -680,14 +765,21 @@ func ParseAudit(raw map[string]any) []AuditEntry {
 			continue
 		}
 		entry := AuditEntry{
-			ID:       getMapString(m, "id", "run_id", "runId"),
-			Action:   getMapString(m, "action", "kind", "event", "operation", "command"),
-			Actor:    getMapString(m, "actor", "invoked_by", "invokedBy", "user"),
-			Message:  getMapString(m, "message", "error", "detail", "summary"),
-			Status:   getMapString(m, "status", "result", "outcome"),
-			Success:  getMapBool(m, true, "ok", "success", "succeeded"),
-			ExitCode: getMapInt(m["exit_code"]),
-			Output:   getMapString(m, "output", "stdout", "log"),
+			ID:          getMapString(m, "id", "run_id", "runId"),
+			Action:      getMapString(m, "name", "action", "kind", "event", "operation", "command"),
+			DisplayName: getMapString(m, "display_name", "displayName"),
+			Source:      getMapString(m, "source"),
+			Actor:       getMapString(m, "actor", "invoked_by", "invokedBy", "user"),
+			Message:     getMapString(m, "message", "error", "detail", "summary"),
+			Status:      getMapString(m, "status", "result", "outcome"),
+			Success:     getMapBool(m, true, "ok", "success", "succeeded"),
+			ExitCode:    getMapInt(m["exit_code"]),
+			DurationMs:  getMapInt64(m["duration_ms"]),
+			Output:      getMapString(m, "output", "stdout", "log"),
+			Stderr:      getMapString(m, "stderr"),
+		}
+		if entry.Output == "" && entry.Stderr != "" {
+			entry.Output = entry.Stderr
 		}
 		if entry.ExitCode == 0 {
 			entry.ExitCode = getMapInt(m["exitCode"])
@@ -719,7 +811,7 @@ func ParseAudit(raw map[string]any) []AuditEntry {
 				entry.Success = true
 			}
 		}
-		if entry.Action == "" && entry.Message == "" && entry.Actor == "" && entry.ID == "" {
+		if entry.Action == "" && entry.DisplayName == "" && entry.Message == "" && entry.Actor == "" && entry.ID == "" && entry.Time.IsZero() {
 			continue
 		}
 		out = append(out, entry)
@@ -743,4 +835,131 @@ func (c *Client) Audit(ctx context.Context, limit int) ([]AuditEntry, error) {
 func (c *Client) ClearAudit(ctx context.Context) error {
 	_, err := c.Delete(ctx, "/api/v1/audit")
 	return err
+}
+
+// ReadFileContent reads a byte window from GET /api/v1/files/content using
+// filesSecret when configured.
+func (c *Client) ReadFileContent(ctx context.Context, path string, offset, limit int64) ([]byte, error) {
+	q := url.Values{"path": {path}}
+	if offset > 0 {
+		q.Set("offset", strconv.FormatInt(offset, 10))
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.FormatInt(limit, 10))
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/api/v1/files/content?"+q.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	if s := c.effectiveFilesSecret(); s != "" {
+		req.Header.Set("Authorization", "Bearer "+s)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, ErrUnauthorized
+	}
+	if !isSuccess(resp.StatusCode) {
+		if msg := errorMessage(body); msg != "" {
+			return nil, fmt.Errorf("maidcafe: %s", msg)
+		}
+		return nil, fmt.Errorf("maidcafe: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return body, nil
+}
+
+// WriteFileContent writes raw bytes via PUT /api/v1/files/content using
+// filesSecret when configured (8 MiB limit matching Dart).
+func (c *Client) WriteFileContent(ctx context.Context, path string, data []byte) error {
+	if len(data) > 8<<20 {
+		return fmt.Errorf("maidcafe: file payload exceeds 8 MiB limit")
+	}
+	q := url.Values{"path": {path}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.BaseURL+"/api/v1/files/content?"+q.Encode(), bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	if s := c.effectiveFilesSecret(); s != "" {
+		req.Header.Set("Authorization", "Bearer "+s)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return ErrUnauthorized
+	}
+	if !isSuccess(resp.StatusCode) {
+		if msg := errorMessage(body); msg != "" {
+			return fmt.Errorf("maidcafe: %s", msg)
+		}
+		return fmt.Errorf("maidcafe: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return nil
+}
+
+// MetricsHistoryPoint is one sample from GET /api/v1/metrics/history.
+type MetricsHistoryPoint struct {
+	Timestamp     time.Time
+	CPUPercent    float64
+	MemoryUsedPct float64
+	Load1         float64
+	CPUCount      int
+}
+
+// MetricsHistory fetches GET /api/v1/metrics/history?limit=N.
+func (c *Client) MetricsHistory(ctx context.Context, limit int) ([]MetricsHistoryPoint, error) {
+	if limit <= 0 {
+		limit = 40
+	}
+	raw, err := c.GetRaw(ctx, fmt.Sprintf("/api/v1/metrics/history?limit=%d", limit))
+	if err != nil {
+		return nil, err
+	}
+	items := listOf(raw["points"])
+	if items == nil {
+		items = listOf(raw["history"])
+	}
+	if items == nil {
+		items = listOf(raw["samples"])
+	}
+	if items == nil {
+		items = listOf(raw["data"])
+	}
+	out := make([]MetricsHistoryPoint, 0, len(items))
+	for _, item := range items {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		pt := MetricsHistoryPoint{
+			CPUPercent:    getMapFloat(m["cpu_percent"]),
+			MemoryUsedPct: getMapFloat(m["memory_used_percent"]),
+			Load1:         getMapFloat(m["load1"]),
+			CPUCount:      getMapInt(m["cpu_count"]),
+		}
+		for _, k := range []string{"timestamp", "time", "sent_at", "at"} {
+			if v, ok := m[k]; ok {
+				if t := parseAuditTime(v); !t.IsZero() {
+					pt.Timestamp = t
+					break
+				}
+			}
+		}
+		out = append(out, pt)
+	}
+	return out, nil
 }

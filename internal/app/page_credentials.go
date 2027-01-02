@@ -145,7 +145,7 @@ func (a *App) openCredentialEditor(credential *model.Credential) {
 }
 
 func (a *App) credentialDialog() {
-	iui.Dialog(a.credentialFormOpen, iui.DialogOptions{
+	appDialog(a.credentialFormOpen, iui.DialogOptions{
 		Title: "Credential", MaxWidth: 560, MaxHeight: 760,
 		OnClose: func() {
 			a.credentialFormOpen.Set(false)

@@ -757,7 +757,7 @@ func (a *App) packagesHeader(srv model.Server, m *serverMetric, st *serverDetail
 				}
 				ui.Box().Style(s.Grow(1))
 				if loading {
-					ui.Spinner().Style(s.Width(16), s.Height(16), s.TextColor(p.Primary), s.NoShrink(true))
+					a.appSpinner(16)
 				}
 				iui.Button("Refresh indexes", iui.ButtonOptions{
 					Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: busy,
@@ -814,7 +814,10 @@ func (a *App) packagesHeader(srv model.Server, m *serverMetric, st *serverDetail
 func (a *App) detailPackagesTab(srv model.Server, m *serverMetric, st *serverDetailState) {
 	p := a.colors
 	ps := packagesStateFor(st)
-	root := ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)))
+	root := ui.Column().Style(s.Of(
+		tabBodyMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
+		s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0),
+	))
 	root.Children(func() {
 		a.packagesHeader(srv, m, st, ps)
 		iui.ScrollView(iui.ScrollOptions{Color: p.Container}, func() {
@@ -836,7 +839,7 @@ func (a *App) detailPackagesTab(srv model.Server, m *serverMetric, st *serverDet
 					}
 					if loading && status == nil {
 						ui.Row().Style(s.Of(s.Padding(24), s.Justify(s.Center), s.Align(s.Center), s.Gap(8))).Children(func() {
-							ui.Spinner().Style(s.Width(18), s.Height(18), s.TextColor(p.Primary))
+							a.appSpinner(18)
 							ui.Text("Inspecting package managers…").Style(s.FontSize(13), s.TextColor(p.OnSurfaceVariant))
 						})
 						return
@@ -879,14 +882,14 @@ func (a *App) detailPackagesTab(srv model.Server, m *serverMetric, st *serverDet
 					}
 					if busy {
 						ui.Row().Style(s.Of(s.Gap(8), s.Align(s.Center))).Children(func() {
-							ui.Spinner().Style(s.Width(14), s.Height(14), s.TextColor(p.Primary))
+							a.appSpinner(14)
 							ui.Text("Running package action…").Style(s.FontSize(12), s.TextColor(p.OnSurfaceVariant))
 						})
 					}
 					switch {
 					case searching:
 						ui.Row().Style(s.Of(s.Padding(24), s.Justify(s.Center), s.Align(s.Center), s.Gap(8))).Children(func() {
-							ui.Spinner().Style(s.Width(18), s.Height(18), s.TextColor(p.Primary))
+							a.appSpinner(18)
 							ui.Text("Searching packages…").Style(s.FontSize(13), s.TextColor(p.OnSurfaceVariant))
 						})
 					case searchErr != "":

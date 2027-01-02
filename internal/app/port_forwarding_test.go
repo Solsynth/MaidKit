@@ -15,9 +15,7 @@ func TestForwardingTabFormPresetsAndActiveRows(t *testing.T) {
 	srv := addDetailTestServer(t, application)
 	application.openServerDetail(srv)
 	tt.Frame()
-	if err := tt.Click("Forwarding"); err != nil {
-		t.Fatal(err)
-	}
+	clickDetailTab(t, tt, "Forwarding")
 	st := application.detailStateFor(srv.ID)
 	waitFor(t, tt, func() bool { return st.tab.Peek() == "forwarding" }, "forwarding tab")
 	fs := application.forwardingState(st)

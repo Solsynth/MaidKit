@@ -9,6 +9,15 @@ import (
 const (
 	uiFontSans = "IBM Plex Sans"
 	uiFontMono = "IBM Plex Mono"
+
+	// MaidKit desktop corner-radius scale, matching Flutter's MaidKitRadius
+	// (4/8/12/16/24) rather than Island's phone-sized 20/28.
+	radiusXS   float32 = 4
+	radiusSm   float32 = 8
+	radiusMd   float32 = 12
+	radiusLg   float32 = 16
+	radiusXl   float32 = 24
+	radiusPill float32 = 999
 )
 
 // applyLook derives the Material 3 colours for the current seed colour and
@@ -104,7 +113,7 @@ func (a *App) makeUITheme(dark bool) *ui.Theme {
 	t.FocusRingOffset = 2
 	t.Scrollbar = c.OnSurfaceVariant.Alpha(0.35)
 	t.ScrollbarWidth = 6
-	t.Radius = iui.RadiusControl
+	t.Radius = radiusMd
 	t.Font = uiFontSans
 	t.FontSize = iui.FontBodySize
 	t.Spacing = 4

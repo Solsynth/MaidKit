@@ -11,6 +11,18 @@ import (
 	"src.solsynth.dev/islandui/iuf/ui"
 )
 
+// appDialog presents an IslandUI dialog whose body has consistent insets.
+// iui.Dialog leaves body padding to the caller; MaidKit's dialogs are forms,
+// notes, and lists aligned with the header's horizontal inset.
+func appDialog(open *ui.Signal[bool], o iui.DialogOptions, body func()) {
+	iui.Dialog(open, o, func() {
+		ui.Column().Style(s.Of(
+			s.Width(s.Fill),
+			s.Padding(4, 20, 20, 20),
+		)).Children(body)
+	})
+}
+
 func dialogActions(cancelLabel string, onCancel func(), confirmLabel string, tone iui.Tone, onConfirm func(), disabled func() bool) ui.Element {
 	row := ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Align(s.Center), s.Width(s.Fill), s.PaddingTop(4))
 	row.Children(func() {
@@ -30,7 +42,7 @@ func dialogActions(cancelLabel string, onCancel func(), confirmLabel string, ton
 
 // confirmDialog renders the shared confirmation dialog.
 func (a *App) confirmDialog() {
-	iui.Dialog(a.confirmOpen, iui.DialogOptions{
+	appDialog(a.confirmOpen, iui.DialogOptions{
 		Title: "Confirm action",
 		OnClose: func() {
 			a.confirmAction.Set(nil)
@@ -59,7 +71,7 @@ func (a *App) confirmDialog() {
 
 // serverEditorDialog renders the server create/edit form.
 func (a *App) serverEditorDialog() {
-	iui.Dialog(a.serverFormOpen, iui.DialogOptions{
+	appDialog(a.serverFormOpen, iui.DialogOptions{
 		Title:     "Server",
 		MaxWidth:  620,
 		MaxHeight: 720,
@@ -241,7 +253,7 @@ func (a *App) serverFormBody(form *serverForm) {
 
 // importDialog renders the connection import flow.
 func (a *App) importDialog() {
-	iui.Dialog(a.importOpen, iui.DialogOptions{
+	appDialog(a.importOpen, iui.DialogOptions{
 		Title:     "Import connections",
 		MaxWidth:  620,
 		MaxHeight: 680,
@@ -361,7 +373,7 @@ func candidateSummary(c *importCandidateUI) string {
 
 // exportDialog renders connection export options.
 func (a *App) exportDialog() {
-	iui.Dialog(a.exportOpen, iui.DialogOptions{
+	appDialog(a.exportOpen, iui.DialogOptions{
 		Title:    "Export connections",
 		MaxWidth: 520,
 		OnClose:  func() { a.exportState.Set(nil) },
@@ -397,7 +409,7 @@ func (a *App) exportDialog() {
 
 // backupDialog renders vault backup export/import.
 func (a *App) backupDialog() {
-	iui.Dialog(a.backupOpen, iui.DialogOptions{
+	appDialog(a.backupOpen, iui.DialogOptions{
 		Title:    "Vault backup",
 		MaxWidth: 520,
 		OnClose:  func() { a.backupState.Set(nil) },
@@ -446,7 +458,7 @@ func (a *App) backupDialog() {
 }
 
 func (a *App) createVaultDialog() {
-	iui.Dialog(a.createVaultOpen, iui.DialogOptions{
+	appDialog(a.createVaultOpen, iui.DialogOptions{
 		Title:    "New vault",
 		MaxWidth: 480,
 		OnClose: func() {
@@ -475,7 +487,7 @@ func (a *App) createVaultDialog() {
 }
 
 func (a *App) changePasswordDialog() {
-	iui.Dialog(a.changePassOpen, iui.DialogOptions{
+	appDialog(a.changePassOpen, iui.DialogOptions{
 		Title:    "Change vault password",
 		MaxWidth: 480,
 		OnClose: func() {

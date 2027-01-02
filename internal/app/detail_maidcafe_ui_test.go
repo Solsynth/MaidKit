@@ -484,7 +484,7 @@ managedComposes = []
 	}
 	waitFor(t, tt, func() bool {
 		return calls.countContaining("base64 -d") >= 1 &&
-			calls.countContaining("systemctl reload maidcafe-daemon 2>/dev/null || systemctl restart maidcafe-daemon") >= 1 &&
+			calls.countContaining("systemctl restart maidcafe-daemon") >= 1 &&
 			calls.countContaining("cat /etc/maidcafe/config.toml") >= 2
 	}, "structured config SSH save and reload")
 

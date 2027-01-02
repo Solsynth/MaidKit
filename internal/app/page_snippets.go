@@ -125,7 +125,7 @@ func (a *App) openSnippetEditor(snippet *model.Snippet) {
 }
 
 func (a *App) snippetDialog() {
-	iui.Dialog(a.snippetFormOpen, iui.DialogOptions{
+	appDialog(a.snippetFormOpen, iui.DialogOptions{
 		Title: "Snippet", MaxWidth: 620, MaxHeight: 720,
 		OnClose: func() {
 			a.snippetFormOpen.Set(false)

@@ -15,6 +15,10 @@ func TestClientDirectMetricsAndHealth(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/health":
+			if r.Header.Get("Authorization") != "Bearer top-secret" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "version": "1.4.2"})
 		case "/api/v1/metrics":
 			if r.Header.Get("Authorization") != "Bearer top-secret" {

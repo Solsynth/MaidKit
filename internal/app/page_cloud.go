@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"maidkit/internal/cloud"
@@ -332,6 +333,7 @@ func (a *App) cloudDaemonDetail(id string) {
 		})
 		iui.SegmentedTabs(c.detailTab, []iui.Tab{
 			{Key: "containers", Label: "Containers"},
+			{Key: "operations", Label: "Operations"},
 			{Key: "logs", Label: "Logs"},
 			{Key: "actions", Label: "Actions"},
 		})
@@ -351,10 +353,12 @@ func (a *App) cloudDaemonDetail(id string) {
 		})
 		ui.DynamicOn(c.detailTab.Get, func(tab string) {
 			switch tab {
+			case "operations":
+				a.cloudDaemonActions(id, true)
 			case "logs":
 				a.cloudDaemonLogs()
 			case "actions":
-				a.cloudDaemonActions(id)
+				a.cloudDaemonActions(id, false)
 			default:
 				a.cloudDaemonContainers()
 			}
@@ -377,40 +381,62 @@ func (a *App) cloudDaemonContainers() {
 			})
 			return
 		}
-		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-			for _, item := range items {
-				item := item
-				row := ui.Row().Style(s.Of(
-					s.Width(s.Fill), s.Padding(10, 12), s.Gap(10), s.Align(s.Center), s.Wrap(true),
-					s.Radius(iui.RadiusControl), s.Background(iui.CardBg),
-				))
-				name := item.Name
-				if name == "" {
-					name = item.ContainerID
-				}
-				row.Children(func() {
-					ui.Column().Style(s.Grow(1), s.MinWidth(180), s.Gap(2)).Children(func() {
-						ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
-							ui.Text(name).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent))
-							if item.State != "" {
-								iui.Chip(item.State)
+		groups := map[string][]cloud.ContainerRecord{}
+		for _, item := range items {
+			key := strings.TrimSpace(item.ComposeProject)
+			if key == "" {
+				key = "Standalone"
+			}
+			groups[key] = append(groups[key], item)
+		}
+		projects := make([]string, 0, len(groups))
+		for k := range groups {
+			projects = append(projects, k)
+		}
+		sort.Strings(projects)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			for _, project := range projects {
+				group := groups[project]
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.PaddingTop(4)).Children(func() {
+					ui.Text(project).Style(s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent), s.Grow(1))
+					ui.Text(fmt.Sprintf("%d", len(group))).Style(s.FontSize(11.5), s.TextColor(iui.Faint))
+				})
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					for _, item := range group {
+						item := item
+						row := ui.Row().Style(s.Of(
+							s.Width(s.Fill), s.Padding(10, 12), s.Gap(10), s.Align(s.Center), s.Wrap(true),
+							s.Radius(iui.RadiusControl), s.Background(iui.CardBg),
+						))
+						name := item.Name
+						if name == "" {
+							name = item.ContainerID
+						}
+						row.Children(func() {
+							ui.Column().Style(s.Grow(1), s.MinWidth(180), s.Gap(2)).Children(func() {
+								ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+									ui.Text(name).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent))
+									if item.State != "" {
+										iui.Chip(item.State)
+									}
+								})
+								line := item.Image
+								if item.Status != "" {
+									if line != "" {
+										line += " · "
+									}
+									line += item.Status
+								}
+								if line != "" {
+									ui.Text(line).Style(s.FontSize(11.5), s.TextColor(iui.Dim))
+								}
+							})
+							if item.LastSeenAt != nil && !item.LastSeenAt.IsZero() {
+								ui.Text(item.LastSeenAt.Local().Format("01/02 15:04")).Style(iui.MonoStyle, s.FontSize(10.5), s.TextColor(iui.Faint))
 							}
-							if item.ComposeProject != "" {
-								iui.Chip(item.ComposeProject)
-							}
+							iui.CopyButton(item.ContainerID, iui.CopyOptions{Label: "Copy container ID " + name})
 						})
-						line := item.Image
-						if item.Status != "" {
-							if line != "" {
-								line += " · "
-							}
-							line += item.Status
-						}
-						if line != "" {
-							ui.Text(line).Style(s.FontSize(11.5), s.TextColor(iui.Dim))
-						}
-					})
-					iui.CopyButton(item.ContainerID, iui.CopyOptions{Label: "Copy container ID " + name})
+					}
 				})
 			}
 		})
@@ -443,10 +469,10 @@ func (a *App) cloudDaemonLogs() {
 					continue
 				}
 				meta := ""
-				if !entry.Timestamp.IsZero() {
-					meta = entry.Timestamp.UTC().Format("15:04:05")
-				} else if !entry.ReceivedAt.IsZero() {
-					meta = entry.ReceivedAt.UTC().Format("15:04:05")
+				if entry.Timestamp != nil && !entry.Timestamp.IsZero() {
+					meta = entry.Timestamp.Local().Format("01/02 15:04:05")
+				} else if entry.ReceivedAt != nil && !entry.ReceivedAt.IsZero() {
+					meta = entry.ReceivedAt.Local().Format("01/02 15:04:05")
 				}
 				if entry.ContainerID != "" {
 					if meta != "" {
@@ -465,7 +491,22 @@ func (a *App) cloudDaemonLogs() {
 	})
 }
 
-func (a *App) cloudDaemonActions(daemonID string) {
+func isNativeCloudOp(name string) bool {
+	return strings.HasPrefix(name, "container.") ||
+		strings.HasPrefix(name, "compose.") ||
+		strings.HasPrefix(name, "systemd.") ||
+		name == "process.kill"
+}
+
+func isDestructiveCloudOp(name string) bool {
+	switch name {
+	case "container.kill", "container.remove", "container.stop", "compose.stop", "process.kill":
+		return true
+	}
+	return strings.HasPrefix(name, "systemd.") && strings.HasSuffix(name, ".stop")
+}
+
+func (a *App) cloudDaemonActions(daemonID string, nativeOnly bool) {
 	c := a.cloud
 	ui.Dynamic(func() {
 		if c.detailBusy.Get() {
@@ -481,12 +522,24 @@ func (a *App) cloudDaemonActions(daemonID string) {
 			if res := c.actionResult.Get(); res != nil {
 				a.cloudActionResult(res)
 			}
-			actions := c.actions.Get()
+			allActions := c.actions.Get()
+			actions := make([]cloud.Action, 0, len(allActions))
+			for _, act := range allActions {
+				if isNativeCloudOp(act.Name) == nativeOnly {
+					actions = append(actions, act)
+				}
+			}
 			if len(actions) == 0 {
+				title := "No actions available"
+				body := "Action scripts exposed by this daemon through the cloud are listed here."
+				if nativeOnly {
+					title = "No operations available"
+					body = "Native daemon operations (container, compose, systemd, process) appear here."
+				}
 				iui.EmptyState(iui.EmptyStateOptions{
 					Icon:  iui.BoltIcon,
-					Title: "No actions available",
-					Body:  "Action scripts exposed by this daemon through the cloud are listed here.",
+					Title: title,
+					Body:  body,
 				})
 				return
 			}
@@ -497,16 +550,33 @@ func (a *App) cloudDaemonActions(daemonID string) {
 						s.Width(s.Fill), s.Padding(10, 12), s.Gap(12), s.Align(s.Center), s.Wrap(true),
 						s.Radius(iui.RadiusControl), s.Background(iui.CardBg),
 					))
+					label := action.Name
+					if strings.TrimSpace(action.DisplayName) != "" {
+						label = action.DisplayName
+					}
+					kind := iui.KindNeutral
+					if isDestructiveCloudOp(action.Name) {
+						kind = iui.KindDanger
+					}
 					row.Children(func() {
 						ui.Column().Style(s.Grow(1), s.MinWidth(160), s.Gap(2)).Children(func() {
-							ui.Text(action.Name).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent))
+							ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+								ui.Text(label).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent))
+								if !action.Enabled {
+									iui.Chip("Disabled")
+								}
+							})
+							meta := action.Name
 							if action.Description != "" {
-								ui.Text(action.Description).Style(s.FontSize(11.5), s.TextColor(iui.Dim))
+								meta = action.Description
+							}
+							if meta != label {
+								ui.Text(meta).Style(s.FontSize(11.5), s.TextColor(iui.Dim))
 							}
 						})
-						disabled := c.actionBusy.Get() != ""
+						disabled := c.actionBusy.Get() != "" || !action.Enabled
 						iui.Button("Run "+action.Name, iui.ButtonOptions{
-							Kind: iui.KindNeutral, Size: iui.SizeXSmall, Disabled: disabled,
+							Kind: kind, Size: iui.SizeXSmall, Disabled: disabled,
 							OnClick: func() { c.confirmRunAction(daemonID, action.Name) },
 						})
 					})

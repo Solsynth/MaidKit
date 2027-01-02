@@ -748,7 +748,7 @@ func (a *App) runtimeHistoryView(loading bool, errMsg string, samples []maidcafe
 	box.Children(func() {
 		if loading {
 			ui.Row().Style(s.Of(s.Gap(8), s.Align(s.Center))).Children(func() {
-				ui.Spinner().Style(s.Width(14), s.Height(14), s.TextColor(p.Primary))
+				a.appSpinner(14)
 				ui.Text("Loading history…").Style(s.FontSize(11.5), s.TextColor(p.OnSurfaceVariant))
 			})
 			return
@@ -847,7 +847,7 @@ func (a *App) watchedProcessCard(srv model.Server, m *serverMetric, st *serverDe
 
 func (a *App) runtimeAddWatchedDialog(srv model.Server, m *serverMetric, st *serverDetailState, rs *runtimeTabState) {
 	p := a.colors
-	iui.Dialog(rs.addOpen, iui.DialogOptions{
+	appDialog(rs.addOpen, iui.DialogOptions{
 		Title:    "Add watched process",
 		MaxWidth: 440,
 		OnClose:  func() { rs.addOpen.Set(false) },
@@ -922,7 +922,7 @@ func (a *App) runtimeToolbar(srv model.Server, m *serverMetric, st *serverDetail
 				}
 				ui.Box().Style(s.Grow(1))
 				if loading {
-					ui.Spinner().Style(s.Width(14), s.Height(14), s.TextColor(p.Primary), s.NoShrink(true))
+					a.appSpinner(14)
 				}
 				iui.IconButton("Refresh runtimes", iui.RefreshIcon, iui.ButtonOptions{
 					Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: loading,
@@ -974,7 +974,7 @@ func (a *App) detailRuntimeTab(srv model.Server, m *serverMetric, st *serverDeta
 				wrap.Children(func() {
 					if loading && snapshot == nil {
 						ui.Row().Style(s.Of(s.Padding(24), s.Justify(s.Center), s.Align(s.Center), s.Gap(8))).Children(func() {
-							ui.Spinner().Style(s.Width(18), s.Height(18), s.TextColor(p.Primary))
+							a.appSpinner(18)
 							ui.Text("Collecting runtime metrics…").Style(s.FontSize(13), s.TextColor(p.OnSurfaceVariant))
 						})
 						return

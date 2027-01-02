@@ -106,7 +106,9 @@ func TestBuildInstallScriptMarkersAndEmbeddedConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"useradd --system --home /var/lib/maidcafe --create-home maidcafe",
+		"getent group maidcafe >/dev/null 2>&1 || groupadd --system maidcafe",
+		"useradd --system --home /var/lib/maidcafe --create-home --gid maidcafe maidcafe",
+		"RuntimeDirectoryPreserve=yes",
 		"curl --fail --location --retry 3 --silent --show-error",
 		`tar -xf "$work_dir/maidcafe-daemon.tar" -C "$work_dir/extracted"`,
 		`find "$work_dir/extracted" -type f -name maidcafe-daemon`,
@@ -299,8 +301,11 @@ func TestConnectivityChecks(t *testing.T) {
 	defer healthSrv.Close()
 
 	reports := CheckConnectivity(context.Background(), ConnectivityOptions{DirectURL: healthSrv.URL, Secret: secret})
-	if len(reports) != 1 {
+	if len(reports) != 2 {
 		t.Fatalf("reports = %+v", reports)
+	}
+	if !reports[1].Relay || reports[1].Configured || len(reports[1].Steps) != 1 || reports[1].Steps[0].Status != ConnectivitySkipped {
+		t.Fatalf("relay skipped report = %+v", reports[1])
 	}
 	rep := reports[0]
 	if !rep.Configured || !rep.OK() || rep.Failed() || len(rep.Steps) != 2 {

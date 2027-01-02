@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"log"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -48,13 +48,37 @@ var ErrRouteMissing = errors.New("maidcafe: endpoint not supported (404)")
 
 // Client speaks to one MaidCafe daemon endpoint.
 type Client struct {
-	BaseURL   string
-	Secret    string
-	Transport Transport
-	Version   string
+	BaseURL        string
+	Secret         string
+	TerminalSecret string
+	AgentSecret    string
+	FilesSecret    string
+	Transport      Transport
+	Version        string
 
 	http    *http.Client
 	forward *sshx.Forward
+}
+
+func (c *Client) effectiveTerminalSecret() string {
+	if s := strings.TrimSpace(c.TerminalSecret); s != "" {
+		return s
+	}
+	return strings.TrimSpace(c.Secret)
+}
+
+func (c *Client) effectiveAgentSecret() string {
+	if s := strings.TrimSpace(c.AgentSecret); s != "" {
+		return s
+	}
+	return c.effectiveTerminalSecret()
+}
+
+func (c *Client) effectiveFilesSecret() string {
+	if s := strings.TrimSpace(c.FilesSecret); s != "" {
+		return s
+	}
+	return strings.TrimSpace(c.Secret)
 }
 
 // OpenDirect opens a Client at baseURL (e.g. "https://host:8747" or a local
@@ -76,28 +100,58 @@ func OpenDirect(ctx context.Context, baseURL, secret string) (*Client, error) {
 
 // OpenOverSSH forwards remotePort on 127.0.0.1 through conn and opens a Client
 // against the local forwarded listener. Closing the Client closes the forward.
+// Retries transient forward/health failures 3 times with backoff, matching Dart.
 func OpenOverSSH(ctx context.Context, conn *sshx.Conn, remotePort int, secret string) (*Client, error) {
 	if remotePort <= 0 {
 		remotePort = DefaultPort
 	}
-	fwd, err := conn.ForwardLocal("127.0.0.1:0", fmt.Sprintf("127.0.0.1:%d", remotePort))
-	if err != nil {
-		return nil, err
-	}
-	c := &Client{
-		BaseURL:   "http://" + fwd.Addr(),
-		Secret:    strings.TrimSpace(secret),
-		Transport: TransportHTTPSOverSSH,
-		http: &http.Client{
-			Timeout: 8 * time.Second,
-		},
-		forward: fwd,
-	}
-	if err := c.ProbeHealth(ctx); err != nil {
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Duration(attempt) * 250 * time.Millisecond):
+			}
+		}
+		fwd, err := conn.ForwardLocal("127.0.0.1:0", fmt.Sprintf("127.0.0.1:%d", remotePort))
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		c := &Client{
+			BaseURL:   "http://" + fwd.Addr(),
+			Secret:    strings.TrimSpace(secret),
+			Transport: TransportHTTPSOverSSH,
+			http: &http.Client{
+				Timeout: 8 * time.Second,
+			},
+			forward: fwd,
+		}
+		err = c.ProbeHealth(ctx)
+		if err == nil {
+			log.Printf("maidcafe: SSH forward established to 127.0.0.1:%d via %s (version=%q)", remotePort, fwd.Addr(), c.Version)
+			return c, nil
+		}
+		log.Printf("maidcafe: SSH forward health probe failed (port=%d attempt=%d/3): %v", remotePort, attempt+1, err)
+		if errors.Is(err, ErrUnauthorized) {
+			if probe, perr := ProbeConfigOverSSH(ctx, conn); perr == nil && probe != nil && probe.Secret != "" && probe.Secret != c.Secret {
+				log.Printf("maidcafe: retrying SSH forward on port %d with secret from remote config", remotePort)
+				c.Secret = probe.Secret
+				if err2 := c.ProbeHealth(ctx); err2 == nil {
+					log.Printf("maidcafe: SSH forward established on retry to 127.0.0.1:%d via %s", remotePort, fwd.Addr())
+					return c, nil
+				} else {
+					log.Printf("maidcafe: SSH forward retry failed (port=%d): %v", remotePort, err2)
+				}
+			}
+			_ = c.Close()
+			return nil, err
+		}
 		_ = c.Close()
-		return nil, err
+		lastErr = err
 	}
-	return c, nil
+	return nil, lastErr
 }
 
 // Close releases any SSH local forward owned by this client.
@@ -119,11 +173,11 @@ func (c *Client) ForwardAddr() string {
 	return c.forward.Addr()
 }
 
-// ProbeHealth calls the unauthenticated GET /health endpoint and records the
-// daemon version if present.
+// ProbeHealth calls GET /health (sending the Bearer secret when present) and
+// records the daemon version if present.
 func (c *Client) ProbeHealth(ctx context.Context) error {
 	var raw map[string]any
-	if err := c.getJSON(ctx, "/health", false, &raw); err != nil {
+	if err := c.getJSON(ctx, "/health", true, &raw); err != nil {
 		return err
 	}
 	if v, ok := raw["version"].(string); ok {
@@ -218,42 +272,11 @@ func (c *Client) Processes(ctx context.Context) ([]Process, error) {
 }
 
 func (c *Client) getJSON(ctx context.Context, path string, auth bool, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+path, nil)
-	if err != nil {
-		return err
+	secret := ""
+	if auth {
+		secret = c.Secret
 	}
-	req.Header.Set("Accept", "application/json")
-	if auth && c.Secret != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Secret)
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode == http.StatusUnauthorized {
-		return ErrUnauthorized
-	}
-	if resp.StatusCode == http.StatusNotFound {
-		var errObj map[string]any
-		if json.Unmarshal(body, &errObj) != nil || errObj["error"] == nil {
-			return ErrRouteMissing
-		}
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("maidcafe: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	if len(body) == 0 {
-		return nil
-	}
-	if err := json.Unmarshal(body, out); err != nil {
-		return fmt.Errorf("maidcafe: decode %s: %w", path, err)
-	}
-	return nil
+	return c.doJSON(ctx, http.MethodGet, path, nil, secret, "", out)
 }
 
 // ParseMetrics converts a raw /api/v1/metrics JSON map into Metrics. Returns
@@ -468,27 +491,124 @@ func rootDisk(disks []model.DiskUsage) model.DiskUsage {
 	return disks[0]
 }
 
-// ConfigProbe holds the listen port and API secret discovered from
+// ConfigProbe holds the listen port and module secrets discovered from
 // /etc/maidcafe/config.toml over SSH.
 type ConfigProbe struct {
-	Port   int
-	Secret string
+	Port           int
+	Secret         string
+	TerminalSecret string
+	AgentSecret    string
+	FilesSecret    string
 }
 
-// ProbeConfigOverSSH reads /etc/maidcafe/config.toml on the remote host (if
-// readable) and extracts the daemon's listen port and API secret.
+const mccInfoCommand = `if [ -x /usr/local/bin/mcc ]; then /usr/local/bin/mcc info --json; elif command -v mcc >/dev/null 2>&1; then mcc info --json; else exit 127; fi`
+
+func parseMccInfoConfig(output string) (string, bool) {
+	start := strings.Index(output, "{")
+	end := strings.LastIndex(output, "}")
+	if start < 0 || end <= start {
+		return "", false
+	}
+	var doc map[string]any
+	if json.Unmarshal([]byte(output[start:end+1]), &doc) != nil {
+		return "", false
+	}
+	if ok, _ := doc["ok"].(bool); !ok {
+		return "", false
+	}
+	configText, hasFull := doc["configText"].(string)
+	daemonSection, hasDaemon := doc["daemonSection"].(string)
+	if !hasFull && !hasDaemon {
+		return "", false
+	}
+	if strings.TrimSpace(configText) != "" {
+		return configText, true
+	}
+	return daemonSection, true
+}
+
+func secretState(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "empty"
+	}
+	return "present"
+}
+
+// ProbeConfigOverSSH discovers the daemon's listen port and module secrets
+// using `mcc info --json` (direct, then sudo -n), falling back to reading
+// /etc/maidcafe/config.toml (direct, then sudo -n).
 func ProbeConfigOverSSH(ctx context.Context, conn *sshx.Conn) (*ConfigProbe, error) {
+	return ProbeConfigOverSSHWithPassword(ctx, conn, "")
+}
+
+// ProbeConfigOverSSHWithPassword is like ProbeConfigOverSSH and also tries
+// `sudo -S -p ""` with sudoPassword when passwordless sudo is unavailable.
+func ProbeConfigOverSSHWithPassword(ctx context.Context, conn *sshx.Conn, sudoPassword string) (*ConfigProbe, error) {
 	if conn == nil {
 		return nil, errors.New("maidcafe: no SSH connection")
 	}
-	out, err := conn.Run(ctx, `cat /etc/maidcafe/config.toml 2>/dev/null || true`)
+	// 1. Preferred modern path: `mcc info --json` (direct, sudo -n, then sudo -S).
+	if out, err := conn.Run(ctx, mccInfoCommand); err == nil {
+		if cfgText, ok := parseMccInfoConfig(out); ok {
+			p := ParseConfigTOML(cfgText)
+			log.Printf("maidcafe: discovered config via mcc info --json (port=%d metricsSecret=%s terminalSecret=%s filesSecret=%s)",
+				p.Port, secretState(p.Secret), secretState(p.TerminalSecret), secretState(p.FilesSecret))
+			return p, nil
+		}
+		if strings.TrimSpace(out) != "" {
+			log.Printf("maidcafe: mcc info --json returned unparseable output (%d bytes)", len(out))
+		}
+	} else {
+		log.Printf("maidcafe: mcc info --json unavailable: %v", err)
+	}
+	wrappedMcc := strings.ReplaceAll(mccInfoCommand, `'`, `'\''`)
+	sudoMcc := `if command -v sudo >/dev/null 2>&1; then sudo -n sh -c '` + wrappedMcc + `' 2>/dev/null || true; fi`
+	if out, err := conn.Run(ctx, sudoMcc); err == nil {
+		if cfgText, ok := parseMccInfoConfig(out); ok {
+			p := ParseConfigTOML(cfgText)
+			log.Printf("maidcafe: discovered config via sudo -n mcc info --json (port=%d metricsSecret=%s terminalSecret=%s filesSecret=%s)",
+				p.Port, secretState(p.Secret), secretState(p.TerminalSecret), secretState(p.FilesSecret))
+			return p, nil
+		}
+	} else {
+		log.Printf("maidcafe: sudo -n mcc info --json failed: %v", err)
+	}
+	pw := strings.TrimSpace(sudoPassword)
+	if pw != "" {
+		sudoSMcc := `if command -v sudo >/dev/null 2>&1; then sudo -S -p "" sh -c '` + wrappedMcc + `' 2>/dev/null || true; fi`
+		if out, err := conn.RunWithStdin(ctx, sudoSMcc, pw+"\n"); err == nil {
+			if cfgText, ok := parseMccInfoConfig(out); ok {
+				p := ParseConfigTOML(cfgText)
+				log.Printf("maidcafe: discovered config via sudo -S mcc info --json (port=%d metricsSecret=%s terminalSecret=%s filesSecret=%s)",
+					p.Port, secretState(p.Secret), secretState(p.TerminalSecret), secretState(p.FilesSecret))
+				return p, nil
+			}
+		} else {
+			log.Printf("maidcafe: sudo -S mcc info --json failed: %v", err)
+		}
+	}
+
+	// 2. Fallback: read /etc/maidcafe/config.toml directly, sudo -n, then sudo -S.
+	script := `if [ -r /etc/maidcafe/config.toml ]; then cat /etc/maidcafe/config.toml; elif command -v sudo >/dev/null 2>&1; then sudo -n cat /etc/maidcafe/config.toml 2>/dev/null || true; fi`
+	out, err := conn.Run(ctx, script)
 	if err != nil {
+		log.Printf("maidcafe: failed to read /etc/maidcafe/config.toml over SSH: %v", err)
 		return nil, err
 	}
+	if strings.TrimSpace(out) == "" && pw != "" {
+		sudoSCat := `if command -v sudo >/dev/null 2>&1; then sudo -S -p "" cat /etc/maidcafe/config.toml 2>/dev/null || true; fi`
+		if out2, err2 := conn.RunWithStdin(ctx, sudoSCat, pw+"\n"); err2 == nil {
+			out = out2
+		}
+	}
 	if strings.TrimSpace(out) == "" {
+		log.Printf("maidcafe: config not found (neither mcc info --json nor readable /etc/maidcafe/config.toml)")
 		return nil, errors.New("maidcafe: config not found")
 	}
-	return ParseConfigTOML(out), nil
+	p := ParseConfigTOML(out)
+	log.Printf("maidcafe: discovered config via /etc/maidcafe/config.toml (port=%d metricsSecret=%s terminalSecret=%s filesSecret=%s)",
+		p.Port, secretState(p.Secret), secretState(p.TerminalSecret), secretState(p.FilesSecret))
+	return p, nil
 }
 
 var (
@@ -496,10 +616,26 @@ var (
 	reMetricsSecret = regexp.MustCompile(`(?m)^\s*metricsSecret\s*=\s*"([^"]*)"`)
 )
 
-// ParseConfigTOML leniently extracts listen port and metricsSecret from a
+// ParseConfigTOML leniently extracts listen port and module secrets from a
 // MaidCafe config.toml file.
 func ParseConfigTOML(text string) *ConfigProbe {
 	p := &ConfigProbe{Port: DefaultPort}
+	cfg := ParseDaemonConfig(text)
+	if cfg.Port > 0 && cfg.Port <= 65535 {
+		p.Port = cfg.Port
+	}
+	if cfg.MetricsSecret != "" {
+		p.Secret = strings.TrimSpace(cfg.MetricsSecret)
+	}
+	if cfg.TerminalSecret != "" {
+		p.TerminalSecret = strings.TrimSpace(cfg.TerminalSecret)
+	}
+	if cfg.AgentSecret != "" {
+		p.AgentSecret = strings.TrimSpace(cfg.AgentSecret)
+	}
+	if cfg.FilesSecret != "" {
+		p.FilesSecret = strings.TrimSpace(cfg.FilesSecret)
+	}
 	if m := reListen.FindStringSubmatch(text); len(m) == 2 {
 		addr := strings.TrimSpace(m[1])
 		if idx := strings.LastIndex(addr, ":"); idx >= 0 {
@@ -508,8 +644,10 @@ func ParseConfigTOML(text string) *ConfigProbe {
 			}
 		}
 	}
-	if m := reMetricsSecret.FindStringSubmatch(text); len(m) == 2 {
-		p.Secret = strings.TrimSpace(m[1])
+	if p.Secret == "" {
+		if m := reMetricsSecret.FindStringSubmatch(text); len(m) == 2 {
+			p.Secret = strings.TrimSpace(m[1])
+		}
 	}
 	return p
 }

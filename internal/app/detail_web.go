@@ -1614,7 +1614,7 @@ func (a *App) webResultBanner(result *webServerTaskResult, onDismiss func()) {
 
 func (a *App) webLogsDialog(ws *webServerTabState) {
 	p := a.colors
-	iui.Dialog(ws.logsOpen, iui.DialogOptions{
+	appDialog(ws.logsOpen, iui.DialogOptions{
 		Title:     "Web server logs",
 		MaxWidth:  900,
 		MaxHeight: 720,
@@ -1629,7 +1629,7 @@ func (a *App) webLogsDialog(ws *webServerTabState) {
 				switch {
 				case loading:
 					ui.Row().Style(s.Of(s.Gap(8), s.Align(s.Center))).Children(func() {
-						ui.Spinner().Style(s.Width(16), s.Height(16), s.TextColor(p.Primary))
+						a.appSpinner(16)
 						ui.Text("Loading logs…").Style(s.FontSize(12.5), s.TextColor(p.OnSurfaceVariant))
 					})
 				case errMsg != "":
@@ -1647,7 +1647,7 @@ func (a *App) webLogsDialog(ws *webServerTabState) {
 
 func (a *App) webEditorDialog(srv model.Server, st *serverDetailState, ws *webServerTabState) {
 	p := a.colors
-	iui.Dialog(ws.editorOpen, iui.DialogOptions{
+	appDialog(ws.editorOpen, iui.DialogOptions{
 		Title:     "Edit web server config",
 		MaxWidth:  960,
 		MaxHeight: 760,
@@ -1677,7 +1677,7 @@ func (a *App) webEditorDialog(srv model.Server, st *serverDetailState, ws *webSe
 				})
 				if loading {
 					ui.Row().Style(s.Of(s.Gap(8), s.Align(s.Center), s.Padding(16))).Children(func() {
-						ui.Spinner().Style(s.Width(16), s.Height(16), s.TextColor(p.Primary))
+						a.appSpinner(16)
 						ui.Text("Loading configuration…").Style(s.FontSize(12.5), s.TextColor(p.OnSurfaceVariant))
 					})
 				} else {
@@ -1795,7 +1795,7 @@ func (a *App) webServerHeader(srv model.Server, st *serverDetailState, ws *webSe
 				}
 				ui.Box().Style(s.Grow(1))
 				if busy || statusLoading || loading {
-					ui.Spinner().Style(s.Width(16), s.Height(16), s.TextColor(p.Primary), s.NoShrink(true))
+					a.appSpinner(16)
 				}
 				iui.IconButton("Refresh web servers", iui.RefreshIcon, iui.ButtonOptions{
 					Kind: iui.KindQuiet, Size: iui.SizeSmall,
@@ -1876,7 +1876,10 @@ func (a *App) webServerHeader(srv model.Server, st *serverDetailState, ws *webSe
 func (a *App) detailWebServerTab(srv model.Server, st *serverDetailState) {
 	p := a.colors
 	ws := webStateFor(st)
-	root := ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)))
+	root := ui.Column().Style(s.Of(
+		tabBodyMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
+		s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0),
+	))
 	root.Children(func() {
 		a.webServerHeader(srv, st, ws)
 		iui.ScrollView(iui.ScrollOptions{Color: p.Container}, func() {
@@ -1896,7 +1899,7 @@ func (a *App) detailWebServerTab(srv model.Server, st *serverDetailState) {
 					}
 					if loading && len(detections) == 0 && status == nil {
 						ui.Row().Style(s.Of(s.Padding(24), s.Justify(s.Center), s.Align(s.Center), s.Gap(8))).Children(func() {
-							ui.Spinner().Style(s.Width(18), s.Height(18), s.TextColor(p.Primary))
+							a.appSpinner(18)
 							ui.Text("Detecting web servers…").Style(s.FontSize(13), s.TextColor(p.OnSurfaceVariant))
 						})
 						return
@@ -1938,7 +1941,7 @@ func (a *App) detailWebServerTab(srv model.Server, st *serverDetailState) {
 					if status == nil {
 						if statusLoading {
 							ui.Row().Style(s.Of(s.Padding(24), s.Justify(s.Center), s.Align(s.Center), s.Gap(8))).Children(func() {
-								ui.Spinner().Style(s.Width(18), s.Height(18), s.TextColor(p.Primary))
+								a.appSpinner(18)
 								ui.Text("Loading web server status…").Style(s.FontSize(13), s.TextColor(p.OnSurfaceVariant))
 							})
 						} else {
@@ -1976,7 +1979,7 @@ func (a *App) detailWebServerTab(srv model.Server, st *serverDetailState) {
 					}
 					if statusLoading {
 						ui.Row().Style(s.Of(s.Gap(8), s.Align(s.Center))).Children(func() {
-							ui.Spinner().Style(s.Width(14), s.Height(14), s.TextColor(p.Primary))
+							a.appSpinner(14)
 							ui.Text("Refreshing status…").Style(s.FontSize(12), s.TextColor(p.OnSurfaceVariant))
 						})
 					}

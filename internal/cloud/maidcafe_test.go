@@ -36,7 +36,7 @@ func TestCloudDaemonQuotaTicketEndpoints(t *testing.T) {
 		requests <- r.Method + " " + r.URL.RequestURI()
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/api/daemons":
-			_, _ = w.Write([]byte(`{"data":[{"id":"d1","name":"prod","enabled":true,"terminal_relay_enabled":true,"last_seen_at":"2026-01-01T00:00:00Z"}]}`))
+			_, _ = w.Write([]byte(`[{"id":"d1","name":"prod","enabled":true,"terminal_relay_enabled":true,"last_seen_at":"2026-01-01T00:00:00Z"}]`))
 		case r.Method == "POST" && r.URL.Path == "/api/daemons":
 			_, _ = w.Write([]byte(`{"daemon":{"id":"d2","name":"new","secret":"one-time"}}`))
 		case r.Method == "POST" && r.URL.Path == "/api/daemons/d1/terminal":
@@ -49,14 +49,36 @@ func TestCloudDaemonQuotaTicketEndpoints(t *testing.T) {
 			_, _ = w.Write([]byte(`{"session_id":"s1","ticket":"t1","expires_at":"2026-01-01T01:00:00Z","daemon_id":"d1"}`))
 		case r.URL.Path == "/api/workspaces/ws/quota":
 			_, _ = w.Write([]byte(`{"workspace_id":"ws","quotas":{"max_daemons":5,"polling_interval_seconds":60,"metrics_retention_days":14}}`))
+		case r.URL.Path == "/api/daemons/d1/metrics":
+			_, _ = w.Write([]byte(`[{"id":"m1","daemon_id":"d1","cpu_percent":12.5,"webhook_executions":7,"webhook_failures":1}]`))
 		case r.URL.Path == "/api/daemons/d1/health":
 			_, _ = w.Write([]byte(`{"daemon_id":"d1","score":87,"status":"degraded","evaluated_at":"2026-01-01T00:00:00Z","stale":false}`))
 		case r.URL.Path == "/api/notification-topics":
-			_, _ = w.Write([]byte(`{"data":[{"topic":"alarm","label":"Alarms"}]}`))
+			_, _ = w.Write([]byte(`[{"topic":"alarm","description":"Alarms"}]`))
+		case r.URL.Path == "/api/notification-preferences" && r.Method == "GET":
+			if r.URL.Query().Get("workspace_id") != "ws" || r.URL.Query().Get("daemon_id") != "d1" {
+				http.Error(w, `{"error":"missing query"}`, http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte(`[{"id":"p1","workspace_id":"ws","daemon_id":"d1","topic":"alarm","preference":2}]`))
 		case r.URL.Path == "/api/daemons/d1/notification-preferences/alarm" && r.Method == "PUT":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["workspace_id"] != "ws" || body["preference"].(float64) != 2 {
+				http.Error(w, `{"error":"missing workspace_id"}`, http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		case r.URL.Path == "/api/daemons/d1/notification-preferences/alarm" && r.Method == "DELETE":
+			if r.URL.Query().Get("workspace_id") != "ws" {
+				http.Error(w, `{"error":"missing workspace_id"}`, http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		case r.URL.Path == "/api/daemons/d1/push-notification" && r.Method == "POST":
 			w.WriteHeader(http.StatusNoContent)
 		case r.URL.Path == "/api/daemons/d1/actions":
-			_, _ = w.Write([]byte(`{"actions":["restart","rotate",{"name":"backup","description":"Run backup"}]}`))
+			_, _ = w.Write([]byte(`["restart","rotate",{"name":"backup","display_name":"Run Backup","enabled":false,"timeout":"30s","user":"root"}]`))
 		case r.URL.Path == "/api/daemons/d1/logs":
 			if r.URL.Query().Get("limit") != "10" || r.URL.Query().Get("container_id") != "web" {
 				http.Error(w, `{"error":"bad query"}`, http.StatusBadRequest)
@@ -65,6 +87,8 @@ func TestCloudDaemonQuotaTicketEndpoints(t *testing.T) {
 			_, _ = w.Write([]byte(`{"logs":[{"id":"l1","daemon_id":"d1","container_id":"web","timestamp":"2026-01-01T00:00:00Z","line":"started"}]}`))
 		case r.URL.Path == "/api/daemons/d1/containers":
 			_, _ = w.Write([]byte(`{"containers":[{"daemon_id":"d1","container_id":"web","name":"web","image":"nginx","state":"running","compose_project":"shop"}]}`))
+		case r.URL.Path == "/api/credentials" && r.Method == "GET":
+			_, _ = w.Write([]byte(`[{"id":"c1","label":"ci","daemon_ids":["d1"],"action_names":["restart"]}]`))
 		case r.URL.Path == "/api/credentials" && r.Method == "POST":
 			_, _ = w.Write([]byte(`{"credential":{"id":"c1","label":"ci","daemon_ids":["d1"],"action_names":["restart"]},"token":"tok-once"}`))
 		case r.URL.Path == "/api/daemons/d1/webhook-requests" && r.Method == "POST":
@@ -104,20 +128,41 @@ func TestCloudDaemonQuotaTicketEndpoints(t *testing.T) {
 	if err != nil || quota.MaxDaemons != 5 || quota.PollingIntervalSeconds != 60 || quota.MetricsRetentionDays != 14 {
 		t.Fatalf("quota = %+v err=%v", quota, err)
 	}
+	metrics, err := client.Metrics(ctx, "d1", 10, "")
+	if err != nil || len(metrics) != 1 || metrics[0].WebhookExecutions != 7 || metrics[0].WebhookFailures != 1 {
+		t.Fatalf("metrics = %+v err=%v", metrics, err)
+	}
+	if _, err := client.Metrics(ctx, "d1", 101, ""); err == nil {
+		t.Fatal("expected error for metrics limit > 100")
+	}
 	health, err := client.DaemonHealth(ctx, "d1")
-	if err != nil || health.Score != 87 || health.Status != "degraded" || health.Stale {
+	if err != nil || !health.HasScore || health.Score != 87 || health.Status != "degraded" || health.Stale {
 		t.Fatalf("health = %+v err=%v", health, err)
 	}
 	topics, err := client.NotificationTopics(ctx, "ws")
 	if err != nil || len(topics) != 1 || topics[0].Topic != "alarm" || topics[0].Label != "Alarms" {
 		t.Fatalf("topics = %+v err=%v", topics, err)
 	}
+	prefs, err := client.NotificationPreferences(ctx, "ws", "d1")
+	if err != nil || len(prefs) != 1 || prefs[0].ID != "p1" || prefs[0].WorkspaceID != "ws" {
+		t.Fatalf("prefs = %+v err=%v", prefs, err)
+	}
 	if err := client.SetNotificationPreference(ctx, "ws", "d1", "alarm", 2); err != nil {
 		t.Fatal(err)
 	}
+	if err := client.ResetNotificationPreference(ctx, "ws", "d1", "alarm"); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.RequestPushNotification(ctx, "d1", "Test", "Hello", "info"); err != nil {
+		t.Fatal(err)
+	}
 	actions, err := client.Actions(ctx, "d1")
-	if err != nil || len(actions) != 3 || actions[2].Name != "backup" || actions[2].Description != "Run backup" {
+	if err != nil || len(actions) != 3 || actions[2].Name != "backup" || actions[2].DisplayName != "Run Backup" || actions[2].Enabled || actions[2].Timeout != "30s" || actions[2].User != "root" {
 		t.Fatalf("actions = %+v err=%v", actions, err)
+	}
+	creds, err := client.ListCredentials(ctx)
+	if err != nil || len(creds) != 1 || creds[0].Label != "ci" {
+		t.Fatalf("creds = %+v err=%v", creds, err)
 	}
 	logs, err := client.Logs(ctx, "d1", 10, "", "web")
 	if err != nil || len(logs) != 1 || logs[0].Line != "started" {

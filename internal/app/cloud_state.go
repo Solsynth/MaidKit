@@ -427,6 +427,7 @@ func (c *cloudState) refreshAccount() {
 			}
 			if pick != "" && pick != c.workspaceID.Peek() {
 				c.workspaceID.Set(pick)
+				_ = c.app.prefs.SetString(settings.KeyMaidCafeWorkspaceID, pick)
 			}
 			c.refreshCloudData()
 			c.refreshNotificationSettings()
@@ -1043,7 +1044,7 @@ func (c *cloudState) loadDaemonDetail() {
 		}
 		switch tab {
 		case "logs":
-			logs, err := client.Logs(ctx, id, 100, "", "")
+			logs, err := client.Logs(ctx, id, 200, "", "")
 			c.app.post(func() {
 				c.detailBusy.Set(false)
 				if err != nil {
@@ -1052,7 +1053,7 @@ func (c *cloudState) loadDaemonDetail() {
 				}
 				c.logs.Set(logs)
 			})
-		case "actions":
+		case "actions", "operations":
 			actions, err := client.Actions(ctx, id)
 			c.app.post(func() {
 				c.detailBusy.Set(false)
@@ -1063,7 +1064,7 @@ func (c *cloudState) loadDaemonDetail() {
 				c.actions.Set(actions)
 			})
 		default:
-			containers, err := client.Containers(ctx, id, 50, "", "", "")
+			containers, err := client.Containers(ctx, id, 200, "", "", "")
 			c.app.post(func() {
 				c.detailBusy.Set(false)
 				if err != nil {
@@ -1106,7 +1107,7 @@ func (c *cloudState) runAction(daemonID, name string) {
 		requestID, err := client.InvokeWebhook(ctx, daemonID, name, body, signature)
 		var result cloud.WebhookResult
 		if err == nil {
-			result, err = client.WaitWebhook(ctx, daemonID, requestID, 250*time.Millisecond)
+			result, err = client.WaitWebhook(ctx, daemonID, requestID, 2*time.Second)
 		}
 		c.app.post(func() {
 			c.actionBusy.Set("")

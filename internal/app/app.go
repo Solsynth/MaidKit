@@ -117,6 +117,9 @@ type App struct {
 	// serialOpener opens a serial device for a terminal; tests inject a pipe.
 	serialOpener func(model.SerialConfig) (io.ReadWriteCloser, error)
 
+	// Cloud / running tasks overlay triggers.
+	tasksOpen *ui.Signal[bool]
+
 	// authChallenge holds a pending keyboard-interactive SSH prompt.
 	authChallenge *authChallengeState
 
@@ -246,7 +249,8 @@ func New(opts Options) *App {
 		snippets:    ui.NewSignalFunc[[]model.Snippet](nil, nil),
 		notices:     ui.NewSignalFunc[[]iui.Notice](nil, slices.Equal),
 
-		projects: newProjectsState(),
+		projects:  newProjectsState(),
+		tasksOpen: ui.NewSignal(false),
 
 		agentProviders:  ui.NewSignalFunc[[]model.AgentProvider](nil, nil),
 		agentSkills:     ui.NewSignalFunc[[]model.AgentSkill](nil, nil),

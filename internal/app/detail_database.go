@@ -14,7 +14,10 @@ import (
 func (a *App) detailDatabaseTab(srv model.Server, m *serverMetric, st *serverDetailState) {
 	p := a.colors
 	db := databaseStateFor(st)
-	col := ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)))
+	col := ui.Column().Style(s.Of(
+		tabBodyMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
+		s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0),
+	))
 	col.Children(func() {
 		bar := ui.Row().Style(s.Of(s.Width(s.Fill), s.Padding(12, 16), s.Gap(8), s.Align(s.Center), s.NoShrink(true)))
 		bar.Children(func() {
@@ -26,7 +29,7 @@ func (a *App) detailDatabaseTab(srv model.Server, m *serverMetric, st *serverDet
 					iui.Chip(s)
 				}
 				if db.busy.Get() {
-					ui.Spinner().Style(s.Width(16), s.Height(16), s.TextColor(p.Primary))
+					a.appSpinner(16)
 				}
 				iui.IconButton("Refresh databases", iui.RefreshIcon, iui.ButtonOptions{
 					Kind: iui.KindQuiet, Size: iui.SizeSmall,
@@ -45,7 +48,7 @@ func (a *App) detailDatabaseTab(srv model.Server, m *serverMetric, st *serverDet
 				wrap.Children(func() {
 					if loading && result == nil {
 						ui.Row().Style(s.Of(s.Padding(24), s.Justify(s.Center), s.Align(s.Center), s.Gap(8))).Children(func() {
-							ui.Spinner().Style(s.Width(18), s.Height(18), s.TextColor(p.Primary))
+							a.appSpinner(18)
 							ui.Text("Inspecting databases…").Style(s.FontSize(13), s.TextColor(p.OnSurfaceVariant))
 						})
 						return
@@ -158,7 +161,7 @@ func (a *App) databasePerformanceCard(srv model.Server, m *serverMetric, st *ser
 		view := db.metrics.Get()
 		if loading && view == nil {
 			ui.Row().Style(s.Of(s.Gap(8), s.Align(s.Center))).Children(func() {
-				ui.Spinner().Style(s.Width(16), s.Height(16), s.TextColor(p.Primary))
+				a.appSpinner(16)
 				ui.Text("Loading database metrics…").Style(s.FontSize(12), s.TextColor(p.OnSurfaceVariant))
 			})
 		}
@@ -506,7 +509,7 @@ func (a *App) databaseBackupsCard(srv model.Server, m *serverMetric, st *serverD
 		})
 		if db.backupsLoading.Get() && len(db.backups.Peek()) == 0 {
 			ui.Row().Style(s.Of(s.Gap(8), s.Align(s.Center))).Children(func() {
-				ui.Spinner().Style(s.Width(16), s.Height(16), s.TextColor(p.Primary))
+				a.appSpinner(16)
 				ui.Text("Loading backups…").Style(s.FontSize(12), s.TextColor(p.OnSurfaceVariant))
 			})
 		}

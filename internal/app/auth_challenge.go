@@ -116,7 +116,7 @@ func (a *App) authChallengeDialog() {
 	if st == nil {
 		return
 	}
-	iui.Dialog(st.open, iui.DialogOptions{
+	appDialog(st.open, iui.DialogOptions{
 		Title:    "Verify your identity",
 		MaxWidth: 460,
 		OnClose:  a.authChallengeCancel,

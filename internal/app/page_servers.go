@@ -50,17 +50,17 @@ func (a *App) dashboardPage() {
 func (a *App) restoreWorkspaceCard() {
 	p := a.colors
 	ui.Show(func() bool { return a.restoreOffer.Get() > 0 }, func() {
-		ui.Box().Style(s.Of(s.Width(s.Fill), s.PaddingTop(16), s.PaddingX(24))).Children(func() {
+		ui.Box().Style(s.Of(s.Width(s.Fill), s.Padding(16, 24, 8, 24))).Children(func() {
 			card := ui.Row().Style(s.Of(
 				pageMotion, s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0), s.Y(-4)),
 				s.Width(s.Fill), s.Gap(12), s.Align(s.Center),
-				s.Padding(10, 16), s.Radius(iui.RadiusCard), s.Background(p.Container),
+				s.Padding(10, 8, 10, 16), s.Radius(radiusLg), s.Background(p.Container),
 			))
 			card.Children(func() {
 				iui.RestoreIcon.Element(20).Style(s.TextColor(p.OnSurfaceVariant), s.NoShrink(true))
 				ui.Text("Reopen your panes, tabs, and terminal history from the previous session.").Style(
 					s.Grow(1), s.MinWidth(0), s.Font(uiFontSans), s.FontSize(14),
-					s.FontWeight(s.Medium), s.TextColor(p.OnSurface), s.LineHeight(1.35),
+					s.FontWeight(s.Semibold), s.TextColor(p.OnSurface), s.LineHeight(1.35),
 				)
 				a.tonalButton("Restore last workspace", iui.RestoreIcon, a.restoreFromOffer)
 				iui.IconButton("Dismiss", iui.CloseIcon, iui.ButtonOptions{
@@ -93,11 +93,11 @@ func (a *App) reconnectAllCard() {
 		if len(down) < 2 || !a.settingsBool(settings.KeyServerMetricsEnabled) {
 			return
 		}
-		ui.Box().Style(s.Of(s.Width(s.Fill), s.PaddingTop(12), s.PaddingX(24))).Children(func() {
+		ui.Box().Style(s.Of(s.Width(s.Fill), s.Padding(16, 24, 8, 24))).Children(func() {
 			card := ui.Row().Style(s.Of(
 				pageMotion, s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0), s.Y(-4)),
 				s.Width(s.Fill), s.Gap(12), s.Align(s.Center),
-				s.Padding(10, 16), s.Radius(iui.RadiusCard), s.Background(p.Container),
+				s.Padding(10, 12, 10, 16), s.Radius(radiusLg), s.Background(p.Container),
 			))
 			card.Children(func() {
 				iui.CloudOffIcon.Element(20).Style(s.TextColor(p.OnSurfaceVariant), s.NoShrink(true))
@@ -106,7 +106,7 @@ func (a *App) reconnectAllCard() {
 					text = "1 server disconnected"
 				}
 				ui.Text(text).Style(
-					s.Grow(1), s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Medium),
+					s.Grow(1), s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Semibold),
 					s.TextColor(p.OnSurface), s.NoWrap(true), s.Overflow(s.Clip),
 				)
 				list := append([]model.Server(nil), down...)
@@ -126,15 +126,15 @@ func (a *App) settingsBool(key string) bool {
 }
 
 // tonalButton is Material 3's filled tonal button: secondary container fill,
-// on-secondary-container ink, capsule shape.
+// on-secondary-container ink, desktop control radius (12 DIP).
 func (a *App) tonalButton(label string, icon iui.Icon, onClick func()) ui.Element {
 	p := a.colors
 	btn := ui.ButtonBase().Label(label).Style(s.Of(
 		controlMotion,
 		s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.Gap(8),
-		s.Height(40), s.Padding(10, 16), s.Radius(iui.RadiusCapsule), s.NoShrink(true),
+		s.Height(36), s.Padding(0, 14), s.Radius(radiusMd), s.NoShrink(true),
 		s.Background(p.SecondaryContainer), s.TextColor(p.OnSecondaryContainer),
-		s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Medium), s.LineHeight(1.2),
+		s.Font(uiFontSans), s.FontSize(13.5), s.FontWeight(s.Semibold), s.LineHeight(1.2),
 		s.Hover(s.Background(blend(p.OnSecondaryContainer, p.SecondaryContainer, 0.08))),
 		s.Pressed(s.Background(blend(p.OnSecondaryContainer, p.SecondaryContainer, 0.14)), s.Y(1)),
 	))
@@ -155,7 +155,7 @@ func (a *App) dashboardTagChip(label string, selected bool, onClick func()) ui.E
 	btn := ui.ButtonBase().Label(label).Style(s.Of(
 		controlMotion,
 		s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.Gap(6),
-		s.Height(32), s.Padding(7, 12), s.Radius(iui.RadiusChip), s.NoShrink(true),
+		s.Height(32), s.Padding(0, 12), s.Radius(radiusSm), s.NoShrink(true),
 		s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Medium), s.LineHeight(1.2),
 		s.Dynamic(func() s.Attr {
 			if selected {
@@ -291,8 +291,7 @@ func (a *App) dashboardToolbar() {
 					return p.OnSurfaceVariant
 				}())))
 			}
-			btn := a.tonalButton("Add server", iui.AddIcon, func() { a.openServerEditor(nil) })
-			btn.Style(s.Of(s.Height(40)))
+			a.tonalButton("Add server", iui.AddIcon, func() { a.openServerEditor(nil) })
 		})
 	})
 }
@@ -328,6 +327,7 @@ func (a *App) dashboardGrid() {
 		servers := a.servers.Get()
 		if len(servers) == 0 {
 			ui.Column().Style(s.Of(
+				pageMotion, s.Enter(s.Opacity(0), s.Y(8)), s.Exit(s.Opacity(0)),
 				s.Width(s.Fill), s.PaddingTop(72), s.PaddingX(24),
 			)).Children(func() {
 				iui.EmptyState(iui.EmptyStateOptions{
@@ -344,6 +344,7 @@ func (a *App) dashboardGrid() {
 		visible := a.visibleServers(servers, a.serverQuery.Get(), a.selectedTags.Get())
 		if len(visible) == 0 {
 			ui.Box().Style(s.Of(
+				pageMotion, s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0)),
 				s.Width(s.Fill), s.PaddingTop(72), s.PaddingX(24), s.Align(s.Center),
 			)).Children(func() {
 				ui.Text("No servers match the current filter.").Style(
@@ -353,13 +354,13 @@ func (a *App) dashboardGrid() {
 			return
 		}
 		compact := a.boolSignal(settings.KeyCompactDashboard).Get()
-		cardH := float32(220)
+		cardH := float32(244)
 		if compact {
-			cardH = 160
+			cardH = 176
 		}
 		grid := ui.Box().Style(s.Of(
 			s.Width(s.Fill), s.Padding(16, 24, 24, 24),
-			s.Columns(s.RepeatAutoFill(s.Fr(1).Min(360))),
+			s.Columns(s.RepeatAutoFill(s.Fr(1).Min(352))),
 			s.AutoRows(s.Tracks(s.Fixed(cardH))),
 			s.GapX(16), s.GapY(16), s.Align(s.Stretch),
 		))
@@ -367,7 +368,7 @@ func (a *App) dashboardGrid() {
 			for _, srv := range visible {
 				enter := ui.Box().Style(s.Of(
 					s.Width(s.Fill), s.Height(s.Fill), cardEnterMotion,
-					s.Enter(s.Opacity(0), s.Y(8)), s.Exit(s.Opacity(0)),
+					s.Enter(s.Opacity(0), s.Y(10), s.Scale(0.985)), s.Exit(s.Opacity(0), s.Scale(0.985)),
 				))
 				enter.Children(func() { a.serverCard(srv, compact) })
 			}
@@ -382,7 +383,7 @@ func (a *App) serverCard(srv model.Server, compact bool) {
 	card := ui.Box().Style(s.Of(
 		cardMotion,
 		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
-		s.Radius(iui.RadiusCard), s.Overflow(s.Clip), s.Background(p.Container),
+		s.Radius(radiusLg), s.Overflow(s.Clip), s.Background(p.Container),
 		s.Hover(s.Background(blend(p.OnSurface, p.Container, 0.035))),
 		s.Font(uiFontSans), s.TextColor(p.OnSurface),
 	))
@@ -417,15 +418,25 @@ func (a *App) serverCard(srv model.Server, compact bool) {
 	})
 	card.Children(func() {
 		col := ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)))
+		bodyGapTop := float32(16)
+		bodyGapBottom := float32(12)
+		bodyPadX := float32(16)
+		if compact {
+			bodyGapTop = 10
+			bodyGapBottom = 8
+			bodyPadX = 12
+		}
 		col.Children(func() {
 			a.serverCardHeader(srv, m, compact)
+			ui.Box().Style(s.Of(s.Height(bodyGapTop), s.NoShrink(true)))
 			body := ui.Column().Style(s.Of(
 				s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.MinWidth(0),
-				s.PaddingX(12), s.Overflow(s.Clip),
+				s.PaddingX(bodyPadX), s.Overflow(s.Clip),
 			))
 			body.Children(func() {
 				ui.Dynamic(func() { a.serverCardBody(srv, m, compact) })
 			})
+			ui.Box().Style(s.Of(s.Height(bodyGapBottom), s.NoShrink(true)))
 			a.serverCardFooter(srv, m, compact)
 		})
 	})
@@ -433,19 +444,23 @@ func (a *App) serverCard(srv model.Server, compact bool) {
 
 func (a *App) serverCardHeader(srv model.Server, m *serverMetric, compact bool) {
 	p := a.colors
-	pad := float32(16)
-	padTop := float32(12)
+	padLeft := float32(20)
+	padRight := float32(16)
+	padTop := float32(16)
+	gap := float32(12)
 	if compact {
-		pad = 12
-		padTop = 8
+		padLeft = 16
+		padRight = 12
+		padTop = 12
+		gap = 10
 	}
 	ui.Dynamic(func() {
 		hide := a.boolSignal(settings.KeyHideServerAddresses).Get()
 		arranging := a.arranging.Get()
 		connected := m.status.Get() == "connected"
 		info := m.info.Get()
-		ui.Box().Style(s.Of(s.Width(s.Fill), s.Padding(padTop, pad, 0, pad))).Children(func() {
-			row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(12), s.Align(s.Start)))
+		ui.Box().Style(s.Of(s.Width(s.Fill), s.Padding(padTop, padRight, 0, padLeft))).Children(func() {
+			row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(gap), s.Align(s.Center)))
 			row.Children(func() {
 				icon := iui.DnsIcon
 				if connected {
@@ -456,7 +471,7 @@ func (a *App) serverCardHeader(srv model.Server, m *serverMetric, compact bool) 
 					size = 20
 				}
 				icon.Element(size).Style(s.Of(
-					s.NoShrink(true), s.MarginTop(1),
+					s.NoShrink(true),
 					s.TextColor(func() s.Color {
 						if connected {
 							return p.Primary
@@ -469,20 +484,20 @@ func (a *App) serverCardHeader(srv model.Server, m *serverMetric, compact bool) 
 					titleRow := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)))
 					titleRow.Children(func() {
 						ui.Text(srv.Name).Style(s.Of(
-							s.Font(uiFontSans), s.FontSize(16), s.FontWeight(s.Semibold),
+							s.Font(uiFontSans), s.FontSize(15.5), s.FontWeight(s.Semibold),
 							s.LineHeight(1.3), s.TextColor(p.OnSurface),
 							s.NoWrap(true), s.Overflow(s.Clip), s.MinWidth(0),
 						))
 						if info != nil && info.System != "" {
 							infoIcon := ui.Row().Style(s.Of(s.NoShrink(true), s.Align(s.Center)))
 							infoIcon.Children(func() {
-								iui.InfoIcon.Element(14).Style(s.TextColor(blend(p.OnSurfaceVariant, p.Container, 0.25)))
+								iui.InfoIcon.Element(14).Style(s.TextColor(p.OnSurfaceVariant.Alpha(0.6)))
 							})
 							infoIcon.Tooltip(info.System)
 						}
 						if srv.ConnectionType == model.ConnectionSSH && tailscale.IsTailnetAddress(srv.Host) {
 							badge := ui.Box().Style(s.Of(
-								s.NoShrink(true), s.Padding(2, 7), s.Radius(iui.RadiusCapsule),
+								s.NoShrink(true), s.Padding(2, 7), s.Radius(radiusPill),
 								s.Background(p.SecondaryContainer),
 							))
 							badge.Children(func() {
@@ -500,23 +515,25 @@ func (a *App) serverCardHeader(srv model.Server, m *serverMetric, compact bool) 
 							))
 						}
 					})
-					if compact {
-						return
-					}
 					ui.Text(srv.AddressLabel(hide)).Style(s.Of(
 						s.Font(uiFontSans), s.FontSize(12), s.LineHeight(1.35),
 						s.TextColor(p.OnSurfaceVariant), s.NoWrap(true), s.Overflow(s.Clip),
 					))
 					if len(srv.Tags) > 0 {
-						tags := ui.Row().Style(s.Of(s.Gap(4), s.Wrap(true), s.Align(s.Center), s.MarginTop(4)))
+						tagMarginTop := float32(6)
+						if compact {
+							tagMarginTop = 4
+						}
+						tags := ui.Row().Style(s.Of(s.Gap(4), s.Wrap(true), s.Align(s.Center), s.MarginTop(tagMarginTop)))
 						tags.Children(func() {
 							for i, tag := range srv.Tags {
 								if i >= 3 {
 									break
 								}
 								tagChip := ui.Box().Style(s.Of(
-									s.Padding(2, 7), s.Radius(iui.RadiusCapsule),
-									s.Background(p.ContainerHighest.Alpha(0.75)),
+									pillMotion,
+									s.Padding(2, 6), s.Radius(radiusPill),
+									s.Background(p.ContainerHighest.Alpha(0.7)),
 								))
 								tagChip.Children(func() {
 									ui.Text(tag).Style(s.Of(
@@ -527,8 +544,8 @@ func (a *App) serverCardHeader(srv model.Server, m *serverMetric, compact bool) 
 							}
 							if len(srv.Tags) > 3 {
 								extra := ui.Box().Style(s.Of(
-									s.Padding(2, 7), s.Radius(iui.RadiusCapsule),
-									s.Background(p.ContainerHighest.Alpha(0.75)),
+									s.Padding(2, 6), s.Radius(radiusPill),
+									s.Background(p.ContainerHighest.Alpha(0.7)),
 								))
 								extra.Children(func() {
 									ui.Text(fmt.Sprintf("+%d", len(srv.Tags)-3)).Style(s.Of(
@@ -636,7 +653,11 @@ func (a *App) serverCardBody(srv model.Server, m *serverMetric, compact bool) {
 			}
 		}
 		tile := func(value, detail string, valueColor s.Color, progress *float64, progressColor s.Color) {
-			col := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Padding(0, 2)))
+			tilePad := float32(6)
+			if compact {
+				tilePad = 4
+			}
+			col := ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Padding(tilePad, tilePad)))
 			col.Children(func() {
 				ui.Text(value).Style(s.Of(
 					s.Font(uiFontSans), s.FontSize(func() float32 {
@@ -644,19 +665,19 @@ func (a *App) serverCardBody(srv model.Server, m *serverMetric, compact bool) {
 							return 16
 						}
 						return 22
-					}()), s.FontWeight(s.Semibold), s.LineHeight(1.2),
+					}()), s.FontWeight(s.Medium), s.LineHeight(1.2),
 					s.TextColor(valueColor), s.NoWrap(true), s.Overflow(s.Clip),
 				))
 				if progress != nil {
 					bar := ui.Box().Style(s.Of(
 						barMotion,
-						s.Width(s.Fill), s.Height(3), s.Radius(iui.RadiusCapsule), s.MarginTop(4), s.MarginBottom(4),
+						s.Width(s.Fill), s.Height(3), s.Radius(radiusPill), s.MarginTop(4), s.MarginBottom(4),
 						s.Background(blend(p.OnSurface, p.Container, 0.08)),
 					))
 					bar.Children(func() {
 						width := s.Percent(float32(*progress * 100))
 						ui.Box().Style(s.Of(
-							barMotion, s.Width(width), s.Height(3), s.Radius(iui.RadiusCapsule), s.Background(progressColor),
+							barMotion, s.Width(width), s.Height(3), s.Radius(radiusPill), s.Background(progressColor),
 						))
 					})
 				} else {
@@ -693,10 +714,10 @@ func (a *App) serverCardBody(srv model.Server, m *serverMetric, compact bool) {
 
 func (a *App) serverCardFooter(srv model.Server, m *serverMetric, compact bool) {
 	p := a.colors
-	padX := float32(16)
-	padY := float32(10)
+	padX := float32(20)
+	padY := float32(12)
 	if compact {
-		padX, padY = 12, 6
+		padX, padY = 14, 8
 	}
 	footer := ui.Row().Style(s.Of(
 		s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(6),
@@ -779,17 +800,13 @@ func (a *App) serverCardFooter(srv model.Server, m *serverMetric, compact bool) 
 					))
 				}
 				if connecting {
-					spinner := ui.Spinner().Label("Connecting")
-					spinner.Style(s.Of(
-						s.Width(16), s.Height(16), s.NoShrink(true),
-						s.TextColor(p.Primary),
-					))
+					a.appSpinner(16).Label("Connecting")
 				}
 			})
 			offersConnect := isSSH && metricsEnabled && !sshConnected && !connecting
 			if offersConnect {
 				connect := ui.ButtonBase().Label("Connect").Style(s.Of(
-					controlMotion, s.Padding(6, 10), s.Radius(iui.RadiusCapsule),
+					controlMotion, s.Padding(6, 10), s.Radius(radiusMd),
 					s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Semibold),
 					s.TextColor(p.Primary), s.Background(s.Transparent),
 					s.Hover(s.Background(p.ContainerHigh)),
@@ -800,7 +817,7 @@ func (a *App) serverCardFooter(srv model.Server, m *serverMetric, compact bool) 
 			}
 			if isSSH {
 				a.quickActionButton("New terminal", iui.TerminalIcon, !connecting, func() { a.connectServer(srv) })
-				a.quickActionButton("Server details", iui.InsightsIcon, true, func() { a.openServerDetail(srv) })
+				a.quickActionButton("Open file management", iui.FolderIcon, !connecting, func() { a.openFilesForServer(srv) })
 			}
 		})
 	})
@@ -810,11 +827,11 @@ func (a *App) serverCardFooter(srv model.Server, m *serverMetric, compact bool) 
 func (a *App) quickActionButton(label string, icon iui.Icon, enabled bool, onClick func()) {
 	p := a.colors
 	btn := ui.ButtonBase().Label(label).Tooltip(label).Style(s.Of(
-		controlMotion, s.Width(30), s.Height(30), s.NoShrink(true), s.Radius(iui.RadiusMark),
+		controlMotion, s.Width(30), s.Height(30), s.NoShrink(true), s.Radius(radiusSm),
 		s.Align(s.Center), s.Justify(s.Center),
-		s.Background(p.Container), s.TextColor(p.OnSurfaceVariant),
-		s.BorderWidth(1), s.BorderColor(p.OutlineVariant.Alpha(0.55)),
-		s.Hover(s.Background(p.ContainerHigh), s.TextColor(p.OnSurface)),
+		s.Background(s.Transparent), s.TextColor(p.OnSurfaceVariant),
+		s.BorderWidth(1), s.BorderColor(p.OutlineVariant.Alpha(0.4)),
+		s.Hover(s.Background(p.OnSurface.Alpha(0.06)), s.TextColor(p.OnSurface)),
 	))
 	if !enabled {
 		btn.Disabled(true)
@@ -848,6 +865,7 @@ func (a *App) serverHealthChip(health *model.ServerHealth, compact bool) {
 		iconSize, fontSize = 12, 11
 	}
 	chip := ui.Row().Tooltip(fmt.Sprintf("Health score %d (%s)", health.Score, bandLabel)).Style(s.Of(
+		pillMotion, s.Enter(s.Opacity(0), s.Scale(0.92)), s.Exit(s.Opacity(0), s.Scale(0.92)),
 		s.NoShrink(true), s.Align(s.Center), s.Gap(4),
 		s.Padding(padV, padH), s.Radius(iui.RadiusCapsule),
 		s.Background(color.Alpha(0.14)),

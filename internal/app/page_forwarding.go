@@ -90,7 +90,10 @@ func (a *App) detailForwardingTab(srv model.Server, m *serverMetric, st *serverD
 	p := a.colors
 	fs := a.forwardingState(st)
 	iui.ScrollView(iui.ScrollOptions{Color: p.Container}, func() {
-		col := ui.Column().Style(s.Of(s.Width(s.Fill), s.Padding(16), s.Gap(14)))
+		col := ui.Column().Style(s.Of(
+			tabBodyMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
+			s.Width(s.Fill), s.Padding(16), s.Gap(14),
+		))
 		col.Children(func() {
 			// New forward form.
 			formCard := ui.Column().Style(s.Of(

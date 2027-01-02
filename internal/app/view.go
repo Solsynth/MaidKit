@@ -49,6 +49,7 @@ func (a *App) View() {
 		a.projectsDialogs()
 		a.cloudDialogs()
 		a.notificationsDialog()
+		a.runningTasksDialog()
 		a.authChallengeDialog()
 	})
 }
@@ -82,7 +83,7 @@ func (a *App) workspace() {
 		a.workspaceTabBar()
 		content := ui.Column().Style(s.Of(
 			s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0),
-			s.Background(p.ContainerLow),
+			s.Background(p.ContainerLowest),
 		))
 		content.Children(func() {
 			a.workspaceTabsView()
@@ -110,7 +111,7 @@ func (a *App) titleBar() {
 	row.Children(func() {
 		ui.Text("MaidKit").Style(
 			s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Semibold),
-			s.TextColor(p.OnSurface), s.NoWrap(true),
+			s.TextColor(p.OnSurfaceVariant), s.NoWrap(true),
 		)
 	})
 }
@@ -131,23 +132,41 @@ func (a *App) workspaceTabBar() {
 				a.workspaceTabChip(tab)
 			})
 		})
-		// Right rail: notifications, appearance switch and session actions.
-		a.notificationBell()
-		ui.Dynamic(func() {
-			dark := a.dark.Get()
-			icon := iui.MoonIcon
-			label := "Switch to dark theme"
-			if dark {
-				icon = iui.SunIcon
-				label = "Switch to light theme"
-			}
-			iui.IconButton(label, icon, iui.ButtonOptions{
-				Kind: iui.KindQuiet, Size: iui.SizeSmall, OnClick: a.toggleTheme,
+		// Right rail: running tasks & forwards, notifications, appearance switch and session actions.
+		ui.Row().Style(s.Of(s.Gap(2), s.Align(s.Center), s.NoShrink(true))).Children(func() {
+			a.runningTasksButton()
+			a.notificationBell()
+			ui.Dynamic(func() {
+				dark := a.dark.Get()
+				icon := iui.MoonIcon
+				label := "Switch to dark theme"
+				if dark {
+					icon = iui.SunIcon
+					label = "Switch to light theme"
+				}
+				btn := ui.ButtonBase().Label(label).Tooltip(label).Style(s.Of(
+					s.Width(28), s.Height(26), s.Padding(0), s.NoShrink(true),
+					s.Radius(iui.RadiusControl), s.Background(s.Transparent),
+					s.Align(s.Center), s.Justify(s.Center),
+					s.Hover(s.Background(p.ContainerHigh)),
+					s.Pressed(s.Background(p.ContainerHighest)),
+				))
+				btn.OnClick(a.toggleTheme)
+				btn.Children(func() {
+					icon.Element(18).Style(s.TextColor(p.OnSurfaceVariant))
+				})
 			})
-		})
-		iui.IconButton("Session actions", iui.AddIcon, iui.ButtonOptions{
-			Kind: iui.KindQuiet, Size: iui.SizeSmall,
-			OnClick: func() { a.actionsOpen.Set(true) },
+			addBtn := ui.ButtonBase().Label("Session actions").Tooltip("Session actions").Style(s.Of(
+				s.Width(28), s.Height(26), s.Padding(0), s.NoShrink(true),
+				s.Radius(iui.RadiusControl), s.Background(s.Transparent),
+				s.Align(s.Center), s.Justify(s.Center),
+				s.Hover(s.Background(p.ContainerHigh)),
+				s.Pressed(s.Background(p.ContainerHighest)),
+			))
+			addBtn.OnClick(func() { a.actionsOpen.Set(true) })
+			addBtn.Children(func() {
+				iui.AddIcon.Element(18).Style(s.TextColor(p.OnSurfaceVariant))
+			})
 		})
 	})
 }
@@ -198,7 +217,7 @@ func (a *App) closeAuxTab(key string) {
 // sessionActionsDialog is the "+" menu: destinations that are not workspace
 // tabs of their own until opened, plus connection actions.
 func (a *App) sessionActionsDialog() {
-	iui.Dialog(a.actionsOpen, iui.DialogOptions{
+	appDialog(a.actionsOpen, iui.DialogOptions{
 		Title:    "Session actions",
 		MaxWidth: 440,
 	}, func() {
@@ -208,7 +227,7 @@ func (a *App) sessionActionsDialog() {
 				fn()
 			}
 		}
-		items := []iui.SegmentedListItem{
+		items := []iui.GroupedListItem{
 			{Icon: iui.AddIcon, Title: "Add server", OnClick: closeThen(func() { a.openServerEditor(nil) })},
 			{Icon: iui.TerminalIcon, Title: "Local shell", OnClick: closeThen(a.openLocalTerminal)},
 			{Icon: iui.UploadIcon, Title: "Import connections", OnClick: closeThen(a.importConnections)},
@@ -226,16 +245,26 @@ func (a *App) sessionActionsDialog() {
 			{Icon: iui.LogoutIcon, Title: "Lock vault", OnClick: closeThen(a.Lock)},
 		}
 		items = append(items,
-			iui.SegmentedListItem{Icon: iui.AddIcon, Title: "New tab", Subtitle: "Open an empty pane", OnClick: closeThen(func() { a.workspaceOpenEmptyTab() })},
+			iui.GroupedListItem{Icon: iui.AddIcon, Title: "New tab", Subtitle: "Open an empty pane", OnClick: closeThen(func() { a.workspaceOpenEmptyTab() })},
 		)
 		if tab := a.workspaceSelectedTab(); tab != nil && tab.ID != "dashboard" {
 			items = append(items,
-				iui.SegmentedListItem{Icon: iui.SwapHorizIcon, Title: "Split right", Subtitle: "New empty pane to the right", OnClick: closeThen(func() { a.workspaceSplitSelectedTab(axisHorizontal) })},
-				iui.SegmentedListItem{Icon: iui.SwapHorizIcon, Title: "Split down", Subtitle: "New empty pane below", OnClick: closeThen(func() { a.workspaceSplitSelectedTab(axisVertical) })},
-				iui.SegmentedListItem{Icon: iui.CloseIcon, Title: "Close pane", OnClick: closeThen(func() { a.workspaceCloseFocusedPane(true) })},
+				iui.GroupedListItem{Icon: iui.SwapHorizIcon, Title: "Split right", Subtitle: "New empty pane to the right", OnClick: closeThen(func() { a.workspaceSplitSelectedTab(axisHorizontal) })},
+				iui.GroupedListItem{Icon: iui.SwapHorizIcon, Title: "Split down", Subtitle: "New empty pane below", OnClick: closeThen(func() { a.workspaceSplitSelectedTab(axisVertical) })},
+				iui.GroupedListItem{Icon: iui.CloseIcon, Title: "Close pane", OnClick: closeThen(func() { a.workspaceCloseFocusedPane(true) })},
 			)
 		}
-		iui.SegmentedList(items)
+		iui.GroupedList(items)
+	})
+}
+
+// appSpinner renders IUI's Material 3 indeterminate circular progress indicator.
+func (a *App) appSpinner(size float32) ui.Element {
+	return iui.ProgressRing(iui.ProgressRingOptions{
+		Size:   size,
+		Stroke: 2,
+		Color:  a.colors.Primary,
+		Value:  func() float32 { return -1 },
 	})
 }
 
@@ -251,8 +280,8 @@ func (a *App) gate() {
 		ui.Column().Style(s.Of(
 			cardEnterMotion, s.Enter(s.Opacity(0), s.Y(12), s.Scale(0.97)), s.Exit(s.Opacity(0), s.Scale(0.98)),
 			s.Width(420), s.MaxWidth(s.Fill), s.Gap(16), s.Padding(28),
-			s.Radius(iui.RadiusCard), s.Background(p.Container),
-			s.BorderWidth(1), s.BorderColor(p.OutlineVariant),
+			s.Radius(radiusLg), s.Background(p.Container),
+			s.BorderWidth(1), s.BorderColor(p.OutlineVariant.Alpha(0.35)),
 		)).Children(func() {
 			iui.BrandLockup(iui.BrandLockupOptions{Name: "MaidKit", Tagline: "Encrypted SSH workspace"})
 			ui.Show(a.hasVault, func() { a.unlockGateBody() }, func() { a.createGateBody() })

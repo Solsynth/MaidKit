@@ -242,7 +242,11 @@ func BaseConfigTOML(opts InstallOptions) string {
 	return b.String()
 }
 
-func systemdUnitText() string {
+func systemdUnitText(hasRunAsUsers bool) string {
+	nnp := ""
+	if !hasRunAsUsers {
+		nnp = "NoNewPrivileges=true\n"
+	}
 	return `[Unit]
 Description=MaidCafe daemon
 After=network-online.target
@@ -255,12 +259,26 @@ ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RuntimeDirectory=maidcafe
 RuntimeDirectoryMode=0750
-NoNewPrivileges=true
-ReadWritePaths=/etc/maidcafe
+RuntimeDirectoryPreserve=yes
+` + nnp + `ReadWritePaths=/etc/maidcafe
 PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target
+`
+}
+
+// operatorAccessScript grants the SSH login operator group/ACL access to the
+// daemon config and Unix socket when available.
+func operatorAccessScript() string {
+	return `if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ] && id "$SUDO_USER" >/dev/null 2>&1; then
+  usermod -aG maidcafe "$SUDO_USER" 2>/dev/null || true
+  if command -v setfacl >/dev/null 2>&1; then
+    [ -e /etc/maidcafe/config.toml ] && setfacl -m "u:${SUDO_USER}:rw" /etc/maidcafe/config.toml 2>/dev/null || true
+    [ -d /run/maidcafe ] && setfacl -m "u:${SUDO_USER}:rx" -d -m "u:${SUDO_USER}:rw" /run/maidcafe 2>/dev/null || true
+    [ -S /run/maidcafe/daemon.sock ] && setfacl -m "u:${SUDO_USER}:rw" /run/maidcafe/daemon.sock 2>/dev/null || true
+  fi
+fi
 `
 }
 
@@ -356,12 +374,13 @@ fi
 	versionBump := ""
 	if v := strings.TrimSpace(opts.Version); v != "" {
 		tomlVersion := TomlString(v)
-		encodedVersion := base64.StdEncoding.EncodeToString([]byte(tomlVersion))
+		sedVersion := strings.NewReplacer(`\`, `\\`, `&`, `\&`, `|`, `\|`).Replace(tomlVersion)
+		encodedVersion := base64.StdEncoding.EncodeToString([]byte(sedVersion))
 		versionBump = `new_version="$(printf '%s' '` + encodedVersion + `' | base64 -d)"
 if [ -n "$new_version" ]; then
   version_re='^version[[:space:]]*='
   if grep -q "$version_re" /etc/maidcafe/config.toml; then
-    sed -i "s/$version_re.*/version = $new_version/" /etc/maidcafe/config.toml
+    sed -i "s|$version_re.*|version = $new_version|" /etc/maidcafe/config.toml
   else
     printf '\nversion = %s\n' "$new_version" >> /etc/maidcafe/config.toml
   fi
@@ -377,12 +396,13 @@ fi
 `
 	}
 	if opts.UpdateOnly {
-		return "set -eu\n" + systemctlCheck + binaryInstall + versionBump + restartHealth, nil
+		return "set -eu\n" + systemctlCheck + binaryInstall + versionBump + restartHealth + operatorAccessScript(), nil
 	}
 	userInstall := ""
 	if !stdio {
-		userInstall = `if ! id maidcafe >/dev/null 2>&1; then
-  useradd --system --home /var/lib/maidcafe --create-home maidcafe
+		userInstall = `getent group maidcafe >/dev/null 2>&1 || groupadd --system maidcafe
+if ! id maidcafe >/dev/null 2>&1; then
+  useradd --system --home /var/lib/maidcafe --create-home --gid maidcafe maidcafe
 fi
 `
 	}
@@ -395,19 +415,40 @@ fi
 	}
 	serviceInstall := ""
 	if !stdio {
+		hasRunAs := opts.Priv != nil && (opts.Priv.Systemd || opts.Priv.Packages || opts.Priv.Firewall)
 		serviceInstall = `cat > "$work_dir/maidcafe-daemon.service" <<'EOF'
-` + systemdUnitText() + `EOF
+` + systemdUnitText(hasRunAs) + `EOF
 install -o root -g root -m 0644 "$work_dir/maidcafe-daemon.service" /etc/systemd/system/maidcafe-daemon.service
 systemctl daemon-reload
 systemctl enable maidcafe-daemon
-` + restartHealth
+` + restartHealth + operatorAccessScript()
 	}
-	return "set -eu\n" + systemctlCheck + userInstall + binaryInstall +
+	preserveBlocks := ""
+	if !stdio {
+		preserveBlocks = `if [ -f ` + configPath + ` ]; then
+  awk '
+    /^\[(daemon\.(files|priv|terminal|terminal\.relay|agent|autoUpdate|modules|compose))\]/ { keep=1; print ""; print; next }
+    /^\[\[daemon\.files\.roots\]\]/ { keep=1; print ""; print; next }
+    /^\[/ { keep=0 }
+    keep { print }
+  ' ` + configPath + ` >> "$work_dir/config.toml"
+fi
+`
+	}
+	privScript := ""
+	if opts.FileRoots != nil {
+		var perr error
+		privScript, perr = BuildPrivScript(opts.FileRoots, stdio, "", nil, nil)
+		if perr != nil {
+			return "", perr
+		}
+	}
+	return "set -eu\n" + systemctlCheck + userInstall + binaryInstall + privScript +
 		`install -d -o root -g root -m 0755 /etc/maidcafe
 printf '%s\n' 'maidkit' > "$work_dir/maidkit-managed"
 install -o root -g root -m 0644 "$work_dir/maidkit-managed" /etc/maidcafe/maidkit-managed
 printf '%s' '` + encodedConfig + `' | base64 -d > "$work_dir/config.toml"
-` + configInstall + ` "$work_dir/config.toml" ` + configPath + `
+` + preserveBlocks + configInstall + ` "$work_dir/config.toml" ` + configPath + `
 if [ ! -f /etc/maidcafe/host-id ]; then
   host_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || printf '%s-%s' "$(date +%s)" "$$")"
   printf '%s\n' "$host_id" > /etc/maidcafe/host-id

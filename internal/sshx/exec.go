@@ -11,6 +11,11 @@ import (
 // Run executes command through a fresh session on the connection and returns
 // its standard output. The context cancels a command that runs too long.
 func (c *Conn) Run(ctx context.Context, command string) (string, error) {
+	return c.RunWithStdin(ctx, command, "")
+}
+
+// RunWithStdin executes command with stdin piped to the remote process.
+func (c *Conn) RunWithStdin(ctx context.Context, command, stdin string) (string, error) {
 	if c == nil || c.Client == nil {
 		return "", errors.New("ssh: connection is closed")
 	}
@@ -22,6 +27,9 @@ func (c *Conn) Run(ctx context.Context, command string) (string, error) {
 		return "", fmt.Errorf("ssh: open session: %w", err)
 	}
 	defer session.Close()
+	if stdin != "" {
+		session.Stdin = strings.NewReader(stdin)
+	}
 	var stdout, stderr bytes.Buffer
 	session.Stdout = &stdout
 	session.Stderr = &stderr

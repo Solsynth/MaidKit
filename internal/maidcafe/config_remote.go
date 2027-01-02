@@ -237,6 +237,9 @@ func BuildRawConfigWriteScript(content string, stdio, restart bool) string {
 	if !restart {
 		apply = ""
 	}
+	if !stdio {
+		apply += operatorAccessScript()
+	}
 	return "set -eu\n" +
 		"install -d -o root -g root -m 0755 /etc/maidcafe\n" +
 		InstallBase64Snippet(encoded, configPath, "root", group, mode) + "\n" +
@@ -244,13 +247,44 @@ func BuildRawConfigWriteScript(content string, stdio, restart bool) string {
 }
 
 // BuildStructuredConfigWriteScript patches every modeled field into
-// currentConfig, preserving unknown keys and comments, then writes the file.
+// currentConfig, preserving unknown keys and comments, reconciles
+// /etc/maidkit/priv.toml + /etc/sudoers.d/maidkit-priv, and writes the file.
 func BuildStructuredConfigWriteScript(currentConfig string, cfg DaemonConfig, stdio bool, restart bool) (string, string, error) {
 	if err := ValidateDaemonConfig(cfg); err != nil {
 		return "", "", err
 	}
 	patched := PatchDaemonConfigText(currentConfig, cfg)
-	return BuildRawConfigWriteScript(patched, stdio, restart), patched, nil
+	privScript := ""
+	if cfg.FilesRoots != nil {
+		var perr error
+		privScript, perr = BuildPrivScript(cfg.FilesRoots, stdio, "", nil, nil)
+		if perr != nil {
+			return "", "", perr
+		}
+	}
+	encoded := base64.StdEncoding.EncodeToString([]byte(patched))
+	configPath := "/etc/maidcafe/config.toml"
+	mode := "0660"
+	group := "maidcafe"
+	apply := "systemctl restart maidcafe-daemon\n"
+	if stdio {
+		configPath = "/etc/maidcafe/config.stdio.toml"
+		mode = "0644"
+		group = "root"
+		apply = ""
+	}
+	if !restart {
+		apply = ""
+	}
+	if !stdio {
+		apply += operatorAccessScript()
+	}
+	script := "set -eu\n" +
+		privScript +
+		"install -d -o root -g root -m 0755 /etc/maidcafe\n" +
+		InstallBase64Snippet(encoded, configPath, "root", group, mode) + "\n" +
+		apply
+	return script, patched, nil
 }
 
 // ConfigView fetches GET /api/v1/config (the daemon's redacted config view).
@@ -511,6 +545,49 @@ func ParseConfigView(raw map[string]any) DaemonConfig {
 		if list, ok := viewStringList(terminal, "allowed_origins", "allowedOrigins"); ok {
 			cfg.TerminalOrigins = list
 		}
+		if relay := viewSub(terminal, "relay"); relay != nil {
+			cfg.RelayEnabled = viewBool(relay, cfg.RelayEnabled, "enabled")
+			cfg.RelayPollWait = viewString(relay, cfg.RelayPollWait, "poll_wait", "pollWait")
+			if list, ok := viewStringList(relay, "users"); ok {
+				cfg.RelayUsers = list
+			}
+		}
+	}
+	if agent := viewSub(view, "agent"); agent != nil {
+		cfg.AgentEnabled = viewBool(agent, cfg.AgentEnabled, "enabled")
+		cfg.AgentSecret = viewString(agent, cfg.AgentSecret, "secret")
+	}
+	if compose := viewSub(view, "compose"); compose != nil {
+		cfg.ComposeStacksPath = viewString(compose, cfg.ComposeStacksPath, "stacks_path", "stacksPath")
+		cfg.ComposeScanDepth = viewInt(compose, cfg.ComposeScanDepth, "scan_depth", "scanDepth")
+		if list, ok := viewStringList(compose, "scan_roots", "scanRoots"); ok {
+			cfg.ComposeScanRoots = list
+		}
+	}
+	if autoUpdate := viewSub(view, "autoUpdate"); autoUpdate != nil {
+		cfg.AutoUpdateEnabled = viewBool(autoUpdate, cfg.AutoUpdateEnabled, "enabled")
+		cfg.AutoUpdateChannel = viewString(autoUpdate, cfg.AutoUpdateChannel, "channel")
+		cfg.AutoUpdateInterval = viewString(autoUpdate, cfg.AutoUpdateInterval, "interval")
+		cfg.AutoUpdateAPI = viewString(autoUpdate, cfg.AutoUpdateAPI, "distribution_api", "distributionApi")
+		cfg.AutoUpdateProduct = viewString(autoUpdate, cfg.AutoUpdateProduct, "product_id", "productId")
+		cfg.AutoUpdateProfile = viewString(autoUpdate, cfg.AutoUpdateProfile, "profile")
+		cfg.AutoUpdateBinary = viewString(autoUpdate, cfg.AutoUpdateBinary, "binary_path", "binaryPath")
+		cfg.AutoUpdateStateFile = viewString(autoUpdate, cfg.AutoUpdateStateFile, "state_file", "stateFile")
+	} else if autoUpdate := viewSub(view, "auto_update"); autoUpdate != nil {
+		cfg.AutoUpdateEnabled = viewBool(autoUpdate, cfg.AutoUpdateEnabled, "enabled")
+		cfg.AutoUpdateChannel = viewString(autoUpdate, cfg.AutoUpdateChannel, "channel")
+		cfg.AutoUpdateInterval = viewString(autoUpdate, cfg.AutoUpdateInterval, "interval")
+		cfg.AutoUpdateAPI = viewString(autoUpdate, cfg.AutoUpdateAPI, "distribution_api", "distributionApi")
+		cfg.AutoUpdateProduct = viewString(autoUpdate, cfg.AutoUpdateProduct, "product_id", "productId")
+		cfg.AutoUpdateProfile = viewString(autoUpdate, cfg.AutoUpdateProfile, "profile")
+		cfg.AutoUpdateBinary = viewString(autoUpdate, cfg.AutoUpdateBinary, "binary_path", "binaryPath")
+		cfg.AutoUpdateStateFile = viewString(autoUpdate, cfg.AutoUpdateStateFile, "state_file", "stateFile")
+	}
+	if priv := viewSub(view, "priv"); priv != nil {
+		cfg.PrivHelper = viewString(priv, cfg.PrivHelper, "helper")
+		cfg.PrivSystemd = viewBool(priv, cfg.PrivSystemd, "systemd")
+		cfg.PrivPackages = viewBool(priv, cfg.PrivPackages, "packages")
+		cfg.PrivFirewall = viewBool(priv, cfg.PrivFirewall, "firewall")
 	}
 	if modules := viewSub(view, "modules"); modules != nil {
 		if list, ok := viewStringList(modules, "enabled"); ok {

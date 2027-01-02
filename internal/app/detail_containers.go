@@ -15,7 +15,10 @@ import (
 func (a *App) detailContainersTab(srv model.Server, m *serverMetric, st *serverDetailState) {
 	p := a.colors
 	db := containerStateFor(st)
-	col := ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)))
+	col := ui.Column().Style(s.Of(
+		tabBodyMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
+		s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0),
+	))
 	col.Children(func() {
 		bar := ui.Row().Style(s.Of(s.Width(s.Fill), s.Padding(12, 16), s.Gap(8), s.Align(s.Center), s.NoShrink(true)))
 		bar.Children(func() {
@@ -28,7 +31,7 @@ func (a *App) detailContainersTab(srv model.Server, m *serverMetric, st *serverD
 				}
 				if text := db.busyText.Get(); text != "" {
 					ui.Row().Style(s.Of(s.Gap(6), s.Align(s.Center))).Children(func() {
-						ui.Spinner().Style(s.Width(14), s.Height(14), s.TextColor(p.Primary))
+						a.appSpinner(14)
 						ui.Text(text).Style(s.Of(s.FontSize(12), s.TextColor(p.OnSurfaceVariant), s.NoWrap(true)))
 					})
 				}
@@ -51,7 +54,7 @@ func (a *App) detailContainersTab(srv model.Server, m *serverMetric, st *serverD
 				wrap.Children(func() {
 					if loading && !loaded {
 						ui.Row().Style(s.Of(s.Padding(24), s.Justify(s.Center), s.Align(s.Center), s.Gap(8))).Children(func() {
-							ui.Spinner().Style(s.Width(18), s.Height(18), s.TextColor(p.Primary))
+							a.appSpinner(18)
 							ui.Text("Loading containers…").Style(s.FontSize(13), s.TextColor(p.OnSurfaceVariant))
 						})
 						return
@@ -195,7 +198,7 @@ func (a *App) containerStacksCard(srv model.Server, m *serverMetric, st *serverD
 				actions := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(6), s.Wrap(true), s.Align(s.Center)))
 				actions.Children(func() {
 					if busy == "stack:"+stack.Project {
-						ui.Spinner().Style(s.Width(14), s.Height(14), s.TextColor(p.Primary))
+						a.appSpinner(14)
 						return
 					}
 					disabled := busy != ""
@@ -330,7 +333,7 @@ func (a *App) containerRow(srv model.Server, m *serverMetric, st *serverDetailSt
 			}
 		})
 		if busy == key || busy == "container:"+c.ID || busy == "update:"+c.ID {
-			ui.Spinner().Style(s.Width(16), s.Height(16), s.TextColor(p.Primary), s.NoShrink(true))
+			a.appSpinner(16)
 			return
 		}
 		if updates != nil {

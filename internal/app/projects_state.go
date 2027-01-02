@@ -772,7 +772,7 @@ func (a *App) projectsDialogs() {
 
 func (a *App) projectEditorDialog() {
 	st := a.projects
-	iui.Dialog(st.projectFormOpen, iui.DialogOptions{
+	appDialog(st.projectFormOpen, iui.DialogOptions{
 		Title:    "Project",
 		MaxWidth: 520,
 		OnClose:  a.closeProjectForm,
@@ -810,7 +810,7 @@ func (a *App) projectEditorDialog() {
 
 func (a *App) resourceEditorDialog() {
 	st := a.projects
-	iui.Dialog(st.resourceFormOpen, iui.DialogOptions{
+	appDialog(st.resourceFormOpen, iui.DialogOptions{
 		Title:     "Resource",
 		MaxWidth:  560,
 		MaxHeight: 720,
@@ -908,7 +908,7 @@ func (a *App) resourceEditorDialog() {
 
 func (a *App) importCatalogDialog() {
 	st := a.projects
-	iui.Dialog(st.importOpen, iui.DialogOptions{
+	appDialog(st.importOpen, iui.DialogOptions{
 		Title:     "Import TOML catalog",
 		MaxWidth:  620,
 		MaxHeight: 600,
@@ -934,7 +934,7 @@ func (a *App) importCatalogDialog() {
 
 func (a *App) exportCatalogDialog() {
 	st := a.projects
-	iui.Dialog(st.exportOpen, iui.DialogOptions{
+	appDialog(st.exportOpen, iui.DialogOptions{
 		Title:     "Export TOML catalog",
 		MaxWidth:  620,
 		MaxHeight: 600,

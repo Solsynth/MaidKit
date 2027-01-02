@@ -1024,7 +1024,7 @@ func (a *App) agentDialogs() {
 	if st == nil {
 		return
 	}
-	iui.Dialog(st.providerOpen, iui.DialogOptions{
+	appDialog(st.providerOpen, iui.DialogOptions{
 		Title: "AI provider", MaxWidth: 560,
 		OnClose: func() { st.providerOpen.Set(false); st.providerForm.Set(nil) },
 	}, func() {
@@ -1035,7 +1035,7 @@ func (a *App) agentDialogs() {
 			a.agentProviderFormBody(st, form)
 		})
 	})
-	iui.Dialog(st.skillOpen, iui.DialogOptions{
+	appDialog(st.skillOpen, iui.DialogOptions{
 		Title: "Skill", MaxWidth: 640, MaxHeight: 720,
 		OnClose: func() { st.skillOpen.Set(false); st.skillForm.Set(nil) },
 	}, func() {
@@ -1046,7 +1046,7 @@ func (a *App) agentDialogs() {
 			a.agentSkillFormBody(st, form)
 		})
 	})
-	iui.Dialog(st.mcpOpen, iui.DialogOptions{
+	appDialog(st.mcpOpen, iui.DialogOptions{
 		Title: "MCP server", MaxWidth: 560,
 		OnClose: func() { st.mcpOpen.Set(false); st.mcpForm.Set(nil) },
 	}, func() {
@@ -1057,7 +1057,7 @@ func (a *App) agentDialogs() {
 			a.agentMCPFormBody(st, form)
 		})
 	})
-	iui.Dialog(st.attachOpen, iui.DialogOptions{
+	appDialog(st.attachOpen, iui.DialogOptions{
 		Title: "Attach file", MaxWidth: 520,
 		OnClose: st.cancelAttachDialog,
 	}, func() {
@@ -1076,7 +1076,7 @@ func (a *App) agentDialogs() {
 			dialogActions("Cancel", st.cancelAttachDialog, "Attach", iui.ToneNeutral, st.confirmAttachFile, nil)
 		})
 	})
-	iui.Dialog(st.editAttachOpen, iui.DialogOptions{
+	appDialog(st.editAttachOpen, iui.DialogOptions{
 		Title: "Edit attachment", MaxWidth: 640, MaxHeight: 640,
 		OnClose: st.cancelEditAttachment,
 	}, func() {

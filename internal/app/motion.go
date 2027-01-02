@@ -59,4 +59,13 @@ var (
 		Animation: ui.Animation{Duration: 280 * time.Millisecond, Ease: iui.EaseOut},
 		Width:     true, Colors: true,
 	})
+	dimOverlayMotion = ui.Animate(&ui.Transition{
+		Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: iui.EaseOut},
+		Colors:    true, Opacity: true,
+	})
+	tabBodyMotion = ui.Animate(&ui.Transition{
+		Animation: ui.Animation{Duration: 190 * time.Millisecond, Ease: iui.EaseOut},
+		Opacity:   true, Pose: true,
+		ExitDuration: 120 * time.Millisecond, ExitEase: iui.EaseIn,
+	})
 )

@@ -56,17 +56,30 @@ func (a *App) maidcafeTargetFor(server model.Server) (maidcafe.TerminalTarget, s
 			SessionID: ticket.SessionID, Ticket: ticket.Ticket, User: user,
 		}, "", nil
 	}
+	user := ""
+	if server.MaidCafeTerminalUser != nil {
+		user = strings.TrimSpace(*server.MaidCafeTerminalUser)
+	}
 	endpoint := server.MaidCafeDirectEndpoint()
 	if endpoint == "" {
-		return maidcafe.TerminalTarget{}, "", fmt.Errorf("no MaidCafe daemon endpoint is configured for this server")
+		// No direct endpoint override: auto-forward the daemon port over the
+		// server's SSH connection (matching Dart's MaidCafeStreamSession.open).
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if mc := a.ensureMaidCafeDaemon(ctx, server, a.metricFor(server.ID)); mc != nil {
+			sec := strings.TrimSpace(mc.TerminalSecret)
+			if sec == "" {
+				sec = strings.TrimSpace(mc.Secret)
+			}
+			if sec != "" {
+				return maidcafe.TerminalTarget{BaseURL: mc.BaseURL, Secret: sec, User: user}, sec, nil
+			}
+		}
+		return maidcafe.TerminalTarget{}, "", fmt.Errorf("no MaidCafe daemon endpoint is configured and no SSH forward is available for this server")
 	}
 	secret, _ := a.store.MaidCafeSecretFor(a.ctx, server)
 	if strings.TrimSpace(secret) == "" {
 		return maidcafe.TerminalTarget{}, "", fmt.Errorf("no MaidCafe terminal or metrics secret is stored for this server")
-	}
-	user := ""
-	if server.MaidCafeTerminalUser != nil {
-		user = strings.TrimSpace(*server.MaidCafeTerminalUser)
 	}
 	return maidcafe.TerminalTarget{BaseURL: endpoint, Secret: secret, User: user}, secret, nil
 }
@@ -105,13 +118,15 @@ func (a *App) connectMaidCafeTerminal(server model.Server) {
 				return
 			}
 			a.finishSessionSetup(sess, term, nil, nil)
-			_ = a.store.MarkConnected(a.ctx, server.ID)
-			_, _ = a.store.AddHistory(a.ctx, model.HistoryEntry{
-				Kind: model.HistoryConnection, ServerID: &server.ID,
-				ServerName: server.Name, Title: "Connected",
-				Detail: target.BaseURL, Success: true,
-			})
-			a.post(func() { a.refreshHistory() })
+			go func() {
+				_ = a.store.MarkConnected(a.ctx, server.ID)
+				_, _ = a.store.AddHistory(a.ctx, model.HistoryEntry{
+					Kind: model.HistoryConnection, ServerID: &server.ID,
+					ServerName: server.Name, Title: "Connected",
+					Detail: target.BaseURL, Success: true,
+				})
+				a.post(func() { a.refreshHistory() })
+			}()
 		})
 	}()
 }

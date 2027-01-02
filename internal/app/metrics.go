@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"strconv"
 	"strings"
@@ -301,6 +302,10 @@ func (a *App) connectMetrics(server model.Server) {
 	m.detail.Set("Establishing SSH session…")
 
 	storedSecret, _ := a.store.MaidCafeSecretFor(a.ctx, server)
+	sudoPassword := ""
+	if cred, err := a.store.CredentialForServer(a.ctx, server); err == nil && cred.Type == model.CredentialPassword && cred.Password != nil {
+		sudoPassword = *cred.Password
+	}
 
 	go func() {
 		dialCtx, dialCancel := context.WithTimeout(ctx, 30*time.Second)
@@ -338,8 +343,10 @@ func (a *App) connectMetrics(server model.Server) {
 
 		// Try to establish a MaidCafe client (direct override first, else SSH forward).
 		var mcClient *maidcafe.Client
-		if server.CollectStats {
-			mcClient = openMaidCafeForServer(ctx, conn, server, storedSecret)
+		var lastDaemonAttempt time.Time
+		tryOpenDaemon := func() {
+			lastDaemonAttempt = time.Now()
+			mcClient = openMaidCafeForServerWithSudo(ctx, conn, server, storedSecret, sudoPassword)
 			if mcClient != nil {
 				m.setDaemon(mcClient)
 				a.post(func() {
@@ -349,6 +356,9 @@ func (a *App) connectMetrics(server model.Server) {
 					a.syncSystemForwardRow(m, mcClient, server)
 				})
 			}
+		}
+		if server.CollectStats || server.MaidCafeDaemonID != nil || server.MaidCafeTerminalPort != nil || server.MaidCafeTerminalURL != nil {
+			tryOpenDaemon()
 		}
 
 		// Fetch static system info once when MaidCafe is driving stats.
@@ -375,6 +385,12 @@ func (a *App) connectMetrics(server model.Server) {
 			var info *serverInfo
 			var sample activitySample
 			now := time.Now()
+
+			if mcClient == nil && (server.CollectStats || server.MaidCafeDaemonID != nil || server.MaidCafeTerminalPort != nil || server.MaidCafeTerminalURL != nil) {
+				if time.Since(lastDaemonAttempt) >= 30*time.Second {
+					tryOpenDaemon()
+				}
+			}
 
 			if mcClient != nil && server.CollectStats {
 				started := time.Now()
@@ -482,45 +498,143 @@ func (a *App) connectMetrics(server model.Server) {
 	}()
 }
 
+// ensureMaidCafeDaemon returns the server's active MaidCafe client, opening
+// a direct connection or SSH local port forward lazily if one is not open yet.
+func (a *App) ensureMaidCafeDaemon(ctx context.Context, server model.Server, m *serverMetric) *maidcafe.Client {
+	if m == nil {
+		return nil
+	}
+	if mc := m.getDaemon(); mc != nil {
+		return mc
+	}
+	conn := m.getConn()
+	if conn == nil {
+		return nil
+	}
+	storedSecret := ""
+	sudoPassword := ""
+	if a.store != nil {
+		storedSecret, _ = a.store.MaidCafeSecretFor(a.ctx, server)
+		if cred, err := a.store.CredentialForServer(a.ctx, server); err == nil && cred.Type == model.CredentialPassword && cred.Password != nil {
+			sudoPassword = *cred.Password
+		}
+	}
+	mc := openMaidCafeForServerWithSudo(ctx, conn, server, storedSecret, sudoPassword)
+	if mc == nil {
+		return nil
+	}
+	m.setDaemon(mc)
+	a.post(func() { a.syncSystemForwardRow(m, mc, server) })
+	return mc
+}
+
 // openMaidCafeForServer tries a direct MaidCafe override first, then opens a
 // local SSH port forward to the host's MaidCafe daemon. Returns nil when no
 // MaidCafe daemon is reachable.
 func openMaidCafeForServer(ctx context.Context, conn *sshx.Conn, server model.Server, storedSecret string) *maidcafe.Client {
-	probeCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	return openMaidCafeForServerWithSudo(ctx, conn, server, storedSecret, "")
+}
+
+func openMaidCafeForServerWithSudo(ctx context.Context, conn *sshx.Conn, server model.Server, storedSecret, sudoPassword string) *maidcafe.Client {
+	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
+	var probed *maidcafe.ConfigProbe
+	loadProbe := func() *maidcafe.ConfigProbe {
+		if probed != nil {
+			return probed
+		}
+		if cfg, err := maidcafe.ProbeConfigOverSSHWithPassword(probeCtx, conn, sudoPassword); err == nil && cfg != nil {
+			probed = cfg
+		}
+		return probed
+	}
+	applySecrets := func(c *maidcafe.Client, cfg *maidcafe.ConfigProbe) {
+		if c == nil || cfg == nil {
+			return
+		}
+		if c.TerminalSecret == "" {
+			c.TerminalSecret = cfg.TerminalSecret
+		}
+		if c.AgentSecret == "" {
+			c.AgentSecret = cfg.AgentSecret
+		}
+		if c.FilesSecret == "" {
+			c.FilesSecret = cfg.FilesSecret
+		}
+	}
+
 	if direct := server.MaidCafeDirectEndpoint(); direct != "" {
+		log.Printf("maidcafe: server %q trying direct endpoint %s", server.Name, direct)
 		if c, err := maidcafe.OpenDirect(probeCtx, direct, storedSecret); err == nil {
 			if _, err := c.Metrics(probeCtx); err == nil {
+				if cfg := loadProbe(); cfg != nil {
+					applySecrets(c, cfg)
+				}
+				log.Printf("maidcafe: server %q connected via direct endpoint %s", server.Name, direct)
 				return c
+			} else {
+				log.Printf("maidcafe: server %q direct endpoint %s metrics failed: %v", server.Name, direct, err)
 			}
 			_ = c.Close()
+		} else {
+			log.Printf("maidcafe: server %q direct endpoint %s failed: %v; falling back to SSH forward", server.Name, direct, err)
 		}
 	}
 
 	port := server.MaidCafeForwardPort()
 	secret := storedSecret
 	if port == 0 || secret == "" {
-		if cfg, err := maidcafe.ProbeConfigOverSSH(probeCtx, conn); err == nil && cfg != nil {
+		if cfg := loadProbe(); cfg != nil {
 			if port == 0 {
 				port = cfg.Port
 			}
 			if secret == "" {
 				secret = cfg.Secret
 			}
+		} else {
+			log.Printf("maidcafe: server %q config probe returned nil (storedPort=%d)", server.Name, port)
 		}
 	}
 	if port == 0 {
 		port = maidcafe.DefaultPort
 	}
+	log.Printf("maidcafe: server %q opening SSH forward to 127.0.0.1:%d (hasSecret=%t)", server.Name, port, secret != "")
 	c, err := maidcafe.OpenOverSSH(probeCtx, conn, port, secret)
 	if err != nil {
+		log.Printf("maidcafe: server %q initial SSH forward to port %d failed: %v", server.Name, port, err)
+		// Stale stored port/secret: re-probe config.toml over SSH and retry once.
+		if cfg := loadProbe(); cfg != nil {
+			retryPort := cfg.Port
+			if retryPort <= 0 {
+				retryPort = maidcafe.DefaultPort
+			}
+			retrySecret := cfg.Secret
+			if retrySecret == "" {
+				retrySecret = secret
+			}
+			if retryPort != port || retrySecret != secret {
+				log.Printf("maidcafe: server %q retrying SSH forward with probed port=%d", server.Name, retryPort)
+				if c2, err2 := maidcafe.OpenOverSSH(probeCtx, conn, retryPort, retrySecret); err2 == nil {
+					c = c2
+					err = nil
+				} else {
+					log.Printf("maidcafe: server %q retry SSH forward failed: %v", server.Name, err2)
+				}
+			}
+		}
+	}
+	if err != nil || c == nil {
+		log.Printf("maidcafe: server %q daemon not reachable", server.Name)
 		return nil
 	}
 	if _, err := c.Metrics(probeCtx); err != nil {
+		log.Printf("maidcafe: server %q forwarded daemon metrics check failed: %v", server.Name, err)
 		_ = c.Close()
 		return nil
 	}
+	applySecrets(c, probed)
+	log.Printf("maidcafe: server %q connected via SSH forward %s", server.Name, c.BaseURL)
 	return c
 }
 

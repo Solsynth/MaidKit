@@ -65,13 +65,17 @@ func (a *App) sessionPane(sess *session) {
 }
 
 func (a *App) sessionPaneFocused(sess *session, focus bool) {
+	a.sessionPaneInWorkspace(sess, nil, "", focus, true)
+}
+
+func (a *App) sessionPaneInWorkspace(sess *session, tab *workspaceTab, paneID string, focus, multi bool) {
 	p := a.colors
 	ui.Column().Style(s.Of(
 		pageMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
 		s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Grow(1),
 	)).Children(func() {
 		// Clean Flutter-style terminal pane header (38dp, transparent on sheet).
-		a.terminalPaneHeader(sess)
+		a.terminalPaneHeader(sess, tab, paneID, multi)
 
 		// Collapsible find bar.
 		ui.Show(sess.findOpen, func() {
@@ -149,33 +153,96 @@ func (a *App) sessionPaneFocused(sess *session, focus bool) {
 	})
 }
 
-func (a *App) terminalPaneHeader(sess *session) {
+func (a *App) terminalPaneHeader(sess *session, tab *workspaceTab, paneID string, multi bool) {
 	p := a.colors
+	focused := func() bool {
+		if tab == nil {
+			return true
+		}
+		return tab.focused.Get() == paneID && a.workspaceSelected.Get() == tab.ID
+	}
 	head := ui.Row().Style(s.Of(
 		s.Width(s.Fill), s.Height(38), s.NoShrink(true),
-		s.Gap(8), s.Align(s.Center), s.Padding(0, 8, 0, 14),
-		s.Background(p.ContainerLow),
+		s.Gap(8), s.Align(s.Center), s.Padding(0, 8, 0, 16),
+		s.Background(s.Transparent),
 	))
+	if tab != nil {
+		head.Label("Pane handle")
+		head.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind != ui.PointerPress {
+				return
+			}
+			if ev.Button == 2 && multi {
+				a.workspaceClosePane(tab.ID, paneID, true)
+				return
+			}
+			if ev.Button == 0 {
+				a.workspaceFocusPane(tab.ID, paneID)
+			}
+		})
+		head.ContextMenu(func(menu *ui.Menu) {
+			menu.Item("Split right").OnClick(func() {
+				a.workspaceSplitPane(tab.ID, paneID, axisHorizontal)
+			})
+			menu.Item("Split down").OnClick(func() {
+				a.workspaceSplitPane(tab.ID, paneID, axisVertical)
+			})
+			if multi {
+				menu.Item("Swap pane").OnClick(func() {
+					a.workspaceSwapPaneWithNext(tab.ID, paneID)
+				})
+				menu.Separator()
+				menu.Item("Close pane").Danger().OnClick(func() {
+					a.workspaceClosePane(tab.ID, paneID, true)
+				})
+			}
+		})
+	}
 	head.Children(func() {
-		iui.TerminalIcon.Element(16).Style(s.TextColor(p.Primary), s.NoShrink(true))
+		iui.TerminalIcon.Element(16).Style(s.NoShrink(true), s.Dynamic(func() s.Attr {
+			if focused() {
+				return s.TextColor(p.Primary)
+			}
+			return s.TextColor(p.OnSurfaceVariant)
+		}))
 		ui.DynamicOn(sess.title.Get, func(title string) {
 			if title == "" {
 				title = sess.ServerName
 			}
 			ui.Text(title).Style(
 				s.Grow(1), s.MinWidth(0),
-				s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Semibold),
-				s.TextColor(p.OnSurface), s.NoWrap(true), s.Overflow(s.Clip),
+				s.Font(uiFontSans), s.FontSize(13),
+				s.NoWrap(true), s.Overflow(s.Clip),
+				s.Dynamic(func() s.Attr {
+					if focused() {
+						return s.Of(s.TextColor(p.OnSurface), s.FontWeight(s.Semibold))
+					}
+					return s.Of(s.TextColor(p.OnSurfaceVariant), s.FontWeight(s.Medium))
+				}),
 			)
 		})
 		iui.IconButton("Find in terminal", iui.SearchIcon, iui.ButtonOptions{
 			Kind: iui.KindQuiet, Size: iui.SizeXSmall,
 			OnClick: func() { a.setSessionFind(sess.ID, !sess.findOpen.Peek()) },
 		})
-		iui.IconButton("Close session", iui.CloseIcon, iui.ButtonOptions{
-			Kind: iui.KindQuiet, Size: iui.SizeXSmall,
-			OnClick: func() { a.closeSession(sess.ID) },
-		})
+		if tab != nil {
+			iui.IconButton("Split right", iui.SwapHorizIcon, iui.ButtonOptions{
+				Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+				OnClick: func() { a.workspaceSplitPane(tab.ID, paneID, axisHorizontal) },
+			})
+		}
+		if multi {
+			iui.IconButton("Close pane", iui.CloseIcon, iui.ButtonOptions{
+				Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+				OnClick: func() {
+					if tab != nil {
+						a.workspaceClosePane(tab.ID, paneID, true)
+					} else {
+						a.closeSession(sess.ID)
+					}
+				},
+			})
+		}
 	})
 }
 

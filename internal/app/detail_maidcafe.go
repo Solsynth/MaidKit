@@ -753,7 +753,7 @@ func (a *App) loadMaidCafeConfig(srv model.Server, m *serverMetric, st *serverDe
 		var cfg maidcafe.DaemonConfig
 		source := ""
 		raw := ""
-		if mc := m.getDaemon(); mc != nil {
+		if mc := a.ensureMaidCafeDaemon(ctx, srv, m); mc != nil {
 			if view, err := mc.ConfigView(ctx); err == nil {
 				cfg = maidcafe.ParseConfigView(view)
 				source = "MaidCafe daemon"
@@ -942,7 +942,7 @@ func (a *App) loadMaidCafeUploads(srv model.Server, m *serverMetric, st *serverD
 		defer cancel()
 		var settings maidcafe.UploadSettings
 		source := ""
-		if mc := m.getDaemon(); mc != nil {
+		if mc := a.ensureMaidCafeDaemon(ctx, srv, m); mc != nil {
 			if view, err := mc.ConfigView(ctx); err == nil {
 				if parsed, ok := maidcafe.ParseUploadSettingsView(view); ok {
 					settings = parsed
@@ -1013,15 +1013,12 @@ func (a *App) saveMaidCafeUploads(srv model.Server, m *serverMetric, st *serverD
 		defer cancel()
 		var saveErr error
 		usedDaemon := false
-		if mc := m.getDaemon(); mc != nil {
-			_, err := mc.PatchConfig(ctx, patch)
-			if err == nil {
+		if mc := a.ensureMaidCafeDaemon(ctx, srv, m); mc != nil {
+			if _, err := mc.PatchConfig(ctx, patch); err == nil {
 				usedDaemon = true
-			} else if !maidcafe.IsRouteMissing(err) {
-				saveErr = err
 			}
 		}
-		if saveErr == nil && !usedDaemon {
+		if !usedDaemon {
 			script := maidcafe.BuildUploadsPatchScript(next.StatusUploadEnabled, next.LogsUploadEnabled, next.ManagedContainers, next.ManagedComposes)
 			out, rc, err := a.detailRunCaptured(ctx, srv, st, privilegedScriptCommand(srv.Username, script))
 			if err != nil || rc != 0 {
@@ -1034,6 +1031,7 @@ func (a *App) saveMaidCafeUploads(srv model.Server, m *serverMetric, st *serverD
 				msg := "Upload settings save failed: " + saveErr.Error()
 				ms.upError.Set(msg)
 				a.notify(iui.ToneDanger, msg)
+				a.loadMaidCafeUploads(srv, m, st)
 				return
 			}
 			ms.upBaseline = maidcafeUploadBaseline{
@@ -1064,7 +1062,7 @@ func (a *App) loadMaidCafeAlarms(srv model.Server, m *serverMetric, st *serverDe
 		defer cancel()
 		var alarms []maidcafe.Alarm
 		source := ""
-		if mc := m.getDaemon(); mc != nil {
+		if mc := a.ensureMaidCafeDaemon(ctx, srv, m); mc != nil {
 			list, err := mc.Alarms(ctx)
 			if err == nil {
 				alarms = list
@@ -1108,7 +1106,7 @@ func (a *App) loadMaidCafeActions(srv model.Server, m *serverMetric, st *serverD
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		mc := m.getDaemon()
+		mc := a.ensureMaidCafeDaemon(ctx, srv, m)
 		if mc == nil {
 			a.post(func() {
 				ms.actLoading.Set(false)
@@ -1164,7 +1162,7 @@ func (a *App) submitMaidCafeAction(srv model.Server, m *serverMetric, st *server
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 		defer cancel()
-		mc := m.getDaemon()
+		mc := a.ensureMaidCafeDaemon(ctx, srv, m)
 		if mc == nil {
 			a.post(func() {
 				ms.actBusy.Set("")
@@ -1202,7 +1200,7 @@ func (a *App) loadMaidCafeFiles(srv model.Server, m *serverMetric, st *serverDet
 		defer cancel()
 		var roots []maidcafe.FileRoot
 		source := ""
-		if mc := m.getDaemon(); mc != nil {
+		if mc := a.ensureMaidCafeDaemon(ctx, srv, m); mc != nil {
 			list, err := mc.FileRoots(ctx)
 			if err == nil {
 				roots = list
@@ -1248,7 +1246,7 @@ func (a *App) browseMaidCafePath(srv model.Server, m *serverMetric, st *serverDe
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		mc := m.getDaemon()
+		mc := a.ensureMaidCafeDaemon(ctx, srv, m)
 		if mc == nil {
 			a.post(func() {
 				ms.filesListBusy.Set(false)
@@ -1279,7 +1277,7 @@ func (a *App) loadMaidCafeAudit(srv model.Server, m *serverMetric, st *serverDet
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		mc := m.getDaemon()
+		mc := a.ensureMaidCafeDaemon(ctx, srv, m)
 		if mc == nil {
 			a.post(func() {
 				ms.auditLoading.Set(false)
@@ -1346,7 +1344,7 @@ func (a *App) runMaidCafeConnectivity(srv model.Server, m *serverMetric, st *ser
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		mc := m.getDaemon()
+		mc := a.ensureMaidCafeDaemon(ctx, srv, m)
 		directURL := srv.MaidCafeDirectEndpoint()
 		if mc != nil && strings.TrimSpace(mc.BaseURL) != "" {
 			directURL = mc.BaseURL
@@ -1615,60 +1613,44 @@ func maidcafeCfgFieldSpecFor(key string) maidcafeCfgFieldSpec {
 
 func (a *App) maidcafeTabStripElement(srv model.Server, m *serverMetric, st *serverDetailState, ms *maidcafeTabState) ui.Element {
 	p := a.colors
-	tabs := []struct{ key, label string }{
-		{"overview", "Overview"},
-		{"config", "Config"},
-		{"uploads", "Uploads"},
-		{"alarms", "Alarms"},
-		{"actions", "Actions"},
-		{"files", "Files"},
-		{"audit", "Audit"},
+	tabs := []iui.Tab{
+		{Key: "overview", Label: "Overview"},
+		{Key: "config", Label: "Config"},
+		{Key: "uploads", Label: "Uploads"},
+		{Key: "alarms", Label: "Alarms"},
+		{Key: "actions", Label: "Actions"},
+		{Key: "files", Label: "Files"},
+		{Key: "audit", Label: "Audit"},
 	}
-	strip := ui.Row().Style(s.Of(
-		s.Width(s.Fill), s.NoShrink(true), s.Wrap(true), s.Align(s.Center),
-		s.Background(p.ContainerHigh), s.Padding(4, 8), s.Gap(2),
-	))
-	strip.Children(func() {
-		for _, tab := range tabs {
-			tab := tab
-			btn := ui.ButtonBase().Label(tab.label).Style(s.Of(
-				controlMotion, s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.SpaceBetween),
-				s.Height(38), s.Padding(0, 10), s.NoShrink(true), s.Background(s.Transparent),
-				s.Hover(s.Background(blend(p.OnSurface, p.ContainerHigh, 0.05))),
-			))
-			btn.OnClick(func() {
-				ms.view.Set(tab.key)
-				a.ensureMaidCafeViewLoaded(srv, m, st, tab.key)
-			})
-			btn.Children(func() {
-				ui.Text(tab.label).Style(s.Of(
-					s.Font(uiFontSans), s.FontSize(13), s.NoWrap(true),
-					s.Dynamic(func() s.Attr {
-						if ms.view.Get() == tab.key {
-							return s.Of(s.TextColor(p.Primary), s.FontWeight(s.Semibold))
-						}
-						return s.Of(s.TextColor(p.OnSurfaceVariant), s.FontWeight(s.Medium))
-					}),
-				))
-				ui.Box().Style(s.Of(
-					s.Width(s.Fill), s.Height(2), s.Radius(iui.RadiusCapsule), s.MarginTop(4),
-					s.Dynamic(func() s.Attr {
-						if ms.view.Get() == tab.key {
-							return s.Background(p.Primary)
-						}
-						return s.Background(s.Transparent)
-					}),
-				))
-			})
+	ui.Watch(ms.view.Get, func(view, prev string) {
+		if view == prev {
+			return
 		}
+		a.ensureMaidCafeViewLoaded(srv, m, st, view)
 	})
-	return strip
+	wrap := ui.Box().Style(s.Of(
+		s.Width(s.Fill), s.NoShrink(true),
+		s.Padding(4, 16, 8, 16),
+		s.Background(p.Container),
+	))
+	wrap.Children(func() {
+		iui.TabBox(ms.view, tabs, iui.TabBoxOptions{
+			Label: "MaidCafe sections",
+			Flush: true,
+		}).Scrollbars(ui.ScrollbarHidden).Style(s.Of(
+			s.Background(p.ContainerLow), s.Radius(iui.RadiusCapsule),
+		))
+	})
+	return wrap
 }
 
 func (a *App) detailMaidCafeTabView(srv model.Server, m *serverMetric, st *serverDetailState) {
 	p := a.colors
 	ms := maidcafeStateFor(st)
-	root := ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)))
+	root := ui.Column().Style(s.Of(
+		tabBodyMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
+		s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0),
+	))
 	root.Children(func() {
 		a.maidcafeTabStripElement(srv, m, st, ms)
 		iui.ScrollView(iui.ScrollOptions{Color: p.Container}, func() {
@@ -1849,7 +1831,7 @@ func (a *App) maidcafeOverviewView(srv model.Server, m *serverMetric, st *server
 					}
 					ui.Box().Style(s.Grow(1))
 					if st.healthLoading.Get() {
-						ui.Spinner().Style(s.Width(15), s.Height(15), s.TextColor(p.Primary), s.NoShrink(true))
+						a.appSpinner(15)
 					}
 					iui.IconButton("Refresh health", iui.RefreshIcon, iui.ButtonOptions{
 						Kind: iui.KindQuiet, Size: iui.SizeSmall,
@@ -1908,7 +1890,7 @@ func (a *App) maidcafeOverviewView(srv model.Server, m *serverMetric, st *server
 						ui.Text(label).Style(s.Of(
 							s.Grow(1), s.Font(uiFontSans), s.FontSize(13), s.TextColor(p.OnSurface),
 						))
-						ui.Text(fmt.Sprintf("%.1f (%s)", chk.Value, chk.Status)).Style(s.Of(
+						ui.Text(formatMaidcafeHealthValue(chk)).Style(s.Of(
 							s.Font(uiFontMono), s.FontSize(12), s.TextColor(p.OnSurfaceVariant),
 						))
 					})
@@ -1925,7 +1907,7 @@ func (a *App) maidcafeOverviewView(srv model.Server, m *serverMetric, st *server
 				iui.Switch(ms.connTerminal, iui.SwitchOptions{Label: "Terminal handshake"})
 			})
 			if ms.connBusy.Get() {
-				ui.Spinner().Style(s.Width(15), s.Height(15), s.TextColor(p.Primary), s.NoShrink(true))
+				a.appSpinner(15)
 			}
 			iui.Button("Check connectivity", iui.ButtonOptions{
 				Kind: iui.KindQuiet, Size: iui.SizeSmall, Disabled: ms.connBusy.Get(),
@@ -1987,7 +1969,7 @@ func (a *App) maidcafeOverviewView(srv model.Server, m *serverMetric, st *server
 		// Installation / update / uninstall.
 		a.maidcafeCard("Installation & updates", iui.DownloadIcon, func() {
 			if ms.detectBusy.Get() || ms.artBusy.Get() {
-				ui.Spinner().Style(s.Width(15), s.Height(15), s.TextColor(p.Primary), s.NoShrink(true))
+				a.appSpinner(15)
 			}
 			iui.Button("Detect install", iui.ButtonOptions{
 				Kind: iui.KindQuiet, Size: iui.SizeSmall,
@@ -2076,7 +2058,7 @@ func (a *App) maidcafeConfigView(srv model.Server, m *serverMetric, st *serverDe
 				iui.Chip(source)
 			}
 			if loading || saving {
-				ui.Spinner().Style(s.Width(15), s.Height(15), s.TextColor(p.Primary), s.NoShrink(true))
+				a.appSpinner(15)
 			}
 			ui.Box().Style(s.Grow(1))
 			iui.IconButton("Refresh configuration", iui.RefreshIcon, iui.ButtonOptions{
@@ -2106,7 +2088,7 @@ func (a *App) maidcafeConfigView(srv model.Server, m *serverMetric, st *serverDe
 
 		if loading && !loaded {
 			ui.Row().Style(s.Of(s.Padding(24), s.Justify(s.Center), s.Align(s.Center), s.Gap(8))).Children(func() {
-				ui.Spinner().Style(s.Width(18), s.Height(18), s.TextColor(p.Primary))
+				a.appSpinner(18)
 				ui.Text("Loading configuration…").Style(s.FontSize(13), s.TextColor(p.OnSurfaceVariant))
 			})
 			return
@@ -2218,7 +2200,7 @@ func (a *App) maidcafeUploadsView(srv model.Server, m *serverMetric, st *serverD
 				iui.Chip(source)
 			}
 			if loading || saving {
-				ui.Spinner().Style(s.Width(15), s.Height(15), s.TextColor(p.Primary), s.NoShrink(true))
+				a.appSpinner(15)
 			}
 			ui.Box().Style(s.Grow(1))
 			iui.IconButton("Refresh uploads", iui.RefreshIcon, iui.ButtonOptions{
@@ -2233,7 +2215,7 @@ func (a *App) maidcafeUploadsView(srv model.Server, m *serverMetric, st *serverD
 
 		if loading && !loaded {
 			ui.Row().Style(s.Of(s.Padding(24), s.Justify(s.Center), s.Align(s.Center), s.Gap(8))).Children(func() {
-				ui.Spinner().Style(s.Width(18), s.Height(18), s.TextColor(p.Primary))
+				a.appSpinner(18)
 				ui.Text("Loading upload settings…").Style(s.FontSize(13), s.TextColor(p.OnSurfaceVariant))
 			})
 			return
@@ -2309,7 +2291,7 @@ func (a *App) maidcafeAlarmsView(srv model.Server, m *serverMetric, st *serverDe
 				iui.Chip(source)
 			}
 			if loading {
-				ui.Spinner().Style(s.Width(15), s.Height(15), s.TextColor(p.Primary), s.NoShrink(true))
+				a.appSpinner(15)
 			}
 			ui.Box().Style(s.Grow(1))
 			iui.IconButton("Refresh alarms", iui.RefreshIcon, iui.ButtonOptions{
@@ -2319,7 +2301,7 @@ func (a *App) maidcafeAlarmsView(srv model.Server, m *serverMetric, st *serverDe
 		})
 		if loading && source == "" && len(alarms) == 0 {
 			ui.Row().Style(s.Of(s.Padding(24), s.Justify(s.Center), s.Align(s.Center), s.Gap(8))).Children(func() {
-				ui.Spinner().Style(s.Width(18), s.Height(18), s.TextColor(p.Primary))
+				a.appSpinner(18)
 				ui.Text("Loading alarms…").Style(s.FontSize(13), s.TextColor(p.OnSurfaceVariant))
 			})
 			return
@@ -2389,7 +2371,7 @@ func (a *App) maidcafeAlarmsView(srv model.Server, m *serverMetric, st *serverDe
 
 func (a *App) maidcafeActionDialog(srv model.Server, m *serverMetric, st *serverDetailState, ms *maidcafeTabState) {
 	p := a.colors
-	iui.Dialog(ms.actDialogOpen, iui.DialogOptions{
+	appDialog(ms.actDialogOpen, iui.DialogOptions{
 		Title:    "Run action",
 		MaxWidth: 520,
 		OnClose:  func() { ms.actDialogOpen.Set(false) },
@@ -2444,7 +2426,7 @@ func (a *App) maidcafeActionsView(srv model.Server, m *serverMetric, st *serverD
 				s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
 			))
 			if loading {
-				ui.Spinner().Style(s.Width(15), s.Height(15), s.TextColor(p.Primary), s.NoShrink(true))
+				a.appSpinner(15)
 			}
 			ui.Box().Style(s.Grow(1))
 			iui.IconButton("Refresh actions", iui.RefreshIcon, iui.ButtonOptions{
@@ -2454,7 +2436,7 @@ func (a *App) maidcafeActionsView(srv model.Server, m *serverMetric, st *serverD
 		})
 		if loading && len(actions) == 0 {
 			ui.Row().Style(s.Of(s.Padding(24), s.Justify(s.Center), s.Align(s.Center), s.Gap(8))).Children(func() {
-				ui.Spinner().Style(s.Width(18), s.Height(18), s.TextColor(p.Primary))
+				a.appSpinner(18)
 				ui.Text("Loading actions…").Style(s.FontSize(13), s.TextColor(p.OnSurfaceVariant))
 			})
 			return
@@ -2475,7 +2457,7 @@ func (a *App) maidcafeActionsView(srv model.Server, m *serverMetric, st *serverD
 		}
 		if busy != "" {
 			ui.Row().Style(s.Of(s.Gap(8), s.Align(s.Center))).Children(func() {
-				ui.Spinner().Style(s.Width(14), s.Height(14), s.TextColor(p.Primary))
+				a.appSpinner(14)
 				ui.Text("Running "+busy+"…").Style(s.FontSize(12), s.TextColor(p.OnSurfaceVariant))
 			})
 		}
@@ -2609,7 +2591,7 @@ func (a *App) maidcafeFilesView(srv model.Server, m *serverMetric, st *serverDet
 				iui.Chip(source)
 			}
 			if loading || listBusy {
-				ui.Spinner().Style(s.Width(15), s.Height(15), s.TextColor(p.Primary), s.NoShrink(true))
+				a.appSpinner(15)
 			}
 			ui.Box().Style(s.Grow(1))
 			iui.IconButton("Refresh files", iui.RefreshIcon, iui.ButtonOptions{
@@ -2619,7 +2601,7 @@ func (a *App) maidcafeFilesView(srv model.Server, m *serverMetric, st *serverDet
 		})
 		if loading && len(roots) == 0 {
 			ui.Row().Style(s.Of(s.Padding(24), s.Justify(s.Center), s.Align(s.Center), s.Gap(8))).Children(func() {
-				ui.Spinner().Style(s.Width(18), s.Height(18), s.TextColor(p.Primary))
+				a.appSpinner(18)
 				ui.Text("Loading file roots…").Style(s.FontSize(13), s.TextColor(p.OnSurfaceVariant))
 			})
 			return
@@ -2682,13 +2664,20 @@ func (a *App) maidcafeFilesView(srv model.Server, m *serverMetric, st *serverDet
 			}
 		})
 		if path != "" || listErr != "" || len(entries) > 0 {
-			a.maidcafeCard("Directory "+path, iui.FolderIcon, nil, func() {
+			a.maidcafeCard("Directory "+path, iui.FolderIcon, func() {
+				if parent := maidcafeParentPath(path); parent != "" && parent != path {
+					iui.Button("Up", iui.ButtonOptions{
+						Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+						OnClick: func() { a.browseMaidCafePath(srv, m, st, parent) },
+					})
+				}
+			}, func() {
 				if listErr != "" {
 					iui.Note(iui.ToneDanger, listErr)
 				}
 				if listBusy {
 					ui.Row().Style(s.Of(s.Gap(8), s.Align(s.Center))).Children(func() {
-						ui.Spinner().Style(s.Width(14), s.Height(14), s.TextColor(p.Primary))
+						a.appSpinner(14)
 						ui.Text("Listing…").Style(s.FontSize(12), s.TextColor(p.OnSurfaceVariant))
 					})
 				}
@@ -2702,16 +2691,28 @@ func (a *App) maidcafeFilesView(srv model.Server, m *serverMetric, st *serverDet
 						s.Radius(iui.RadiusMark), s.Background(p.Container.Alpha(0.5)),
 					))
 					row.Children(func() {
-						kind := "file"
-						if entry.IsDir {
-							kind = "dir"
+						kind := entry.Kind
+						if kind == "" {
+							kind = "file"
+							if entry.IsDir {
+								kind = "dir"
+							}
 						}
 						iui.Chip(kind)
 						ui.Text(entry.Name).Style(s.Of(
 							s.Grow(1), s.MinWidth(0), s.Font(uiFontMono), s.FontSize(12),
 							s.TextColor(p.OnSurface), s.NoWrap(true), s.Overflow(s.Clip),
 						))
-						if !entry.IsDir {
+						if entry.IsDir {
+							nextPath := entry.Path
+							if !strings.HasPrefix(nextPath, "/") && path != "" {
+								nextPath = strings.TrimRight(path, "/") + "/" + strings.TrimLeft(entry.Name, "/")
+							}
+							iui.Button("Open", iui.ButtonOptions{
+								Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+								OnClick: func() { a.browseMaidCafePath(srv, m, st, nextPath) },
+							})
+						} else {
 							ui.Text(formatMaidcafeBytes(entry.Size)).Style(s.Of(
 								s.Font(uiFontMono), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
 							))
@@ -2741,7 +2742,7 @@ func (a *App) maidcafeAuditView(srv model.Server, m *serverMetric, st *serverDet
 				s.Font(uiFontSans), s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
 			))
 			if loading || busy {
-				ui.Spinner().Style(s.Width(15), s.Height(15), s.TextColor(p.Primary), s.NoShrink(true))
+				a.appSpinner(15)
 			}
 			ui.Box().Style(s.Grow(1))
 			iui.IconButton("Refresh audit log", iui.RefreshIcon, iui.ButtonOptions{
@@ -2755,7 +2756,7 @@ func (a *App) maidcafeAuditView(srv model.Server, m *serverMetric, st *serverDet
 		})
 		if loading && len(entries) == 0 {
 			ui.Row().Style(s.Of(s.Padding(24), s.Justify(s.Center), s.Align(s.Center), s.Gap(8))).Children(func() {
-				ui.Spinner().Style(s.Width(18), s.Height(18), s.TextColor(p.Primary))
+				a.appSpinner(18)
 				ui.Text("Loading audit log…").Style(s.FontSize(13), s.TextColor(p.OnSurfaceVariant))
 			})
 			return
@@ -2837,4 +2838,48 @@ func (a *App) maidcafeAuditView(srv model.Server, m *serverMetric, st *serverDet
 			}
 		})
 	})
+}
+
+func maidcafeParentPath(p string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(p), "/")
+	if trimmed == "" || trimmed == "/" {
+		return ""
+	}
+	idx := strings.LastIndex(trimmed, "/")
+	if idx <= 0 {
+		return "/"
+	}
+	return trimmed[:idx]
+}
+
+func formatMaidcafeHealthValue(chk maidcafe.HealthCheck) string {
+	if chk.Skipped {
+		return "—"
+	}
+	var val string
+	switch strings.ToLower(strings.TrimSpace(chk.Unit)) {
+	case "percent":
+		val = fmt.Sprintf("%.1f%%", chk.Value)
+	case "ratio":
+		val = fmt.Sprintf("%.1f%%", chk.Value*100)
+	case "per_core":
+		val = fmt.Sprintf("%.2f/core", chk.Value)
+	case "bytes":
+		switch {
+		case chk.Value >= 1<<30:
+			val = fmt.Sprintf("%.1f GiB", chk.Value/(1<<30))
+		case chk.Value >= 1<<20:
+			val = fmt.Sprintf("%.1f MiB", chk.Value/(1<<20))
+		case chk.Value >= 1<<10:
+			val = fmt.Sprintf("%.1f KiB", chk.Value/(1<<10))
+		default:
+			val = fmt.Sprintf("%.0f B", chk.Value)
+		}
+	default:
+		val = fmt.Sprintf("%.1f", chk.Value)
+	}
+	if chk.Status != "" {
+		return val + " (" + chk.Status + ")"
+	}
+	return val
 }

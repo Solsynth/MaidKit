@@ -1280,6 +1280,7 @@ func (a *App) workspaceTabsView() {
 	ui.For(a.workspaceTabs, func(tab *workspaceTab) string { return tab.ID }, func(tab *workspaceTab) {
 		t := tab
 		pageBox := ui.Box().Style(s.Of(
+			tabBodyMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
 			s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
 		)).Hidden(func() bool { return a.workspaceSelected.Get() != t.ID })
 		pageBox.Children(func() {
@@ -1292,6 +1293,15 @@ func (a *App) workspaceTabContentView(tab *workspaceTab) {
 	ui.Dynamic(func() {
 		data := tab.data.Get()
 		if data == nil || data.Layout == nil {
+			return
+		}
+		if len(data.Panes) > 1 {
+			ui.Box().Style(s.Of(
+				s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
+				s.Padding(0, 8, 8, 8),
+			)).Children(func() {
+				a.workspaceLayoutView(tab, data.Layout)
+			})
 			return
 		}
 		a.workspaceLayoutView(tab, data.Layout)
@@ -1339,19 +1349,27 @@ func (a *App) workspacePaneSheet(tab *workspaceTab, paneID string) {
 	}
 	pane := data.Panes[paneID]
 	multi := len(data.Panes) > 1
+	isTerminal := pane != nil && pane.Content != nil && pane.Content.Kind == contentTerminal &&
+		pane.Content.SessionID != "" && a.sessionByID(pane.Content.SessionID) != nil
+	var radius float32
+	if multi {
+		radius = radiusLg
+	}
+	focused := func() bool {
+		return tab.focused.Get() == paneID && a.workspaceSelected.Get() == tab.ID
+	}
 	sheet := ui.Column().Style(s.Of(
+		cardMotion,
 		s.Grow(1), s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
-		s.Background(p.ContainerLowest), s.Radius(iui.RadiusCard), s.Overflow(s.Clip),
-		s.BorderWidth(1),
-		s.Dynamic(func() s.Attr {
-			if tab.focused.Get() == paneID && a.workspaceSelected.Get() == tab.ID {
-				return s.Of(s.BorderColor(p.Primary))
-			}
-			return s.Of(s.BorderColor(p.OutlineVariant.Alpha(0.55)))
-		}),
+		s.Background(p.ContainerLow), s.Radius(radius), s.Overflow(s.Clip),
 	))
+	sheet.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 0 && !focused() {
+			a.workspaceFocusPane(tab.ID, paneID)
+		}
+	})
 	sheet.Children(func() {
-		if multi {
+		if multi && !isTerminal {
 			a.workspacePaneHeader(tab, paneID)
 		}
 		body := ui.Box().Style(s.Of(
@@ -1362,21 +1380,47 @@ func (a *App) workspacePaneSheet(tab *workspaceTab, paneID string) {
 				a.paneLauncher(tab, paneID)
 				return
 			}
-			a.workspacePaneContent(tab, paneID, pane.Content)
+			a.workspacePaneContent(tab, paneID, pane.Content, multi)
 		})
+		// Unfocused pane dimming overlay (matching Flutter's MaidKitPanel idle
+		// brightness): darkens slightly without blocking pointer events.
+		if multi {
+			dimColor := s.RGBA(0, 0, 0, 0.08)
+			if a.dark.Get() {
+				dimColor = s.RGBA(0, 0, 0, 0.24)
+			}
+			ui.Box().Style(s.Of(
+				dimOverlayMotion,
+				s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
+				s.Radius(radius), s.ZIndex(5),
+				s.Dynamic(func() s.Attr {
+					if focused() {
+						return s.Background(s.Transparent)
+					}
+					return s.Background(dimColor)
+				}),
+			)).PassThrough(true)
+		}
 	})
 }
 
+// workspacePaneHeader is the minimal top grab bar for non-terminal split panes,
+// matching Flutter's _PaneDragHandle: transparent, no bottom rule, centered
+// pill grab bar, and quiet swap/close actions on the trailing edge.
 func (a *App) workspacePaneHeader(tab *workspaceTab, paneID string) {
 	p := a.colors
+	focused := func() bool {
+		return tab.focused.Get() == paneID && a.workspaceSelected.Get() == tab.ID
+	}
 	row := ui.Row().Style(s.Of(
-		s.Width(s.Fill), s.Height(28), s.NoShrink(true), s.Padding(0, 4),
-		s.Gap(2), s.Align(s.Center), s.Background(p.ContainerLow),
-		s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.OutlineVariant.Alpha(0.45)),
+		s.Width(s.Fill), s.Height(24), s.NoShrink(true), s.Padding(0, 6),
+		s.Gap(2), s.Align(s.Center), s.Background(s.Transparent),
 	))
 	row.Children(func() {
+		// Balance spacer so the pill bar stays visually centered.
+		ui.Box().Style(s.Of(s.Width(44), s.NoShrink(true)))
 		handle := ui.Row().Style(s.Of(
-			s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(6), s.Align(s.Center),
+			s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center),
 		))
 		handle.Label("Pane handle")
 		handle.OnClick(func() { a.workspaceFocusPane(tab.ID, paneID) })
@@ -1408,7 +1452,16 @@ func (a *App) workspacePaneHeader(tab *workspaceTab, paneID string) {
 			})
 		})
 		handle.Children(func() {
-			iui.MoreHorizIcon.Element(14).Style(s.TextColor(p.Outline), s.NoShrink(true))
+			ui.Box().Style(s.Of(
+				controlMotion,
+				s.Width(28), s.Height(3), s.Radius(radiusPill), s.NoShrink(true),
+				s.Dynamic(func() s.Attr {
+					if focused() {
+						return s.Background(p.Outline.Alpha(0.6))
+					}
+					return s.Background(p.Outline.Alpha(0.35))
+				}),
+			))
 		})
 		iui.IconButton("Swap pane", iui.SwapHorizIcon, iui.ButtonOptions{
 			Kind: iui.KindQuiet, Size: iui.SizeXSmall,
@@ -1421,7 +1474,7 @@ func (a *App) workspacePaneHeader(tab *workspaceTab, paneID string) {
 	})
 }
 
-func (a *App) workspacePaneContent(tab *workspaceTab, paneID string, content *workspaceContent) {
+func (a *App) workspacePaneContent(tab *workspaceTab, paneID string, content *workspaceContent, multi bool) {
 	if content == nil {
 		a.paneLauncher(tab, paneID)
 		return
@@ -1440,7 +1493,7 @@ func (a *App) workspacePaneContent(tab *workspaceTab, paneID string, content *wo
 			return
 		}
 		focus := a.workspaceSelected.Peek() == tab.ID && tab.focusedPaneID() == paneID
-		a.sessionPaneFocused(sess, focus)
+		a.sessionPaneInWorkspace(sess, tab, paneID, focus, multi)
 		// A kept-alive terminal keeps its view while its tab is hidden;
 		// coming back to the tab (or focusing its pane) gives it the
 		// keyboard again without remounting the shell.
@@ -1456,7 +1509,7 @@ func (a *App) workspacePaneContent(tab *workspaceTab, paneID string, content *wo
 			a.paneLauncher(tab, paneID)
 			return
 		}
-		a.serverDetailPaneView(*content.ServerID)
+		a.serverDetailPaneView(*content.ServerID, multi)
 	case contentFileManagement:
 		a.filesPage()
 	case contentProjects:
@@ -1483,7 +1536,7 @@ func (a *App) workspacePaneContent(tab *workspaceTab, paneID string, content *wo
 // serverDetailPaneView renders one server detail page bound to serverID, so
 // a split pane can show a detail page without relying on the global active
 // detail tab.
-func (a *App) serverDetailPaneView(serverID int64) {
+func (a *App) serverDetailPaneView(serverID int64, compact bool) {
 	p := a.colors
 	ui.Dynamic(func() {
 		_ = a.servers.Get()
@@ -1508,23 +1561,10 @@ func (a *App) serverDetailPaneView(serverID int64) {
 		m := a.metricFor(srv.ID)
 		st := a.detailStateFor(srv.ID)
 
-		root := ui.Row().Style(s.Of(
-			s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
-			s.Padding(16, 24), s.Gap(16), s.Align(s.Stretch),
-			s.Background(p.ContainerLow),
-		))
-		root.Children(func() {
-			leftCol := ui.Column().Style(s.Of(
-				s.Width(360), s.NoShrink(true), s.Height(s.Fill), s.MinHeight(0),
-			))
-			leftCol.Children(func() {
-				iui.ScrollView(iui.ScrollOptions{Color: p.ContainerLow}, func() {
-					a.detailOverviewPanel(srv, m)
-				})
-			})
+		inspector := func() {
 			rightCard := ui.Column().Style(s.Of(
 				s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.MinHeight(0),
-				s.Radius(iui.RadiusCard), s.Overflow(s.Clip), s.Background(p.Container),
+				s.Radius(radiusLg), s.Overflow(s.Clip), s.Background(p.Container),
 			))
 			rightCard.Children(func() {
 				a.detailTabStrip(srv, m, st)
@@ -1564,6 +1604,39 @@ func (a *App) serverDetailPaneView(serverID int64) {
 					})
 				})
 			})
+		}
+
+		// Split panes are narrow: stack Overview above Inspector (matching
+		// Flutter's ServerDetailPage width < 900 layout) so the inspector gets
+		// the full pane width.
+		if compact {
+			iui.ScrollView(iui.ScrollOptions{Color: p.ContainerLow}, func() {
+				ui.Column().Style(s.Of(
+					s.Width(s.Fill), s.MinWidth(0), s.Padding(16), s.Gap(16),
+					s.Background(p.ContainerLow),
+				)).Children(func() {
+					a.detailOverviewPanel(srv, m)
+					ui.Box().Style(s.Of(s.Width(s.Fill), s.Height(560), s.MinWidth(0))).Children(inspector)
+				})
+			})
+			return
+		}
+
+		root := ui.Row().Style(s.Of(
+			s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
+			s.Padding(16, 24), s.Gap(16), s.Align(s.Stretch),
+			s.Background(p.ContainerLow),
+		))
+		root.Children(func() {
+			leftCol := ui.Column().Style(s.Of(
+				s.Width(360), s.NoShrink(true), s.Height(s.Fill), s.MinHeight(0),
+			))
+			leftCol.Children(func() {
+				iui.ScrollView(iui.ScrollOptions{Color: p.ContainerLow}, func() {
+					a.detailOverviewPanel(srv, m)
+				})
+			})
+			inspector()
 		})
 	})
 }
@@ -1632,24 +1705,28 @@ func (a *App) workspaceTabChip(tab *workspaceTab) {
 	active := func() bool {
 		return a.workspaceSelected.Get() == tab.ID
 	}
+	padRight := float32(10)
+	if tab.ID != "dashboard" {
+		padRight = 4
+	}
 	chip := ui.ButtonBase().Label(label).Style(s.Of(
 		tabMotion,
 		s.Enter(s.Opacity(0), s.Scale(0.92), s.Y(-2)),
 		s.Exit(s.Opacity(0), s.Scale(0.92)),
 		s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6),
-		s.Height(32), s.NoShrink(true), s.Padding(0, 12), s.Radius(iui.RadiusControl),
+		s.Height(32), s.NoShrink(true), s.Padding(0, padRight, 0, 10), s.Radius(radiusSm),
 		s.Font(uiFontSans), s.FontSize(13), s.LineHeight(1.2),
 		s.Dynamic(func() s.Attr {
 			if active() {
 				return s.Of(
-					s.Background(p.Container), s.TextColor(p.OnSurface),
+					s.Background(p.ContainerLow), s.TextColor(p.OnSurface),
 					s.FontWeight(s.Semibold),
 				)
 			}
 			return s.Of(
 				s.Background(s.Transparent), s.TextColor(p.OnSurfaceVariant),
 				s.FontWeight(s.Medium),
-				s.Hover(s.Background(p.ContainerLow), s.TextColor(p.OnSurface)),
+				s.Hover(s.Background(p.ContainerLow.Alpha(0.65)), s.TextColor(p.OnSurface)),
 			)
 		}),
 	))

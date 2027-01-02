@@ -170,7 +170,7 @@ func (a *App) serverDetailPage() {
 			// Right inspector panel (fills remaining width).
 			rightCard := ui.Column().Style(s.Of(
 				s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.MinHeight(0),
-				s.Radius(iui.RadiusCard), s.Overflow(s.Clip), s.Background(p.Container),
+				s.Radius(radiusLg), s.Overflow(s.Clip), s.Background(p.Container),
 			))
 			rightCard.Children(func() {
 				a.detailTabStrip(srv, m, st)
@@ -217,8 +217,9 @@ func (a *App) serverDetailPage() {
 func (a *App) detailOverviewPanel(srv model.Server, m *serverMetric) {
 	p := a.colors
 	card := ui.Column().Style(s.Of(
+		cardEnterMotion, s.Enter(s.Opacity(0), s.Y(8)), s.Exit(s.Opacity(0)),
 		s.Width(s.Fill), s.Padding(16), s.Gap(16),
-		s.Radius(iui.RadiusCard), s.Background(p.Container),
+		s.Radius(radiusLg), s.Background(p.Container),
 	))
 	card.Children(func() {
 		ui.Text("Overview").Style(s.Of(
@@ -461,7 +462,7 @@ func (a *App) outlinedActionButton(label string, icon iui.Icon, onClick func()) 
 	btn := ui.ButtonBase().Label(label).Style(s.Of(
 		controlMotion,
 		s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.Gap(6),
-		s.Height(36), s.Padding(8, 14), s.Radius(iui.RadiusCapsule), s.NoShrink(true),
+		s.Height(36), s.Padding(8, 14), s.Radius(radiusMd), s.NoShrink(true),
 		s.Background(s.Transparent), s.TextColor(p.OnSurface),
 		s.BorderWidth(1), s.BorderColor(p.OutlineVariant),
 		s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Medium),
@@ -477,98 +478,66 @@ func (a *App) outlinedActionButton(label string, icon iui.Icon, onClick func()) 
 
 func (a *App) detailTabStrip(srv model.Server, m *serverMetric, st *serverDetailState) {
 	p := a.colors
-	tabs := []struct {
-		id    string
-		label string
-		icon  iui.Icon
-	}{
-		{"activity", "Activity", iui.InsightsIcon},
-		{"processes", "Processes", iui.TerminalIcon},
-		{"runtimes", "Runtimes", iui.CodeIcon},
-		{"systemd", "Services", iui.SettingsIcon},
-		{"web", "Web servers", iui.GlobeIcon},
-		{"databases", "Databases", iui.AccountBalanceIcon},
-		{"containers", "Containers", iui.ToolsIcon},
-		{"images", "Images", iui.ImageIcon},
-		{"crontab", "Crontab", iui.ScheduleIcon},
-		{"packages", "Packages", iui.InboxIcon},
-		{"firewall", "Firewall", iui.SecurityIcon},
-		{"forwarding", "Forwarding", iui.SwapHorizIcon},
-		{"maidcafe", "MaidCafe", iui.CloudIcon},
+	tabs := []iui.Tab{
+		{Key: "activity", Label: "Activity"},
+		{Key: "processes", Label: "Processes"},
+		{Key: "runtimes", Label: "Runtimes"},
+		{Key: "systemd", Label: "Services"},
+		{Key: "web", Label: "Web servers"},
+		{Key: "databases", Label: "Databases"},
+		{Key: "containers", Label: "Containers"},
+		{Key: "images", Label: "Images"},
+		{Key: "crontab", Label: "Crontab"},
+		{Key: "packages", Label: "Packages"},
+		{Key: "firewall", Label: "Firewall"},
+		{Key: "forwarding", Label: "Forwarding"},
+		{Key: "maidcafe", Label: "MaidCafe"},
 	}
-	strip := ui.Row().Style(s.Of(
-		s.Width(s.Fill), s.NoShrink(true), s.Wrap(true),
-		s.Background(p.ContainerHigh), s.Padding(4, 8), s.Gap(2), s.Align(s.Center),
-	))
-	strip.Children(func() {
-		for _, t := range tabs {
-			t := t
-			btn := ui.ButtonBase().Label(t.label).Style(s.Of(
-				controlMotion,
-				s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.SpaceBetween),
-				s.Height(40), s.Padding(0, 10), s.NoShrink(true), s.Background(s.Transparent),
-				s.Hover(s.Background(blend(p.OnSurface, p.ContainerHigh, 0.05))),
-			))
-			btn.OnClick(func() {
-				st.tab.Set(t.id)
-				switch t.id {
-				case "processes":
-					a.loadServerProcesses(srv, st)
-				case "runtimes":
-					a.loadServerRuntimes(srv, m, st)
-				case "systemd":
-					a.loadServerSystemd(srv, st)
-				case "web":
-					a.loadServerWebServers(srv, st)
-				case "databases":
-					a.loadServerDatabases(srv, m, st)
-				case "containers":
-					a.loadServerContainers(srv, m, st)
-				case "images":
-					a.loadServerImages(srv, m, st)
-				case "crontab":
-					a.loadServerCrontab(srv, st)
-				case "packages":
-					a.loadServerPackages(srv, m, st)
-				case "firewall":
-					a.loadServerFirewall(srv, st)
-				case "forwarding":
-					a.loadServerForwardConfigs(srv, st)
-				case "maidcafe":
-					a.loadServerHealthReport(srv, m, st)
-				}
-			})
-			btn.Children(func() {
-				ui.Box().Style(s.Height(2))
-				inner := ui.Row().Style(s.Of(s.Align(s.Center), s.Gap(6)))
-				inner.Children(func() {
-					t.icon.Element(16).Style(s.Dynamic(func() s.Attr {
-						if st.tab.Get() == t.id {
-							return s.TextColor(p.Primary)
-						}
-						return s.TextColor(p.OnSurfaceVariant)
-					}))
-					ui.Text(t.label).Style(s.Of(
-						s.Font(uiFontSans), s.FontSize(13), s.NoWrap(true),
-						s.Dynamic(func() s.Attr {
-							if st.tab.Get() == t.id {
-								return s.Of(s.TextColor(p.Primary), s.FontWeight(s.Semibold))
-							}
-							return s.Of(s.TextColor(p.OnSurfaceVariant), s.FontWeight(s.Medium))
-						}),
-					))
-				})
-				ui.Box().Style(s.Of(
-					s.Width(s.Fill), s.Height(2), s.Radius(iui.RadiusCapsule),
-					s.Dynamic(func() s.Attr {
-						if st.tab.Get() == t.id {
-							return s.Background(p.Primary)
-						}
-						return s.Background(s.Transparent)
-					}),
-				))
-			})
+	loadTab := func(id string) {
+		switch id {
+		case "processes":
+			a.loadServerProcesses(srv, st)
+		case "runtimes":
+			a.loadServerRuntimes(srv, m, st)
+		case "systemd":
+			a.loadServerSystemd(srv, st)
+		case "web":
+			a.loadServerWebServers(srv, st)
+		case "databases":
+			a.loadServerDatabases(srv, m, st)
+		case "containers":
+			a.loadServerContainers(srv, m, st)
+		case "images":
+			a.loadServerImages(srv, m, st)
+		case "crontab":
+			a.loadServerCrontab(srv, st)
+		case "packages":
+			a.loadServerPackages(srv, m, st)
+		case "firewall":
+			a.loadServerFirewall(srv, st)
+		case "forwarding":
+			a.loadServerForwardConfigs(srv, st)
+		case "maidcafe":
+			a.loadServerHealthReport(srv, m, st)
 		}
+	}
+	ui.Watch(st.tab.Get, func(id, prev string) {
+		if id == prev {
+			return
+		}
+		loadTab(id)
+	})
+	ui.Box().Style(s.Of(
+		s.Width(s.Fill), s.NoShrink(true),
+		s.Padding(12, 16, 4, 16),
+		s.Background(p.Container),
+	)).Children(func() {
+		iui.TabBox(st.tab, tabs, iui.TabBoxOptions{
+			Label: "Server detail sections",
+			Flush: true,
+		}).Scrollbars(ui.ScrollbarHidden).Style(s.Of(
+			s.Background(p.ContainerLow), s.Radius(iui.RadiusCapsule),
+		))
 	})
 }
 
@@ -576,159 +545,164 @@ func (a *App) detailTabStrip(srv model.Server, m *serverMetric, st *serverDetail
 
 func (a *App) detailActivityTab(srv model.Server, m *serverMetric) {
 	p := a.colors
-	iui.ScrollView(iui.ScrollOptions{Color: p.Container}, func() {
-		ui.Dynamic(func() {
-			info := m.info.Get()
-			samples := m.history.Get()
-			status := m.status.Get()
+	ui.Box().Style(s.Of(
+		tabBodyMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
+		s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0),
+	)).Children(func() {
+		iui.ScrollView(iui.ScrollOptions{Color: p.Container}, func() {
+			ui.Dynamic(func() {
+				info := m.info.Get()
+				samples := m.history.Get()
+				status := m.status.Get()
 
-			col := ui.Column().Style(s.Of(s.Width(s.Fill), s.Padding(16), s.Gap(14)))
-			col.Children(func() {
-				if info == nil || info.Stats == nil {
-					if status == "connecting" {
-						iui.EmptyState(iui.EmptyStateOptions{
-							Icon:  iui.HourglassTopIcon,
-							Title: "Connecting…",
-							Body:  "Establishing session and collecting host activity.",
-						})
-					} else {
-						iui.EmptyState(iui.EmptyStateOptions{
-							Icon:  iui.InsightsIcon,
-							Title: "No live activity yet",
-							Body:  "Connect to this server to stream CPU, memory, and network graphs.",
-							Action: func() {
-								a.tonalButton("Connect", iui.SyncIcon, func() { a.connectMetrics(srv) })
-							},
-						})
-					}
-					return
-				}
-
-				stats := info.Stats
-
-				// Source pill + uptime + refresh row.
-				topRow := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)))
-				topRow.Children(func() {
-					sourceName := "SSH"
-					sourceIcon := iui.TerminalIcon
-					if info.FromDaemon {
-						sourceName = "MaidCafe"
-						sourceIcon = iui.CloudIcon
-					}
-					badge := ui.Row().Style(s.Of(
-						s.Align(s.Center), s.Gap(6), s.Padding(4, 10),
-						s.Radius(iui.RadiusCapsule), s.Background(p.SecondaryContainer),
-					))
-					badge.Children(func() {
-						sourceIcon.Element(14).Style(s.TextColor(p.OnSecondaryContainer))
-						ui.Text(sourceName).Style(s.Of(
-							s.Font(uiFontSans), s.FontSize(12), s.FontWeight(s.Medium),
-							s.TextColor(p.OnSecondaryContainer),
-						))
-					})
-					if stats.Uptime > 0 {
-						ui.Text("Uptime " + formatUptime(stats.Uptime)).Style(s.Of(
-							s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant),
-						))
-					}
-					if stats.Health != nil {
-						a.serverHealthChip(stats.Health, false)
-					}
-					ui.Box().Style(s.Grow(1))
-					iui.IconButton("Refresh", iui.RefreshIcon, iui.ButtonOptions{
-						Kind: iui.KindQuiet, Size: iui.SizeSmall,
-						OnClick: func() { a.refreshMetrics(srv) },
-					})
-				})
-
-				// CPU chart card.
-				cpuPoints := make([]float64, 0, len(samples))
-				for _, smp := range samples {
-					if smp.HasCPU {
-						cpuPoints = append(cpuPoints, smp.CPUPercent)
-					} else if smp.CPUCount > 0 {
-						pct := math.Min(100, smp.Load1/float64(smp.CPUCount)*100)
-						cpuPoints = append(cpuPoints, pct)
-					}
-				}
-				var cpuSummaryParts []string
-				if stats.CPUPercent != nil {
-					cpuSummaryParts = append(cpuSummaryParts, fmt.Sprintf("%.1f%%", *stats.CPUPercent))
-				}
-				cpuSummaryParts = append(cpuSummaryParts, fmt.Sprintf("load %.2f", stats.Load1))
-				if stats.CPUCount > 0 {
-					cpuSummaryParts = append(cpuSummaryParts, fmt.Sprintf("%d CPUs", stats.CPUCount))
-				}
-				a.activityChartCard("CPU", strings.Join(cpuSummaryParts, " · "), p.Primary, cpuPoints, 100, "100%", "50%", "0%", nil)
-
-				// Memory chart card (with swap footer).
-				memPoints := make([]float64, 0, len(samples))
-				for _, smp := range samples {
-					if smp.MemTotalKB > 0 {
-						memPoints = append(memPoints, float64(smp.MemUsedKB)/float64(smp.MemTotalKB)*100)
-					}
-				}
-				memUsed := stats.MemTotalKB - stats.MemAvailableKB
-				if memUsed < 0 {
-					memUsed = 0
-				}
-				memPct := 0.0
-				if stats.MemTotalKB > 0 {
-					memPct = float64(memUsed) / float64(stats.MemTotalKB) * 100
-				}
-				memSummary := fmt.Sprintf("%s / %s · %.0f%%", formatBytes(memUsed), formatBytes(stats.MemTotalKB), memPct)
-				a.activityChartCard("Memory", memSummary, p.Secondary, memPoints, 100, "100%", "50%", "0%", func() {
-					if stats.SwapTotalKB <= 0 {
+				col := ui.Column().Style(s.Of(s.Width(s.Fill), s.Padding(16), s.Gap(14)))
+				col.Children(func() {
+					if info == nil || info.Stats == nil {
+						if status == "connecting" {
+							iui.EmptyState(iui.EmptyStateOptions{
+								Icon:  iui.HourglassTopIcon,
+								Title: "Connecting…",
+								Body:  "Establishing session and collecting host activity.",
+							})
+						} else {
+							iui.EmptyState(iui.EmptyStateOptions{
+								Icon:  iui.InsightsIcon,
+								Title: "No live activity yet",
+								Body:  "Connect to this server to stream CPU, memory, and network graphs.",
+								Action: func() {
+									a.tonalButton("Connect", iui.SyncIcon, func() { a.connectMetrics(srv) })
+								},
+							})
+						}
 						return
 					}
-					swapUsed := stats.SwapTotalKB - stats.SwapFreeKB
-					if swapUsed < 0 {
-						swapUsed = 0
-					}
-					swapRatio := float64(swapUsed) / float64(stats.SwapTotalKB)
-					if swapRatio > 1 {
-						swapRatio = 1
-					}
-					ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(4), s.MarginTop(4))).Children(func() {
-						ui.Text(fmt.Sprintf("Swap %s / %s · %.0f%%", formatBytes(swapUsed), formatBytes(stats.SwapTotalKB), swapRatio*100)).Style(s.Of(
-							s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
+
+					stats := info.Stats
+
+					// Source pill + uptime + refresh row.
+					topRow := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)))
+					topRow.Children(func() {
+						sourceName := "SSH"
+						sourceIcon := iui.TerminalIcon
+						if info.FromDaemon {
+							sourceName = "MaidCafe"
+							sourceIcon = iui.CloudIcon
+						}
+						badge := ui.Row().Style(s.Of(
+							s.Align(s.Center), s.Gap(6), s.Padding(4, 10),
+							s.Radius(iui.RadiusCapsule), s.Background(p.SecondaryContainer),
 						))
-						bar := ui.Box().Style(s.Of(
-							s.Width(s.Fill), s.Height(4), s.Radius(iui.RadiusCapsule),
-							s.Background(p.ContainerHighest),
-						))
-						bar.Children(func() {
-							ui.Box().Style(s.Of(
-								s.Width(s.Percent(float32(swapRatio*100))), s.Height(4),
-								s.Radius(iui.RadiusCapsule), s.Background(p.Secondary),
+						badge.Children(func() {
+							sourceIcon.Element(14).Style(s.TextColor(p.OnSecondaryContainer))
+							ui.Text(sourceName).Style(s.Of(
+								s.Font(uiFontSans), s.FontSize(12), s.FontWeight(s.Medium),
+								s.TextColor(p.OnSecondaryContainer),
 							))
 						})
-					})
-				})
-
-				// Network dual-series chart card.
-				var rxPoints, txPoints []float64
-				maxNet := 1024.0
-				for _, smp := range samples {
-					if smp.HasNet {
-						rxPoints = append(rxPoints, smp.NetRxBps)
-						txPoints = append(txPoints, smp.NetTxBps)
-						if smp.NetRxBps > maxNet {
-							maxNet = smp.NetRxBps
+						if stats.Uptime > 0 {
+							ui.Text("Uptime " + formatUptime(stats.Uptime)).Style(s.Of(
+								s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant),
+							))
 						}
-						if smp.NetTxBps > maxNet {
-							maxNet = smp.NetTxBps
+						if stats.Health != nil {
+							a.serverHealthChip(stats.Health, false)
+						}
+						ui.Box().Style(s.Grow(1))
+						iui.IconButton("Refresh", iui.RefreshIcon, iui.ButtonOptions{
+							Kind: iui.KindQuiet, Size: iui.SizeSmall,
+							OnClick: func() { a.refreshMetrics(srv) },
+						})
+					})
+
+					// CPU chart card.
+					cpuPoints := make([]float64, 0, len(samples))
+					for _, smp := range samples {
+						if smp.HasCPU {
+							cpuPoints = append(cpuPoints, smp.CPUPercent)
+						} else if smp.CPUCount > 0 {
+							pct := math.Min(100, smp.Load1/float64(smp.CPUCount)*100)
+							cpuPoints = append(cpuPoints, pct)
 						}
 					}
-				}
-				rxNow, txNow := 0.0, 0.0
-				if stats.NetRxBps != nil {
-					rxNow = *stats.NetRxBps
-				}
-				if stats.NetTxBps != nil {
-					txNow = *stats.NetTxBps
-				}
-				a.networkChartCard(rxNow, txNow, rxPoints, txPoints, maxNet)
+					var cpuSummaryParts []string
+					if stats.CPUPercent != nil {
+						cpuSummaryParts = append(cpuSummaryParts, fmt.Sprintf("%.1f%%", *stats.CPUPercent))
+					}
+					cpuSummaryParts = append(cpuSummaryParts, fmt.Sprintf("load %.2f", stats.Load1))
+					if stats.CPUCount > 0 {
+						cpuSummaryParts = append(cpuSummaryParts, fmt.Sprintf("%d CPUs", stats.CPUCount))
+					}
+					a.activityChartCard("CPU", strings.Join(cpuSummaryParts, " · "), p.Primary, cpuPoints, 100, "100%", "50%", "0%", nil)
+
+					// Memory chart card (with swap footer).
+					memPoints := make([]float64, 0, len(samples))
+					for _, smp := range samples {
+						if smp.MemTotalKB > 0 {
+							memPoints = append(memPoints, float64(smp.MemUsedKB)/float64(smp.MemTotalKB)*100)
+						}
+					}
+					memUsed := stats.MemTotalKB - stats.MemAvailableKB
+					if memUsed < 0 {
+						memUsed = 0
+					}
+					memPct := 0.0
+					if stats.MemTotalKB > 0 {
+						memPct = float64(memUsed) / float64(stats.MemTotalKB) * 100
+					}
+					memSummary := fmt.Sprintf("%s / %s · %.0f%%", formatBytes(memUsed), formatBytes(stats.MemTotalKB), memPct)
+					a.activityChartCard("Memory", memSummary, p.Secondary, memPoints, 100, "100%", "50%", "0%", func() {
+						if stats.SwapTotalKB <= 0 {
+							return
+						}
+						swapUsed := stats.SwapTotalKB - stats.SwapFreeKB
+						if swapUsed < 0 {
+							swapUsed = 0
+						}
+						swapRatio := float64(swapUsed) / float64(stats.SwapTotalKB)
+						if swapRatio > 1 {
+							swapRatio = 1
+						}
+						ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(4), s.MarginTop(4))).Children(func() {
+							ui.Text(fmt.Sprintf("Swap %s / %s · %.0f%%", formatBytes(swapUsed), formatBytes(stats.SwapTotalKB), swapRatio*100)).Style(s.Of(
+								s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
+							))
+							bar := ui.Box().Style(s.Of(
+								s.Width(s.Fill), s.Height(4), s.Radius(iui.RadiusCapsule),
+								s.Background(p.ContainerHighest),
+							))
+							bar.Children(func() {
+								ui.Box().Style(s.Of(
+									s.Width(s.Percent(float32(swapRatio*100))), s.Height(4),
+									s.Radius(iui.RadiusCapsule), s.Background(p.Secondary),
+								))
+							})
+						})
+					})
+
+					// Network dual-series chart card.
+					var rxPoints, txPoints []float64
+					maxNet := 1024.0
+					for _, smp := range samples {
+						if smp.HasNet {
+							rxPoints = append(rxPoints, smp.NetRxBps)
+							txPoints = append(txPoints, smp.NetTxBps)
+							if smp.NetRxBps > maxNet {
+								maxNet = smp.NetRxBps
+							}
+							if smp.NetTxBps > maxNet {
+								maxNet = smp.NetTxBps
+							}
+						}
+					}
+					rxNow, txNow := 0.0, 0.0
+					if stats.NetRxBps != nil {
+						rxNow = *stats.NetRxBps
+					}
+					if stats.NetTxBps != nil {
+						txNow = *stats.NetTxBps
+					}
+					a.networkChartCard(rxNow, txNow, rxPoints, txPoints, maxNet)
+				})
 			})
 		})
 	})
@@ -904,7 +878,10 @@ func (a *App) loadServerProcesses(srv model.Server, st *serverDetailState) {
 
 func (a *App) detailProcessesTab(srv model.Server, m *serverMetric, st *serverDetailState) {
 	p := a.colors
-	col := ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)))
+	col := ui.Column().Style(s.Of(
+		tabBodyMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
+		s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0),
+	))
 	col.Children(func() {
 		// Toolbar: search + refresh.
 		bar := ui.Row().Style(s.Of(s.Width(s.Fill), s.Padding(12, 16), s.Gap(8), s.Align(s.Center), s.NoShrink(true)))
@@ -938,7 +915,7 @@ func (a *App) detailProcessesTab(srv model.Server, m *serverMetric, st *serverDe
 				wrap.Children(func() {
 					if loading && len(procs) == 0 {
 						ui.Row().Style(s.Of(s.Padding(24), s.Justify(s.Center), s.Align(s.Center), s.Gap(8))).Children(func() {
-							ui.Spinner().Style(s.Width(18), s.Height(18), s.TextColor(p.Primary))
+							a.appSpinner(18)
 							ui.Text("Loading processes…").Style(s.FontSize(13), s.TextColor(p.OnSurfaceVariant))
 						})
 						return

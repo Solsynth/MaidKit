@@ -10,6 +10,8 @@ import (
 
 	"maidkit/internal/model"
 	"maidkit/internal/settings"
+
+	"src.solsynth.dev/islandui/iuf/ui"
 )
 
 type detailCalls struct {
@@ -56,6 +58,31 @@ func detailFixtureRunner(calls *detailCalls) func(context.Context, model.Server,
 		default:
 			return "", fmt.Errorf("unexpected command: %s", cmd)
 		}
+	}
+}
+
+func clickDetailTab(t *testing.T, tt interface {
+	Click(label string) error
+	Find(label string) (ui.Rect, bool)
+	Scroll(p ui.Point, dx, dy float32)
+	Frame()
+}, label string) {
+	t.Helper()
+	if err := tt.Click(label); err == nil {
+		return
+	}
+	if strip, ok := tt.Find("Server detail sections"); ok {
+		pt := strip.Center()
+		for range 8 {
+			tt.Scroll(pt, 260, 0)
+			tt.Frame()
+			if err := tt.Click(label); err == nil {
+				return
+			}
+		}
+	}
+	if err := tt.Click(label); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -128,9 +155,7 @@ func TestDetailSystemdCrontabFirewallTabs(t *testing.T) {
 	}
 
 	// Firewall tab: parsed UFW rules, defaults, and toggle affordance.
-	if err := tt.Click("Firewall"); err != nil {
-		t.Fatal(err)
-	}
+	clickDetailTab(t, tt, "Firewall")
 	waitFor(t, tt, func() bool { return tt.HasText("22/tcp") }, "firewall rules")
 	if !tt.HasText("Default incoming: deny") || !tt.HasText("ALLOW IN") || !tt.HasText("#1") {
 		t.Fatalf("missing firewall details: %q", tt.Texts())
@@ -175,9 +200,7 @@ func TestDetailTabsGracefulUnavailable(t *testing.T) {
 	}
 	waitFor(t, tt, func() bool { return tt.HasText("No crontab installed") }, "crontab absent message")
 
-	if err := tt.Click("Firewall"); err != nil {
-		t.Fatal(err)
-	}
+	clickDetailTab(t, tt, "Firewall")
 	waitFor(t, tt, func() bool { return tt.HasText("No supported firewall tool was found") }, "firewall absent message")
 	noUntracked(t, tt)
 }
@@ -205,9 +228,7 @@ func TestDetailTabsErrorStateAndRetry(t *testing.T) {
 	}
 	waitFor(t, tt, func() bool { return tt.HasText("Crontab unavailable") }, "crontab error state")
 
-	if err := tt.Click("Firewall"); err != nil {
-		t.Fatal(err)
-	}
+	clickDetailTab(t, tt, "Firewall")
 	waitFor(t, tt, func() bool { return tt.HasText("Firewall unavailable") }, "firewall error state")
 
 	// Retry recovers once the runner answers.

@@ -152,6 +152,9 @@ func DiagnoseTerminalHandshake(ctx context.Context, endpoint, secret string) (Te
 	if err != nil {
 		return "", 0, ""
 	}
+	if strings.Contains(u.Path, "/api/daemons/") && strings.HasSuffix(u.Path, "/terminal") {
+		return "", 0, ""
+	}
 	switch u.Scheme {
 	case "wss":
 		u.Scheme = "https"
@@ -228,7 +231,7 @@ func terminalHandshakeMessage(baseURL string, dialErr error, failure TerminalHan
 	at := "Cannot open the MaidCafe daemon terminal at " + strings.TrimRight(baseURL, "/")
 	switch failure {
 	case HandshakeDisabled:
-		return at + ": the daemon is serving with its terminal endpoint switched off, so it refuses every session."
+		return at + ": the daemon is serving with its terminal endpoint switched off, so it refuses every session. If you just enabled it, restart the daemon."
 	case HandshakeCredential:
 		return at + ": the daemon rejected this credential. It accepts its terminal secret, or its metrics secret when no terminal secret is set."
 	case HandshakeRemote:
@@ -236,7 +239,7 @@ func terminalHandshakeMessage(baseURL string, dialErr error, failure TerminalHan
 	case HandshakeOrigin:
 		return at + ": the daemon refused this origin. Add it to the allowed origins in the daemon configuration."
 	case HandshakeUser:
-		return at + ": the daemon refused the account this session asked for."
+		return at + ": the daemon refused the account this session asked for. Check or clear the terminal user setting."
 	case HandshakeUnsupported:
 		return at + ": the daemon cannot serve a terminal on its platform."
 	case HandshakeBusy:
@@ -292,7 +295,16 @@ func (c *TerminalConn) Read(p []byte) (int, error) {
 	for {
 		messageType, data, err := c.ws.ReadMessage()
 		if err != nil {
-			return 0, io.EOF
+			if websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) || errors.Is(err, io.EOF) {
+				return 0, io.EOF
+			}
+			c.mu.Lock()
+			closed := c.closed
+			c.mu.Unlock()
+			if closed {
+				return 0, io.EOF
+			}
+			return 0, fmt.Errorf("terminal transport failed: %w", err)
 		}
 		if messageType == websocket.BinaryMessage {
 			if len(data) == 0 {
@@ -319,8 +331,9 @@ func (c *TerminalConn) Read(p []byte) (int, error) {
 			c.mu.Lock()
 			c.hello = frame
 			c.mu.Unlock()
-			if version, _ := frame["version"].(string); version != "" && version != TerminalProtocolVersion {
-				return 0, fmt.Errorf("maidcafe: daemon speaks terminal protocol %s, expected %s", version, TerminalProtocolVersion)
+			version, _ := frame["version"].(string)
+			if version != TerminalProtocolVersion {
+				return 0, fmt.Errorf("maidcafe: daemon speaks terminal protocol %q, expected %s", version, TerminalProtocolVersion)
 			}
 		case "error":
 			message, _ := frame["message"].(string)
@@ -375,6 +388,7 @@ func (c *TerminalConn) Close() error {
 	c.closed = true
 	c.mu.Unlock()
 	c.wmu.Lock()
+	_ = c.ws.SetWriteDeadline(time.Now().Add(2 * time.Second))
 	_ = c.ws.WriteMessage(websocket.CloseMessage,
 		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
 	c.wmu.Unlock()

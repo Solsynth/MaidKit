@@ -234,7 +234,7 @@ func (a *App) filesStartTransfer() {
 }
 
 func (a *App) filesTransferDialog(st *filesState) {
-	iui.Dialog(st.transferOpen, iui.DialogOptions{
+	appDialog(st.transferOpen, iui.DialogOptions{
 		Title:    "File transfer",
 		MaxWidth: 520,
 		OnClose:  a.filesCloseTransfer,

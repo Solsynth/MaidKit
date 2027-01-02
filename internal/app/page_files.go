@@ -213,7 +213,7 @@ func (a *App) filesDialogs() {
 	if st == nil {
 		return
 	}
-	iui.Dialog(st.editorOpen, iui.DialogOptions{
+	appDialog(st.editorOpen, iui.DialogOptions{
 		Title:     "File editor",
 		MaxWidth:  760,
 		MaxHeight: 720,
@@ -261,7 +261,7 @@ func (a *App) filesDialogs() {
 			})
 		})
 	})
-	iui.Dialog(st.promptOpen, iui.DialogOptions{
+	appDialog(st.promptOpen, iui.DialogOptions{
 		Title:    "File",
 		MaxWidth: 440,
 		OnClose:  a.filesClosePrompt,

@@ -23,14 +23,14 @@ func TestMetoerClientRequests(t *testing.T) {
 				return
 			}
 			w.Header().Set("X-Total", "42")
-			_, _ = w.Write([]byte(`{"data":[{"id":"n1","topic":"daemon.disconnected","title":"Daemon went offline","subtitle":"prod","content":"Body","meta":{"action_uri":"https://example/x"},"viewed_at":null,"created_at":"2026-01-01T00:00:00Z"}]}`))
+			_, _ = w.Write([]byte(`[{"id":"n1","account_id":"a1","topic":"daemon.disconnected","title":"Daemon went offline","subtitle":"prod","content":"Body","meta":{"action_uri":"https://example/x"},"viewed_at":null,"created_at":"2026-01-01T00:00:00Z"}]`))
 		case "/metoer/notifications/count":
 			_, _ = w.Write([]byte(`9`))
 		case "/metoer/notifications/all/read":
 			_, _ = w.Write([]byte(`{}`))
 		case "/metoer/notifications/subscription":
 			if r.Method == "GET" {
-				_, _ = w.Write([]byte(`{"data":[{"id":"s1","device_id":"dev","device_token":"tok","provider":1,"device_name":"Laptop","created_at":"2026-01-01T00:00:00Z"}]}`))
+				_, _ = w.Write([]byte(`[{"id":"s1","account_id":"a1","device_id":"dev","device_token":"tok","provider":1,"device_name":"Laptop","is_activated":true,"count_delivered":3,"created_at":"2026-01-01T00:00:00Z"}]`))
 				return
 			}
 			var body map[string]any

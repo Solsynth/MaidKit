@@ -178,6 +178,7 @@ func ExposureForURL(raw string) ExposureInfo {
 type ConnectivityOptions struct {
 	DirectURL       string
 	Secret          string
+	TerminalSecret  string
 	RelayURL        string
 	RelaySecret     string
 	RelayConfigured bool
@@ -210,17 +211,22 @@ func (r ConnectivityReport) OK() bool {
 	return r.Configured && !r.Failed()
 }
 
-// CheckConnectivity probes the direct daemon route and, when a relay is
-// configured, the cloud relay route.
+// CheckConnectivity probes the direct daemon route and the cloud relay route.
 func CheckConnectivity(ctx context.Context, opts ConnectivityOptions) []ConnectivityReport {
-	reports := []ConnectivityReport{runConnectivityRoute(ctx, false, opts.DirectURL, opts.Secret, opts.TerminalEnabled, opts.CheckTerminal, opts.HTTPClient)}
-	if opts.RelayConfigured || strings.TrimSpace(opts.RelayURL) != "" {
-		reports = append(reports, runConnectivityRoute(ctx, true, opts.RelayURL, opts.RelaySecret, nil, false, opts.HTTPClient))
+	termSecret := opts.TerminalSecret
+	if strings.TrimSpace(termSecret) == "" {
+		termSecret = opts.Secret
 	}
+	reports := []ConnectivityReport{runConnectivityRoute(ctx, false, opts.DirectURL, opts.Secret, termSecret, opts.TerminalEnabled, opts.CheckTerminal, opts.HTTPClient)}
+	relayURL := opts.RelayURL
+	if !opts.RelayConfigured && strings.TrimSpace(relayURL) == "" {
+		relayURL = ""
+	}
+	reports = append(reports, runConnectivityRoute(ctx, true, relayURL, opts.RelaySecret, opts.RelaySecret, nil, opts.CheckTerminal, opts.HTTPClient))
 	return reports
 }
 
-func runConnectivityRoute(ctx context.Context, relay bool, rawURL, secret string, terminalEnabled *bool, checkTerminal bool, httpClient *http.Client) ConnectivityReport {
+func runConnectivityRoute(ctx context.Context, relay bool, rawURL, secret, terminalSecret string, terminalEnabled *bool, checkTerminal bool, httpClient *http.Client) ConnectivityReport {
 	rep := ConnectivityReport{Relay: relay}
 	add := func(title string, status ConnectivityStatus, detail string) {
 		rep.Steps = append(rep.Steps, ConnectivityStep{Title: title, Status: status, Detail: detail})
@@ -268,12 +274,12 @@ func runConnectivityRoute(ctx context.Context, relay bool, rawURL, secret string
 	}
 	add("Reachability", ConnectivityOK, detail)
 
-	if !checkTerminal || relay {
+	if !checkTerminal {
 		return rep
 	}
 	handshakeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	conn, err := DialTerminal(handshakeCtx, TerminalTarget{BaseURL: normalized, Secret: secret}, 80, 24, secret)
+	conn, err := DialTerminal(handshakeCtx, TerminalTarget{BaseURL: normalized, Secret: terminalSecret}, 80, 24, terminalSecret)
 	if err != nil {
 		add("Terminal handshake", ConnectivityFailed, err.Error())
 		return rep

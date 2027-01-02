@@ -42,7 +42,7 @@ func (a *App) reloadAgentKeys(form *serverForm) {
 }
 
 func (a *App) agentKeyPickerDialog(form *serverForm) {
-	iui.Dialog(form.agentKeysOpen, iui.DialogOptions{
+	appDialog(form.agentKeysOpen, iui.DialogOptions{
 		Title:    "SSH agent keys",
 		MaxWidth: 520,
 		OnClose: func() {

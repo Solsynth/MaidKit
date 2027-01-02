@@ -33,7 +33,7 @@ func (a *App) cloudDialogs() {
 
 func (a *App) cloudSignInDialog() {
 	c := a.cloud
-	iui.Dialog(c.signInOpen, iui.DialogOptions{
+	appDialog(c.signInOpen, iui.DialogOptions{
 		Title: "Sign in to Solar Network", MaxWidth: 520,
 		OnClose: c.closeSignInDialog,
 	}, func() {
@@ -101,7 +101,7 @@ func (a *App) cloudSignInDialog() {
 
 func (a *App) cloudRegisterDaemonDialog() {
 	c := a.cloud
-	iui.Dialog(c.registerOpen, iui.DialogOptions{
+	appDialog(c.registerOpen, iui.DialogOptions{
 		Title: "Register daemon", MaxWidth: 520,
 		OnClose: func() { c.registerOpen.Set(false) },
 	}, func() {
@@ -150,7 +150,7 @@ func (a *App) cloudRegisterDaemonDialog() {
 
 func (a *App) cloudRenameDaemonDialog() {
 	c := a.cloud
-	iui.Dialog(c.renameOpen, iui.DialogOptions{
+	appDialog(c.renameOpen, iui.DialogOptions{
 		Title: "Rename daemon", MaxWidth: 440,
 		OnClose: func() { c.renameOpen.Set(false) },
 	}, func() {
@@ -168,7 +168,7 @@ func (a *App) cloudRenameDaemonDialog() {
 
 func (a *App) cloudCredentialDialog() {
 	c := a.cloud
-	iui.Dialog(c.credOpen, iui.DialogOptions{
+	appDialog(c.credOpen, iui.DialogOptions{
 		Title: "New cloud credential", MaxWidth: 560,
 		OnClose: func() { c.credOpen.Set(false) },
 	}, func() {
@@ -202,7 +202,7 @@ func (a *App) cloudCredentialDialog() {
 
 func (a *App) cloudSecretDialog() {
 	c := a.cloud
-	iui.Dialog(c.secretOpen, iui.DialogOptions{
+	appDialog(c.secretOpen, iui.DialogOptions{
 		Title: "One-time secret", MaxWidth: 620,
 		OnClose: func() { c.secretOpen.Set(false) },
 	}, func() {
@@ -238,7 +238,6 @@ func (a *App) cloudSecretDialog() {
 					})
 					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 						iui.CopyButton(snippet, iui.CopyOptions{Label: "Copy snippet"})
-						iui.Button("Done", iui.ButtonOptions{Kind: iui.KindQuiet, OnClick: func() { c.secretOpen.Set(false) }})
 					})
 				}
 				ui.Row().Style(s.Justify(s.End)).Children(func() {
@@ -251,7 +250,7 @@ func (a *App) cloudSecretDialog() {
 
 func (a *App) cloudSyncConflictDialog() {
 	c := a.cloud
-	iui.Dialog(c.syncConflict, iui.DialogOptions{
+	appDialog(c.syncConflict, iui.DialogOptions{
 		Title: "Cloud sync conflict", MaxWidth: 520,
 		OnClose: func() { c.syncConflict.Set(false) },
 	}, func() {

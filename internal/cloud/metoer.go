@@ -20,6 +20,7 @@ const MetoerAppID = "dev.solsynth.maid"
 // Notification is one Metoer feed entry.
 type Notification struct {
 	ID        string
+	AccountID string
 	Topic     string
 	Title     string
 	Subtitle  string
@@ -32,13 +33,19 @@ type Notification struct {
 
 // PushSubscription registers a device with Metoer push.
 type PushSubscription struct {
-	ID          string
-	DeviceID    string
-	DeviceToken string
-	Provider    int // 0 APNs, 1 FCM
-	DeviceName  string
-	AppID       string
-	CreatedAt   *time.Time
+	ID             string
+	AccountID      string
+	DeviceID       string
+	DeviceToken    string
+	Provider       int // 0 APNs, 1 FCM
+	DeviceName     string
+	AppID          string
+	IsActivated    bool
+	CountDelivered int
+	DeletedAt      *time.Time
+	LastUsedAt     *time.Time
+	CreatedAt      *time.Time
+	UpdatedAt      *time.Time
 }
 
 // MetoerClient talks to Metoer with a Solarpass account.
@@ -75,14 +82,11 @@ func (m *MetoerClient) ListNotifications(ctx context.Context, limit, offset int,
 	if err != nil {
 		return nil, 0, err
 	}
-	var raw map[string]any
+	var raw any
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, 0, err
 	}
-	list, _ := raw["data"].([]any)
-	if list == nil {
-		list, _ = raw["notifications"].([]any)
-	}
+	list := decodeList(raw, "data", "notifications")
 	out := make([]Notification, 0, len(list))
 	for _, item := range list {
 		obj, ok := item.(map[string]any)
@@ -91,6 +95,7 @@ func (m *MetoerClient) ListNotifications(ctx context.Context, limit, offset int,
 		}
 		n := Notification{
 			ID:        stringValue(obj, "id"),
+			AccountID: stringValue(obj, "account_id"),
 			Topic:     stringValue(obj, "topic"),
 			Title:     stringValue(obj, "title"),
 			Subtitle:  stringValue(obj, "subtitle"),
@@ -159,14 +164,11 @@ func (m *MetoerClient) ListSubscriptions(ctx context.Context) ([]PushSubscriptio
 	if err != nil {
 		return nil, err
 	}
-	var raw map[string]any
+	var raw any
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, err
 	}
-	list, _ := raw["data"].([]any)
-	if list == nil {
-		list, _ = raw["subscriptions"].([]any)
-	}
+	list := decodeList(raw, "data", "subscriptions")
 	out := make([]PushSubscription, 0, len(list))
 	for _, item := range list {
 		obj, ok := item.(map[string]any)
@@ -174,12 +176,18 @@ func (m *MetoerClient) ListSubscriptions(ctx context.Context) ([]PushSubscriptio
 			continue
 		}
 		sub := PushSubscription{
-			ID:          stringValue(obj, "id"),
-			DeviceID:    stringValue(obj, "device_id"),
-			DeviceToken: stringValue(obj, "device_token"),
-			DeviceName:  stringValue(obj, "device_name"),
-			AppID:       stringValue(obj, "app_id"),
-			CreatedAt:   timePointer(obj, "created_at"),
+			ID:             stringValue(obj, "id"),
+			AccountID:      stringValue(obj, "account_id"),
+			DeviceID:       stringValue(obj, "device_id"),
+			DeviceToken:    stringValue(obj, "device_token"),
+			DeviceName:     stringValue(obj, "device_name"),
+			AppID:          stringValue(obj, "app_id"),
+			IsActivated:    boolean(obj, "is_activated", true),
+			CountDelivered: integer(obj, "count_delivered"),
+			DeletedAt:      timePointer(obj, "deleted_at"),
+			LastUsedAt:     timePointer(obj, "last_used_at"),
+			CreatedAt:      timePointer(obj, "created_at"),
+			UpdatedAt:      timePointer(obj, "updated_at"),
 		}
 		if n, ok := obj["provider"].(float64); ok {
 			sub.Provider = int(n)

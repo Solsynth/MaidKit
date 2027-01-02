@@ -86,7 +86,7 @@ func (a *App) selectTailscaleNode(form *serverForm, node tailscale.Node) {
 }
 
 func (a *App) tailscalePickerDialog(form *serverForm) {
-	iui.Dialog(form.tailscalePickerOpen, iui.DialogOptions{
+	appDialog(form.tailscalePickerOpen, iui.DialogOptions{
 		Title:     "Tailnet machines",
 		MaxWidth:  520,
 		MaxHeight: 560,

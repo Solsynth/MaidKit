@@ -192,7 +192,7 @@ func ParseDaemonConfig(text string) DaemonConfig {
 	}
 	cfg.ID = getStr(section, "id", "")
 	cfg.Version = getStr(section, "version", "")
-	cfg.Transport = getStr(section, "transport", cfg.Transport)
+	cfg.Transport = strings.ToLower(getStr(section, "transport", cfg.Transport))
 	if listen := getStr(section, "listen", ""); listen != "" {
 		if idx := strings.LastIndex(listen, ":"); idx >= 0 {
 			cfg.ListenHost = strings.Trim(strings.TrimSpace(listen[:idx]), "[]")
@@ -340,22 +340,27 @@ func parseLooseTOML(text string) tomlDoc {
 }
 
 func stripTOMLComment(line string) string {
-	inString := false
+	inBasic := false
+	inLiteral := false
 	escaped := false
 	for i, r := range line {
 		if escaped {
 			escaped = false
 			continue
 		}
-		if r == '\\' && inString {
+		if r == '\\' && inBasic {
 			escaped = true
 			continue
 		}
-		if r == '"' {
-			inString = !inString
+		if r == '"' && !inLiteral {
+			inBasic = !inBasic
 			continue
 		}
-		if r == '#' && !inString {
+		if r == '\'' && !inBasic {
+			inLiteral = !inLiteral
+			continue
+		}
+		if r == '#' && !inBasic && !inLiteral {
 			return line[:i]
 		}
 	}
@@ -371,6 +376,9 @@ func parseTomlValue(raw string) any {
 			return s
 		}
 		return strings.Trim(raw, `"`)
+	}
+	if strings.HasPrefix(raw, `'`) && strings.HasSuffix(raw, `'`) && len(raw) >= 2 {
+		return raw[1 : len(raw)-1]
 	}
 	if raw == "true" {
 		return true
@@ -392,6 +400,8 @@ func parseTomlValue(raw string) any {
 					continue
 				}
 				out = append(out, strings.Trim(part, `"`))
+			} else if strings.HasPrefix(part, `'`) && strings.HasSuffix(part, `'`) && len(part) >= 2 {
+				out = append(out, part[1:len(part)-1])
 			} else if part != "" {
 				out = append(out, part)
 			}
@@ -402,7 +412,7 @@ func parseTomlValue(raw string) any {
 		return n
 	}
 	if f, err := strconv.ParseFloat(raw, 64); err == nil {
-		_ = f
+		return f
 	}
 	return raw
 }
@@ -482,7 +492,7 @@ func PatchTomlTable(config, table string, updates map[string]any) string {
 	}
 	end := len(lines)
 	for i := start + 1; i < len(lines); i++ {
-		trimmed := strings.TrimSpace(lines[i])
+		trimmed := strings.TrimSpace(stripTOMLComment(lines[i]))
 		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
 			end = i
 			break
@@ -494,13 +504,33 @@ func PatchTomlTable(config, table string, updates map[string]any) string {
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		key, _, ok := strings.Cut(trimmed, "=")
+		key, rawVal, ok := strings.Cut(trimmed, "=")
 		if !ok {
 			continue
 		}
 		key = strings.TrimSpace(key)
 		if value, found := updates[key]; found {
-			lines[i] = key + " = " + encodeTomlValue(value)
+			// Preserve trailing inline comment if present on the assignment line.
+			comment := ""
+			noComment := stripTOMLComment(lines[i])
+			if len(noComment) < len(lines[i]) {
+				comment = strings.TrimRight(lines[i][len(noComment):], "\r")
+			}
+			// If value starts a multi-line array, remove continuation lines.
+			valNoComment := strings.TrimSpace(stripTOMLComment(rawVal))
+			if strings.HasPrefix(valNoComment, "[") && bracketDelta(valNoComment) > 0 {
+				depth := bracketDelta(valNoComment)
+				j := i + 1
+				for j < end && depth > 0 {
+					depth += bracketDelta(stripTOMLComment(lines[j]))
+					j++
+				}
+				if j > i+1 {
+					lines = append(lines[:i+1], lines[j:]...)
+					end -= j - (i + 1)
+				}
+			}
+			lines[i] = key + " = " + encodeTomlValue(value) + comment
 			seen[key] = true
 		}
 	}

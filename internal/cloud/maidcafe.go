@@ -142,26 +142,28 @@ type Credential struct {
 
 // Metric is one historical metric row for a daemon.
 type Metric struct {
-	ID              string
-	DaemonID        string
-	SentAt          *time.Time
-	ReceivedAt      *time.Time
-	UptimeSeconds   int64
-	ProcessMemory   int64
-	CPUPercent      float64
-	CPUCount        int
-	Load1           float64
-	Load5           float64
-	Load15          float64
-	MemoryUsedPct   float64
-	MemoryUsedBytes int64
-	MemoryTotal     int64
-	SwapTotalKB     int64
-	SwapFreeKB      int64
-	DiskTotalKB     int64
-	DiskAvailableKB int64
-	NetRxBytes      int64
-	NetTxBytes      int64
+	ID                string
+	DaemonID          string
+	SentAt            *time.Time
+	ReceivedAt        *time.Time
+	UptimeSeconds     int64
+	ProcessMemory     int64
+	CPUPercent        float64
+	CPUCount          int
+	Load1             float64
+	Load5             float64
+	Load15            float64
+	MemoryUsedPct     float64
+	MemoryUsedBytes   int64
+	MemoryTotal       int64
+	SwapTotalKB       int64
+	SwapFreeKB        int64
+	DiskTotalKB       int64
+	DiskAvailableKB   int64
+	NetRxBytes        int64
+	NetTxBytes        int64
+	WebhookExecutions int
+	WebhookFailures   int
 }
 
 // HealthReport is the cloud's daemon health evaluation.
@@ -172,6 +174,7 @@ type HealthReport struct {
 	EvaluatedAt *time.Time
 	ReceivedAt  *time.Time
 	Stale       bool
+	HasScore    bool
 }
 
 // NotificationTopic is one notification topic the workspace can mute.
@@ -182,9 +185,14 @@ type NotificationTopic struct {
 
 // NotificationPreference is 0 normal, 1 silent, 2 reject.
 type NotificationPreference struct {
-	Topic      string
-	DaemonID   string
-	Preference int
+	ID          string
+	AccountID   string
+	WorkspaceID string
+	Topic       string
+	DaemonID    string
+	Preference  int
+	CreatedAt   *time.Time
+	UpdatedAt   *time.Time
 }
 
 // LogEntry is one uploaded container log line.
@@ -212,8 +220,16 @@ type ContainerRecord struct {
 
 // Action is one action script exposed by a daemon.
 type Action struct {
-	Name        string
-	Description string
+	Name            string
+	DisplayName     string
+	Description     string
+	Enabled         bool
+	NotifyOnSuccess bool
+	NotifyOnFailure bool
+	Timeout         string
+	CWD             string
+	User            string
+	UpdatedAt       *time.Time
 }
 
 // WebhookResult is the result of an action invocation through the cloud relay.
@@ -276,28 +292,35 @@ func (c *Client) ListDaemons(ctx context.Context, workspaceID string) ([]Daemon,
 	if workspaceID != "" {
 		path += "?workspace_id=" + url.QueryEscape(workspaceID)
 	}
-	var raw map[string]any
+	var raw any
 	if err := c.do(ctx, http.MethodGet, path, nil, &raw); err != nil {
 		return nil, err
 	}
-	return parseDaemonList(raw), nil
-}
-
-func parseDaemonList(raw map[string]any) []Daemon {
-	if raw == nil {
-		return nil
-	}
-	list, _ := raw["data"].([]any)
-	if list == nil {
-		list, _ = raw["daemons"].([]any)
-	}
+	list := decodeList(raw, "data", "daemons")
 	out := make([]Daemon, 0, len(list))
 	for _, item := range list {
 		if obj, ok := item.(map[string]any); ok {
 			out = append(out, ParseDaemon(obj))
 		}
 	}
-	return out
+	return out, nil
+}
+
+func decodeList(raw any, keys ...string) []any {
+	if raw == nil {
+		return nil
+	}
+	if list, ok := raw.([]any); ok {
+		return list
+	}
+	if obj, ok := raw.(map[string]any); ok {
+		for _, k := range keys {
+			if list, ok := obj[k].([]any); ok {
+				return list
+			}
+		}
+	}
+	return nil
 }
 
 // GetDaemon fetches one daemon record.
@@ -390,6 +413,9 @@ func (c *Client) Quota(ctx context.Context, workspaceID string) (Quota, error) {
 
 // Metrics fetches daemon metric history.
 func (c *Client) Metrics(ctx context.Context, daemonID string, limit int, before string) ([]Metric, error) {
+	if limit != 0 && (limit < 1 || limit > 100) {
+		return nil, errors.New("maidcafe cloud: metrics limit must be between 1 and 100")
+	}
 	path := "/api/daemons/" + url.PathEscape(daemonID) + "/metrics"
 	q := url.Values{}
 	if limit > 0 {
@@ -401,14 +427,11 @@ func (c *Client) Metrics(ctx context.Context, daemonID string, limit int, before
 	if len(q) > 0 {
 		path += "?" + q.Encode()
 	}
-	var raw map[string]any
+	var raw any
 	if err := c.do(ctx, http.MethodGet, path, nil, &raw); err != nil {
 		return nil, err
 	}
-	list, _ := raw["data"].([]any)
-	if list == nil {
-		list, _ = raw["metrics"].([]any)
-	}
+	list := decodeList(raw, "data", "metrics")
 	out := make([]Metric, 0, len(list))
 	for _, item := range list {
 		obj, ok := item.(map[string]any)
@@ -416,26 +439,28 @@ func (c *Client) Metrics(ctx context.Context, daemonID string, limit int, before
 			continue
 		}
 		m := Metric{
-			ID:              str(obj, "id"),
-			DaemonID:        str(obj, "daemon_id"),
-			SentAt:          timePtr(obj, "sent_at"),
-			ReceivedAt:      timePtr(obj, "received_at"),
-			UptimeSeconds:   int64(integer(obj, "uptime_seconds")),
-			ProcessMemory:   int64(integer64(obj, "process_memory_bytes")),
-			CPUPercent:      floatValue(obj, "cpu_percent"),
-			CPUCount:        integer(obj, "cpu_count"),
-			Load1:           floatValue(obj, "load1"),
-			Load5:           floatValue(obj, "load5"),
-			Load15:          floatValue(obj, "load15"),
-			MemoryUsedPct:   floatValue(obj, "memory_used_percent"),
-			MemoryUsedBytes: integer64(obj, "memory_used_bytes"),
-			MemoryTotal:     integer64(obj, "memory_total_bytes"),
-			SwapTotalKB:     integer64(obj, "swap_total_kb"),
-			SwapFreeKB:      integer64(obj, "swap_free_kb"),
-			DiskTotalKB:     integer64(obj, "disk_total_kb"),
-			DiskAvailableKB: integer64(obj, "disk_available_kb"),
-			NetRxBytes:      integer64(obj, "net_rx_bytes"),
-			NetTxBytes:      integer64(obj, "net_tx_bytes"),
+			ID:                str(obj, "id"),
+			DaemonID:          str(obj, "daemon_id"),
+			SentAt:            timePtr(obj, "sent_at"),
+			ReceivedAt:        timePtr(obj, "received_at"),
+			UptimeSeconds:     int64(integer(obj, "uptime_seconds")),
+			ProcessMemory:     int64(integer64(obj, "process_memory_bytes")),
+			CPUPercent:        floatValue(obj, "cpu_percent"),
+			CPUCount:          integer(obj, "cpu_count"),
+			Load1:             floatValue(obj, "load1"),
+			Load5:             floatValue(obj, "load5"),
+			Load15:            floatValue(obj, "load15"),
+			MemoryUsedPct:     floatValue(obj, "memory_used_percent"),
+			MemoryUsedBytes:   integer64(obj, "memory_used_bytes"),
+			MemoryTotal:       integer64(obj, "memory_total_bytes"),
+			SwapTotalKB:       integer64(obj, "swap_total_kb"),
+			SwapFreeKB:        integer64(obj, "swap_free_kb"),
+			DiskTotalKB:       integer64(obj, "disk_total_kb"),
+			DiskAvailableKB:   integer64(obj, "disk_available_kb"),
+			NetRxBytes:        integer64(obj, "net_rx_bytes"),
+			NetTxBytes:        integer64(obj, "net_tx_bytes"),
+			WebhookExecutions: integer(obj, "webhook_executions"),
+			WebhookFailures:   integer(obj, "webhook_failures"),
 		}
 		out = append(out, m)
 	}
@@ -448,6 +473,7 @@ func (c *Client) DaemonHealth(ctx context.Context, daemonID string) (HealthRepor
 	if err := c.do(ctx, http.MethodGet, "/api/daemons/"+url.PathEscape(daemonID)+"/health", nil, &raw); err != nil {
 		return HealthReport{}, err
 	}
+	_, hasScore := raw["score"]
 	return HealthReport{
 		DaemonID:    str(raw, "daemon_id"),
 		Score:       integer(raw, "score"),
@@ -455,6 +481,7 @@ func (c *Client) DaemonHealth(ctx context.Context, daemonID string) (HealthRepor
 		EvaluatedAt: timePtr(raw, "evaluated_at"),
 		ReceivedAt:  timePtr(raw, "received_at"),
 		Stale:       boolean(raw, "stale", false),
+		HasScore:    hasScore && raw["score"] != nil,
 	}, nil
 }
 
@@ -464,11 +491,11 @@ func (c *Client) NotificationTopics(ctx context.Context, workspaceID string) ([]
 	if workspaceID != "" {
 		path += "?workspace_id=" + url.QueryEscape(workspaceID)
 	}
-	var raw map[string]any
+	var raw any
 	if err := c.do(ctx, http.MethodGet, path, nil, &raw); err != nil {
 		return nil, err
 	}
-	list, _ := raw["data"].([]any)
+	list := decodeList(raw, "data", "topics")
 	out := make([]NotificationTopic, 0, len(list))
 	for _, item := range list {
 		obj, ok := item.(map[string]any)
@@ -482,7 +509,10 @@ func (c *Client) NotificationTopics(ctx context.Context, workspaceID string) ([]
 		if topic == "" {
 			continue
 		}
-		label := str(obj, "label")
+		label := str(obj, "description")
+		if label == "" {
+			label = str(obj, "label")
+		}
 		if label == "" {
 			label = str(obj, "title")
 		}
@@ -492,24 +522,24 @@ func (c *Client) NotificationTopics(ctx context.Context, workspaceID string) ([]
 }
 
 // NotificationPreferences lists workspace or daemon preferences.
+// Matches Dart: GET /api/notification-preferences?workspace_id=<ws>&daemon_id=<id>.
 func (c *Client) NotificationPreferences(ctx context.Context, workspaceID, daemonID string) ([]NotificationPreference, error) {
-	var path string
-	if daemonID != "" {
-		path = "/api/daemons/" + url.PathEscape(daemonID) + "/notification-preferences"
-	} else {
-		path = "/api/notification-preferences"
-		if workspaceID != "" {
-			path += "?workspace_id=" + url.QueryEscape(workspaceID)
-		}
+	path := "/api/notification-preferences"
+	q := url.Values{}
+	if workspaceID != "" {
+		q.Set("workspace_id", workspaceID)
 	}
-	var raw map[string]any
+	if daemonID != "" {
+		q.Set("daemon_id", daemonID)
+	}
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var raw any
 	if err := c.do(ctx, http.MethodGet, path, nil, &raw); err != nil {
 		return nil, err
 	}
-	list, _ := raw["data"].([]any)
-	if list == nil {
-		list, _ = raw["preferences"].([]any)
-	}
+	list := decodeList(raw, "data", "preferences")
 	out := make([]NotificationPreference, 0, len(list))
 	for _, item := range list {
 		obj, ok := item.(map[string]any)
@@ -517,9 +547,14 @@ func (c *Client) NotificationPreferences(ctx context.Context, workspaceID, daemo
 			continue
 		}
 		out = append(out, NotificationPreference{
-			Topic:      str(obj, "topic"),
-			DaemonID:   str(obj, "daemon_id"),
-			Preference: integer(obj, "preference"),
+			ID:          str(obj, "id"),
+			AccountID:   str(obj, "account_id"),
+			WorkspaceID: str(obj, "workspace_id"),
+			Topic:       str(obj, "topic"),
+			DaemonID:    str(obj, "daemon_id"),
+			Preference:  integer(obj, "preference"),
+			CreatedAt:   timePtr(obj, "created_at"),
+			UpdatedAt:   timePtr(obj, "updated_at"),
 		})
 	}
 	return out, nil
@@ -529,12 +564,15 @@ func (c *Client) NotificationPreferences(ctx context.Context, workspaceID, daemo
 func (c *Client) SetNotificationPreference(ctx context.Context, workspaceID, daemonID, topic string, preference int) error {
 	var path string
 	body := map[string]any{"preference": preference}
+	if workspaceID != "" {
+		body["workspace_id"] = workspaceID
+	}
 	if daemonID != "" {
 		path = "/api/daemons/" + url.PathEscape(daemonID) + "/notification-preferences/" + url.PathEscape(topic)
 	} else {
 		path = "/api/notification-preferences/" + url.PathEscape(topic)
 		if workspaceID != "" {
-			body["workspace_id"] = workspaceID
+			path += "?workspace_id=" + url.QueryEscape(workspaceID)
 		}
 	}
 	return c.do(ctx, http.MethodPut, path, body, nil)
@@ -547,11 +585,41 @@ func (c *Client) ResetNotificationPreference(ctx context.Context, workspaceID, d
 		path = "/api/daemons/" + url.PathEscape(daemonID) + "/notification-preferences/" + url.PathEscape(topic)
 	} else {
 		path = "/api/notification-preferences/" + url.PathEscape(topic)
-		if workspaceID != "" {
-			path += "?workspace_id=" + url.QueryEscape(workspaceID)
-		}
+	}
+	if workspaceID != "" {
+		path += "?workspace_id=" + url.QueryEscape(workspaceID)
 	}
 	return c.do(ctx, http.MethodDelete, path, nil, nil)
+}
+
+// SetAllDaemonNotificationPreferences sets every topic preference for a daemon.
+func (c *Client) SetAllDaemonNotificationPreferences(ctx context.Context, workspaceID, daemonID string, preference int) error {
+	body := map[string]any{"preference": preference}
+	if workspaceID != "" {
+		body["workspace_id"] = workspaceID
+	}
+	return c.do(ctx, http.MethodPut, "/api/daemons/"+url.PathEscape(daemonID)+"/notification-preferences", body, nil)
+}
+
+// ResetAllDaemonNotificationPreferences clears all topic overrides for a daemon.
+func (c *Client) ResetAllDaemonNotificationPreferences(ctx context.Context, workspaceID, daemonID string) error {
+	path := "/api/daemons/" + url.PathEscape(daemonID) + "/notification-preferences"
+	if workspaceID != "" {
+		path += "?workspace_id=" + url.QueryEscape(workspaceID)
+	}
+	return c.do(ctx, http.MethodDelete, path, nil, nil)
+}
+
+// RequestPushNotification asks a daemon to deliver a test/manual notification.
+func (c *Client) RequestPushNotification(ctx context.Context, daemonID, title, message, level string) error {
+	body := map[string]any{"title": title}
+	if message != "" {
+		body["message"] = message
+	}
+	if level != "" {
+		body["level"] = level
+	}
+	return c.do(ctx, http.MethodPost, "/api/daemons/"+url.PathEscape(daemonID)+"/push-notification", body, nil)
 }
 
 // CreateCredential creates a scoped CI credential; Token is returned once.
@@ -585,14 +653,11 @@ func parseCredential(obj map[string]any) Credential {
 
 // ListCredentials lists the workspace's CI credentials.
 func (c *Client) ListCredentials(ctx context.Context) ([]Credential, error) {
-	var raw map[string]any
+	var raw any
 	if err := c.do(ctx, http.MethodGet, "/api/credentials", nil, &raw); err != nil {
 		return nil, err
 	}
-	list, _ := raw["data"].([]any)
-	if list == nil {
-		list, _ = raw["credentials"].([]any)
-	}
+	list := decodeList(raw, "data", "credentials")
 	out := make([]Credential, 0, len(list))
 	for _, item := range list {
 		if obj, ok := item.(map[string]any); ok {
@@ -693,23 +758,31 @@ func (c *Client) Containers(ctx context.Context, daemonID string, limit int, bef
 
 // Actions lists a daemon's action scripts through the cloud.
 func (c *Client) Actions(ctx context.Context, daemonID string) ([]Action, error) {
-	var raw map[string]any
+	var raw any
 	if err := c.do(ctx, http.MethodGet, "/api/daemons/"+url.PathEscape(daemonID)+"/actions", nil, &raw); err != nil {
 		return nil, err
 	}
-	list, _ := raw["actions"].([]any)
-	if list == nil {
-		list, _ = raw["data"].([]any)
-	}
+	list := decodeList(raw, "actions", "data")
 	out := make([]Action, 0, len(list))
 	for _, item := range list {
 		switch v := item.(type) {
 		case string:
-			out = append(out, Action{Name: v})
+			out = append(out, Action{Name: v, Enabled: true})
 		case map[string]any:
 			name := str(v, "name")
 			if name != "" {
-				out = append(out, Action{Name: name, Description: str(v, "description")})
+				out = append(out, Action{
+					Name:            name,
+					DisplayName:     str(v, "display_name"),
+					Description:     str(v, "description"),
+					Enabled:         boolean(v, "enabled", true),
+					NotifyOnSuccess: boolean(v, "notify_on_success", false),
+					NotifyOnFailure: boolean(v, "notify_on_failure", false),
+					Timeout:         str(v, "timeout"),
+					CWD:             str(v, "cwd"),
+					User:            str(v, "user"),
+					UpdatedAt:       timePtr(v, "updated_at"),
+				})
 			}
 		}
 	}
@@ -752,9 +825,15 @@ func (c *Client) WebhookRequest(ctx context.Context, daemonID, requestID string)
 }
 
 // WaitWebhook polls until the relayed action finishes or the context ends.
+// If ctx has no deadline, a 5-minute default timeout is applied.
 func (c *Client) WaitWebhook(ctx context.Context, daemonID, requestID string, interval time.Duration) (WebhookResult, error) {
 	if interval <= 0 {
 		interval = 5 * time.Second
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
 	}
 	for {
 		res, err := c.WebhookRequest(ctx, daemonID, requestID)

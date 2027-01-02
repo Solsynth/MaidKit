@@ -236,6 +236,26 @@ func (a *App) openFilesTab() {
 	a.filesLoadInitial(srv)
 }
 
+// openFilesForServer opens the File manager workspace tab focused on srv.
+func (a *App) openFilesForServer(srv model.Server) {
+	a.openAuxPage("files")
+	a.syncFilesServers()
+	st := a.fileManager
+	if st == nil {
+		return
+	}
+	want := strconv.FormatInt(srv.ID, 10)
+	if st.serverSel.Peek() != want {
+		st.serverSel.Set(want)
+		st.dir.Set("")
+		st.entries.Set(nil)
+		st.errorMsg.Set("")
+	}
+	if st.dir.Peek() == "" && !st.loading.Peek() {
+		a.filesLoadInitial(srv)
+	}
+}
+
 func (a *App) filesSelectedServer() (model.Server, bool) {
 	st := a.fileManager
 	if st == nil {

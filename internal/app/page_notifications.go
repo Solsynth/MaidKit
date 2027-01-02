@@ -36,7 +36,7 @@ func (a *App) notificationBell() {
 			label = "Notifications · sign in to view"
 		}
 		btn := ui.ButtonBase().Label(label).Tooltip(label).Style(s.Of(
-			s.Width(32), s.Height(28), s.NoShrink(true),
+			s.Width(28), s.Height(26), s.Padding(0), s.NoShrink(true),
 			s.Radius(iui.RadiusControl), s.Background(s.Transparent),
 			s.Align(s.Center), s.Justify(s.Center),
 			s.Hover(s.Background(p.ContainerHigh)),
@@ -44,19 +44,19 @@ func (a *App) notificationBell() {
 		))
 		btn.OnClick(func() { c.openNotifications() })
 		btn.Children(func() {
-			box := ui.Box().Style(s.Of(s.Position(s.Relative), s.Width(20), s.Height(20)))
+			box := ui.Box().Style(s.Of(s.Position(s.Relative), s.Width(18), s.Height(18)))
 			box.Children(func() {
 				iui.NotificationsIcon.Element(18).Style(s.TextColor(p.OnSurfaceVariant))
 				if badge := unreadBadgeLabel(count); badge != "" && signedIn {
 					badgeBox := ui.Box().Style(s.Of(
-						s.Position(s.Absolute), s.Top(-7), s.Right(-9),
-						s.MinWidth(16), s.Height(16), s.Padding(0, 4),
+						s.Position(s.Absolute), s.Top(-6), s.Right(-8),
+						s.MinWidth(14), s.Height(14), s.Padding(0, 3),
 						s.Radius(iui.RadiusCapsule), s.Background(iui.Error),
 						s.Align(s.Center), s.Justify(s.Center),
 					))
 					badgeBox.Children(func() {
 						ui.Text(badge).Style(s.Of(
-							s.Font(iui.FontSans), s.FontSize(10), s.FontWeight(s.Bold),
+							s.Font(iui.FontSans), s.FontSize(9), s.FontWeight(s.Bold),
 							s.TextColor(iui.ErrorContent), s.NoWrap(true),
 						))
 					})
@@ -71,7 +71,7 @@ func (a *App) notificationsDialog() {
 	if c == nil {
 		return
 	}
-	iui.Dialog(c.notifOpen, iui.DialogOptions{
+	appDialog(c.notifOpen, iui.DialogOptions{
 		Title: "Notifications", MaxWidth: 580, MaxHeight: 720,
 		OnClose: func() { c.notifOpen.Set(false) },
 	}, func() {
