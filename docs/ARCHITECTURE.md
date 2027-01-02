@@ -41,8 +41,8 @@ model in the app package and restores saved layouts from `internal/store`.
 ## Data and security
 
 Vault files use SQLite with AES-GCM encrypted payloads and PBKDF2-derived keys.
-The portable `.mkb` archive format is wire-compatible with the earlier Flutter
-implementation. Credentials and private keys stay inside the vault; they are
+The portable `.mkb` archive format remains wire-compatible with earlier MaidKit
+releases. Credentials and private keys stay inside the vault; they are
 never stored in plain settings or workspace snapshots.
 
 Cloud sync relies on device-held keys so the service relays encrypted payloads

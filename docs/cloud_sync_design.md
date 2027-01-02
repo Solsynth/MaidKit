@@ -161,17 +161,22 @@ SSE event remains the mechanism that informs other connected devices.
 
 ## Client implementation layout
 
-Keep this feature flat under `lib/sync/`:
+Keep the client side flat under `internal/cloud/`, with UI wiring under
+`internal/app/cloud_*.go`:
 
 ```text
-lib/sync/
-  sync_models.dart
-  sync_crypto.dart
-  sync_api.dart
-  sync_repository.dart
-  sync_engine.dart
-  sync_providers.dart
-  sync_settings_section.dart
+internal/cloud/
+  auth.go
+  flywheel.go
+  maidcafe.go
+  metoer.go
+
+internal/app/
+  cloud_actions.go
+  cloud_autosync.go
+  cloud_billing.go
+  cloud_settings.go
+  cloud_state.go
 ```
 
 ## Delivery phases

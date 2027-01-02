@@ -1,6 +1,4 @@
-// Package assets embeds the font files the native UI ships with. The same
-// files are declared to Flutter in pubspec.yaml, so both frontends share one
-// copy.
+// Package assets embeds the font files the native UI ships with.
 package assets
 
 import (
