@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -66,15 +67,20 @@ type agentTurnContext struct {
 }
 
 type agentProviderForm struct {
-	id         int64
-	name       *ui.Signal[string]
-	baseURL    *ui.Signal[string]
-	apiKey     *ui.Signal[string]
-	model      *ui.Signal[string]
-	choices    *ui.Signal[[]string]
-	fetching   *ui.Signal[bool]
-	fetchError *ui.Signal[string]
-	errorMsg   *ui.Signal[string]
+	id          int64
+	name        *ui.Signal[string]
+	baseURL     *ui.Signal[string]
+	apiKey      *ui.Signal[string]
+	model       *ui.Signal[string]
+	choices     *ui.Signal[[]string]
+	preset      *ui.Signal[string]
+	presetModel *ui.Signal[string]
+	newModel    *ui.Signal[string]
+	editing     *ui.Signal[string]
+	editValue   *ui.Signal[string]
+	fetching    *ui.Signal[bool]
+	fetchError  *ui.Signal[string]
+	errorMsg    *ui.Signal[string]
 }
 
 type agentSkillForm struct {
@@ -141,6 +147,7 @@ type agentState struct {
 	cmdCard     *agentMessage
 
 	historyOpen *ui.Signal[bool]
+	ghost       *ui.Signal[bool]
 	panel       *ui.Signal[string] // "" chat | providers | skills | mcp
 
 	providerSel  *ui.Signal[string]
@@ -157,6 +164,12 @@ type agentState struct {
 	skillOpen    *ui.Signal[bool]
 	mcpForm      *ui.Signal[*agentMCPForm]
 	mcpOpen      *ui.Signal[bool]
+
+	mcpImportOpen    *ui.Signal[bool]
+	mcpImportText    *ui.Signal[string]
+	mcpImportEntries *ui.Signal[[]*agentMCPImportEntry]
+	mcpImportErrors  *ui.Signal[[]string]
+	mcpImportSummary *ui.Signal[string]
 
 	conversationID int64
 	gen            int
@@ -201,6 +214,7 @@ func newAgentState(a *App) *agentState {
 		editAttachText:   ui.NewSignal(""),
 
 		historyOpen: ui.NewSignal(false),
+		ghost:       ui.NewSignal(false),
 		panel:       ui.NewSignal(""),
 
 		providerSel:  ui.NewSignal(""),
@@ -217,6 +231,12 @@ func newAgentState(a *App) *agentState {
 		mcpForm:      ui.NewSignal[*agentMCPForm](nil),
 		mcpOpen:      ui.NewSignal(false),
 
+		mcpImportOpen:    ui.NewSignal(false),
+		mcpImportText:    ui.NewSignal(""),
+		mcpImportEntries: ui.NewSignalFunc[[]*agentMCPImportEntry](nil, nil),
+		mcpImportErrors:  ui.NewSignalFunc[[]string](nil, nil),
+		mcpImportSummary: ui.NewSignal(""),
+
 		secrets:    agent.NewSecretRedactor(),
 		mcpClients: map[int64]*agent.MCPClient{},
 	}
@@ -227,6 +247,82 @@ func agentConversationsDir(dataDir string) string {
 }
 
 // --- app-level wiring ---
+
+const (
+	personalityBaseURL      = "https://api.solian.app/personality"
+	personalityProviderName = "Solar Network Personality"
+)
+
+func isPersonalityProvider(p model.AgentProvider) bool {
+	return strings.TrimRight(strings.TrimSpace(p.BaseURL), "/") == personalityBaseURL
+}
+
+// ensurePersonalityProvider keeps the built-in Solar Network Personality
+// provider available whenever the user is signed in to Solarpass, mirroring
+// Flutter's AgentRepository.ensurePersonalityProvider.
+func (a *App) ensurePersonalityProvider() {
+	if a == nil || a.store == nil || a.cloud == nil || a.cloud.auth == nil || !a.cloud.signedIn.Peek() {
+		return
+	}
+	storeRef := a.store
+	auth := a.cloud.auth
+	agentID := "server-maid"
+	if a.prefs != nil {
+		if v := strings.TrimSpace(a.prefs.Snapshot().AgentPersonalityAgent); v != "" {
+			agentID = v
+		}
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+		defer cancel()
+		token, err := auth.AccessToken(ctx)
+		if err != nil || strings.TrimSpace(token) == "" {
+			return
+		}
+		token = strings.TrimSpace(token)
+		providers, err := storeRef.ListAgentProviders(ctx)
+		if err != nil {
+			return
+		}
+		var existing *model.AgentProvider
+		for i := range providers {
+			if isPersonalityProvider(providers[i]) {
+				existing = &providers[i]
+				break
+			}
+		}
+		if existing == nil {
+			if _, err := storeRef.CreateAgentProvider(
+				ctx,
+				personalityProviderName,
+				token,
+				personalityBaseURL,
+				agentID,
+				[]string{agentID},
+			); err != nil {
+				return
+			}
+		} else {
+			if _, err := storeRef.UpdateAgentProvider(
+				ctx,
+				existing.ID,
+				existing.Name,
+				token,
+				personalityBaseURL,
+				existing.Model,
+				nil,
+			); err != nil {
+				return
+			}
+			_ = storeRef.AddAgentProviderModel(ctx, existing.ID, agentID)
+		}
+		a.post(func() {
+			if a.store == storeRef {
+				a.refreshAgent()
+			}
+		})
+	}()
+}
 
 // refreshAgent reloads the agent data from the vault and the conversation
 // folder.
@@ -288,6 +384,12 @@ func (a *App) resetAgent() {
 	st.skillForm.Set(nil)
 	st.mcpOpen.Set(false)
 	st.mcpForm.Set(nil)
+	st.mcpImportOpen.Set(false)
+	st.mcpImportText.Set("")
+	st.mcpImportEntries.Set(nil)
+	st.mcpImportErrors.Set(nil)
+	st.mcpImportSummary.Set("")
+	st.ghost.Set(false)
 	st.conversationID = 0
 	st.context = nil
 	st.pendingContext = nil
@@ -351,6 +453,17 @@ func (st *agentState) loadProviderModels(provider model.AgentProvider, keepSelec
 	}
 	if provider.Model != "" && !seen[provider.Model] {
 		choices = append([]string{provider.Model}, choices...)
+		seen[provider.Model] = true
+	}
+	if isPersonalityProvider(provider) && st.a.prefs != nil {
+		agentID := strings.TrimSpace(st.a.prefs.Snapshot().AgentPersonalityAgent)
+		if agentID == "" {
+			agentID = "server-maid"
+		}
+		if !seen[agentID] {
+			choices = append([]string{agentID}, choices...)
+			seen[agentID] = true
+		}
 	}
 	st.modelChoices.Set(choices)
 	selected := st.model.Peek()
@@ -503,7 +616,9 @@ func (st *agentState) loadConversation(id int64) {
 		return
 	}
 	st.newConversation()
+	st.ghost.Set(false)
 	st.conversationID = conv.ID
+	st.restoreConversationSelection(conv)
 	for _, saved := range conv.Messages {
 		kind := agentAssistantMessage
 		switch saved.Role {
@@ -573,7 +688,7 @@ func (st *agentState) conversationTitle() string {
 }
 
 func (st *agentState) persistConversation() {
-	if st.conversations == nil {
+	if st.conversations == nil || st.ghost.Peek() {
 		return
 	}
 	msgs := st.messages.Peek()
@@ -604,6 +719,7 @@ func (st *agentState) persistConversation() {
 		Title:      title,
 		Messages:   saved,
 		ProviderID: providerID,
+		ModelID:    st.selectedModelRowID(),
 	}, st.conversationID)
 	if err != nil {
 		st.a.notify(iui.ToneDanger, "Could not save the conversation: "+err.Error())
@@ -876,11 +992,25 @@ func (st *agentState) launchPrompt(displayText string, attachments []agent.Agent
 		return false
 	}
 	apiKey, err := a.store.AgentProviderAPIKey(a.ctx, provider)
+	if isPersonalityProvider(provider) && a.cloud != nil && a.cloud.auth != nil {
+		if a.cloud.signedIn.Peek() {
+			ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+			liveToken, tokenErr := a.cloud.auth.AccessToken(ctx)
+			cancel()
+			if tokenErr == nil && strings.TrimSpace(liveToken) != "" {
+				apiKey = strings.TrimSpace(liveToken)
+				err = nil
+			}
+		}
+	}
 	if err != nil {
 		st.status.Set("Could not read the provider key: " + err.Error())
 		return false
 	}
 	cfg := a.prefs.Snapshot()
+	if isPersonalityProvider(provider) && strings.TrimSpace(cfg.AgentPersonalityAgent) != "" {
+		modelName = strings.TrimSpace(cfg.AgentPersonalityAgent)
+	}
 	history := cloneContext(st.context)
 	base := append(cloneContext(history), map[string]any{"role": "user", "content": content})
 	opts := agent.ContextOptions{
@@ -1835,14 +1965,19 @@ func (st *agentState) contextMeterLabel() string {
 
 func (st *agentState) openProviderEditor(provider *model.AgentProvider) {
 	form := &agentProviderForm{
-		name:       ui.NewSignal(""),
-		baseURL:    ui.NewSignal(""),
-		apiKey:     ui.NewSignal(""),
-		model:      ui.NewSignal(""),
-		choices:    ui.NewSignalFunc[[]string](nil, nil),
-		fetching:   ui.NewSignal(false),
-		fetchError: ui.NewSignal(""),
-		errorMsg:   ui.NewSignal(""),
+		name:        ui.NewSignal(""),
+		baseURL:     ui.NewSignal(""),
+		apiKey:      ui.NewSignal(""),
+		model:       ui.NewSignal(""),
+		choices:     ui.NewSignalFunc[[]string](nil, nil),
+		preset:      ui.NewSignal(""),
+		presetModel: ui.NewSignal(""),
+		newModel:    ui.NewSignal(""),
+		editing:     ui.NewSignal(""),
+		editValue:   ui.NewSignal(""),
+		fetching:    ui.NewSignal(false),
+		fetchError:  ui.NewSignal(""),
+		errorMsg:    ui.NewSignal(""),
 	}
 	if provider != nil {
 		form.id = provider.ID
@@ -1885,12 +2020,25 @@ func (st *agentState) saveProvider() {
 		form.errorMsg.Set(friendlyError(err))
 		return
 	}
+	desired := append([]string{modelName}, models...)
+	if err := st.reconcileProviderModels(saved.ID, desired); err != nil {
+		form.errorMsg.Set(friendlyError(err))
+		return
+	}
 	st.providerOpen.Set(false)
 	st.providerForm.Set(nil)
 	st.a.refreshAgent()
-	st.providerSel.Set(strconv.FormatInt(saved.ID, 10))
-	st.model.Set(saved.Model)
-	st.loadProviderModels(saved, false)
+	selectedID := strconv.FormatInt(saved.ID, 10)
+	wasSelected := st.providerSel.Peek() == selectedID
+	previousModel := strings.TrimSpace(st.model.Peek())
+	st.providerSel.Set(selectedID)
+	if wasSelected && previousModel != "" && containsString(desired, previousModel) {
+		st.model.Set(previousModel)
+		st.loadProviderModels(saved, true)
+	} else {
+		st.model.Set(saved.Model)
+		st.loadProviderModels(saved, false)
+	}
 	st.a.notify(iui.ToneSuccess, "Saved provider \""+saved.Name+"\"")
 }
 
@@ -1923,8 +2071,10 @@ func (st *agentState) fetchProviderModels() {
 				form.fetchError.Set(err.Error())
 				return
 			}
-			form.choices.Set(models)
-			if strings.TrimSpace(form.model.Peek()) == "" && len(models) > 0 {
+			current := strings.TrimSpace(form.model.Peek())
+			merged := mergeProviderModelChoices(form.choices.Peek(), models, current)
+			form.choices.Set(merged)
+			if current == "" && len(models) > 0 {
 				form.model.Set(models[0])
 			}
 		})
@@ -2030,6 +2180,23 @@ func formatEnv(env map[string]string) string {
 }
 
 func parseEnv(raw string) (map[string]string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasPrefix(trimmed, "{") {
+		var decoded map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(trimmed), &decoded); err != nil {
+			return nil, fmt.Errorf("environment must be a JSON object or KEY=VALUE lines")
+		}
+		env := make(map[string]string, len(decoded))
+		for key, raw := range decoded {
+			var text string
+			if err := json.Unmarshal(raw, &text); err == nil {
+				env[key] = text
+				continue
+			}
+			env[key] = strings.TrimSpace(string(raw))
+		}
+		return env, nil
+	}
 	env := map[string]string{}
 	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimSpace(line)

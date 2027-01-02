@@ -25,54 +25,60 @@ func (a *App) agentPage() {
 		pageMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
 		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
 		s.Padding(0, 8, 8, 8), s.Gap(8), s.Align(s.Stretch),
-		s.Background(p.ContainerLow),
+		s.Background(p.ContainerLowest),
 	)).Children(func() {
 		ui.Show(st.historyOpen, func() { a.agentHistorySidebar(st) })
 		ui.Column().Style(s.Of(
 			s.Grow(1), s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
-			s.Background(p.ContainerLowest), s.Radius(iui.RadiusCard),
+			s.Background(p.ContainerLow), s.Radius(iui.RadiusCard),
 			s.Overflow(s.Clip),
 		)).Children(func() {
-			a.agentHeader(st)
+			a.agentHeader(st, false)
 			ui.Show(func() bool { return st.panel.Get() != "" },
 				func() { a.agentPanel(st) },
-				func() { a.agentChat(st) })
+				func() { a.agentChat(st, false) })
 		})
 	})
 }
 
 // --- header ---
 
-func (a *App) agentHeader(st *agentState) {
+func (a *App) agentHeader(st *agentState, compact bool) {
 	p := a.colors
+	padX := float32(14)
+	if compact {
+		padX = 8
+	}
 	head := ui.Row().Style(s.Of(
-		s.Width(s.Fill), s.Height(54), s.NoShrink(true),
-		s.Padding(0, 8, 0, 14), s.Gap(8), s.Align(s.Center),
+		s.Width(s.Fill), s.Height(50), s.NoShrink(true),
+		s.Padding(0, padX), s.Gap(6), s.Align(s.Center),
 		s.Background(p.ContainerLow),
 	))
 	head.Children(func() {
+		if !compact {
+			ui.Row().Style(s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				for _, tab := range []struct{ key, label string }{
+					{"", "Chat"}, {"providers", "Providers"}, {"skills", "Skills"}, {"mcp", "MCP"},
+				} {
+					entry := tab
+					ui.Dynamic(func() {
+						kind := iui.KindQuiet
+						if st.panel.Get() == entry.key {
+							kind = iui.KindNeutral
+						}
+						iui.Button(entry.label, iui.ButtonOptions{
+							Kind: kind, Size: iui.SizeXSmall,
+							OnClick: func() { st.panel.Set(entry.key) },
+						})
+					})
+				}
+			})
+			ui.Box().Style(s.Grow(1), s.MinWidth(0))
+		}
+		a.agentProviderControls(st, compact)
 		iui.IconButton("Toggle conversation history", iui.HistoryIcon, iui.ButtonOptions{
 			Kind: iui.KindQuiet, Size: iui.SizeSmall,
 			OnClick: func() { st.historyOpen.Set(!st.historyOpen.Peek()) },
-		})
-		ui.Box().Style(s.Grow(1), s.MinWidth(0))
-		a.agentProviderControls(st)
-		ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
-			for _, tab := range []struct{ key, label string }{
-				{"", "Chat"}, {"providers", "Providers"}, {"skills", "Skills"}, {"mcp", "MCP"},
-			} {
-				entry := tab
-				ui.Dynamic(func() {
-					kind := iui.KindQuiet
-					if st.panel.Get() == entry.key {
-						kind = iui.KindNeutral
-					}
-					iui.Button(entry.label, iui.ButtonOptions{
-						Kind: kind, Size: iui.SizeXSmall,
-						OnClick: func() { st.panel.Set(entry.key) },
-					})
-				})
-			}
 		})
 		iui.IconButton("New conversation", iui.AddIcon, iui.ButtonOptions{
 			Kind: iui.KindQuiet, Size: iui.SizeSmall, OnClick: st.newConversation,
@@ -100,7 +106,23 @@ func (a *App) agentCompactSelect(sig *ui.Signal[string], values []string, names 
 	sel.OnChange(onChange)
 }
 
-func (a *App) agentProviderControls(st *agentState) {
+func (a *App) agentProviderControls(st *agentState, compact bool) {
+	p := a.colors
+	pillStyle := func(width float32) s.Attr {
+		base := s.Of(
+			s.Height(34), s.Padding(0, 10),
+			s.Align(s.Center), s.Justify(s.SpaceBetween),
+			s.Radius(radiusMd), s.BorderWidth(0),
+			s.Background(p.Container),
+			s.Hover(s.Background(p.ContainerHigh)),
+			s.FocusWithin(s.Background(p.ContainerHigh)),
+			s.Font(iui.FontSans), s.FontSize(12.5), s.TextColor(p.OnSurface),
+		)
+		if compact {
+			return s.Of(base, s.Grow(1), s.MinWidth(0))
+		}
+		return s.Of(base, s.Width(width), s.MinWidth(width))
+	}
 	ui.Dynamic(func() {
 		providers := a.agentProviders.Get()
 		if len(providers) == 0 {
@@ -117,38 +139,114 @@ func (a *App) agentProviderControls(st *agentState) {
 			ids[i] = id
 			names[id] = provider.Name
 		}
-		sel := ui.SelectNamed(st.providerSel, ids, func(id string) string { return names[id] })
+		sel := ui.SelectNamed(st.providerSel, ids, func(id string) string {
+			if compact {
+				return names[id]
+			}
+			return "Provider  " + names[id]
+		})
 		sel.Label("Provider")
-		sel.Style(s.Of(
-			s.Width(150), s.MinWidth(150), s.Height(38),
-			s.Padding(0, 12), s.Align(s.Center), s.Justify(s.SpaceBetween),
-			s.Radius(iui.RadiusInput), s.BorderWidth(1.5), s.BorderColor(s.Transparent),
-			s.Background(iui.FieldFill),
-			s.Hover(s.Background(iui.FieldFillHover)),
-			s.FocusWithin(s.Background(iui.FieldFillFocus), s.BorderColor(iui.Primary)),
-			s.Font(iui.FontSans), s.FontSize(12.5), s.TextColor(iui.BaseContent),
-		))
+		sel.Style(pillStyle(190))
 		sel.OnChange(st.onProviderSelected)
 	})
 	ui.Dynamic(func() {
-		choices := st.modelChoices.Get()
-		if len(choices) == 0 {
-			iui.TextField(st.model, iui.FieldOptions{
-				Label: "Model", Size: iui.FieldXSmall, Placeholder: "Model id",
-			}).Style(s.Of(s.Width(180), s.Height(36)))
+		if provider, ok := st.selectedProvider(); ok && isPersonalityProvider(provider) {
 			return
 		}
-		sel := ui.Select(st.model, choices)
+		choices := st.modelChoices.Get()
+		if len(choices) == 0 {
+			placeholder := "No models"
+			if current := strings.TrimSpace(st.model.Peek()); current != "" {
+				placeholder = current
+			} else if provider, ok := st.selectedProvider(); ok && strings.TrimSpace(provider.Model) != "" {
+				placeholder = strings.TrimSpace(provider.Model)
+			}
+			disabledSig := ui.NewSignal(placeholder)
+			sel := ui.SelectNamed(disabledSig, []string{placeholder}, func(m string) string {
+				if compact {
+					return m
+				}
+				return "Model  " + m
+			})
+			sel.Label("Model")
+			sel.Style(pillStyle(220))
+			return
+		}
+		sel := ui.SelectNamed(st.model, choices, func(m string) string {
+			if compact {
+				return m
+			}
+			return "Model  " + m
+		})
 		sel.Label("Model")
-		sel.Style(s.Of(
-			s.Width(190), s.MinWidth(190), s.Height(38),
-			s.Padding(0, 12), s.Align(s.Center), s.Justify(s.SpaceBetween),
-			s.Radius(iui.RadiusInput), s.BorderWidth(1.5), s.BorderColor(s.Transparent),
-			s.Background(iui.FieldFill),
-			s.Hover(s.Background(iui.FieldFillHover)),
-			s.FocusWithin(s.Background(iui.FieldFillFocus), s.BorderColor(iui.Primary)),
-			s.Font(iui.FontSans), s.FontSize(12.5), s.TextColor(iui.BaseContent),
+		sel.Style(pillStyle(220))
+	})
+}
+
+func (a *App) agentCompactHistoryDrawer(st *agentState) {
+	p := a.colors
+	box := ui.Column().Style(s.Of(
+		s.Width(s.Fill), s.MaxHeight(220), s.NoShrink(true),
+		s.Padding(6, 8), s.Gap(4),
+		s.Background(p.Container),
+	))
+	box.Children(func() {
+		head := ui.Row().Style(s.Of(
+			s.Width(s.Fill), s.Align(s.Center), s.Padding(0, 4),
 		))
+		head.Children(func() {
+			ui.Text("Conversations").Style(
+				s.Grow(1), s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(p.OnSurfaceVariant),
+			)
+			iui.IconButton("Close history", iui.CloseIcon, iui.ButtonOptions{
+				Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+				OnClick: func() { st.historyOpen.Set(false) },
+			})
+		})
+		a.agentGhostToggle(st)
+		scroll := iui.ScrollView(iui.ScrollOptions{Color: p.Container}, func() {
+			ui.Dynamic(func() {
+				list := st.history.Get()
+				if len(list) == 0 {
+					ui.Text("No saved conversations yet.").Style(
+						s.FontSize(12), s.TextColor(p.Outline), s.Padding(6, 4),
+					)
+					return
+				}
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					ui.For(st.history, func(c agent.ConversationSummary) int64 { return c.ID }, func(c agent.ConversationSummary) {
+						conv := c
+						row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(2), s.Align(s.Center)))
+						row.Children(func() {
+							btn := ui.ButtonBase().Label(conv.String()).Style(s.Of(
+								s.Grow(1), s.MinWidth(0), s.Padding(6, 8),
+								s.Align(s.Center), s.Justify(s.Start),
+								s.Radius(radiusSm), s.Background(s.Transparent),
+								s.Hover(s.Background(p.ContainerHigh)),
+							))
+							btn.OnClick(func() {
+								st.loadConversation(conv.ID)
+								st.historyOpen.Set(false)
+							})
+							btn.Children(func() {
+								ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(1)).Children(func() {
+									ui.Text(conv.String()).Style(
+										s.FontSize(12), s.TextColor(p.OnSurface),
+										s.NoWrap(true), s.MaxLines(1), s.Overflow(s.Clip),
+									)
+									ui.Text(humanTime(conv.UpdatedAt)).Style(s.FontSize(10.5), s.TextColor(p.Outline))
+								})
+							})
+							iui.IconButton("Delete conversation", iui.DeleteIcon, iui.ButtonOptions{
+								Kind: iui.KindQuiet, Size: iui.SizeXSmall,
+								OnClick: func() { st.confirmDeleteConversation(conv) },
+							})
+						})
+					})
+				})
+			})
+		})
+		scroll.Style(s.Of(s.Grow(1), s.MinHeight(0), s.MaxHeight(170)))
 	})
 }
 
@@ -174,6 +272,7 @@ func (a *App) agentHistorySidebar(st *agentState) {
 				Kind: iui.KindQuiet, Size: iui.SizeXSmall, OnClick: st.newConversation,
 			})
 		})
+		a.agentGhostToggle(st)
 		ui.Dynamic(func() {
 			list := st.history.Get()
 			scroll := iui.ScrollView(iui.ScrollOptions{Color: p.ContainerLowest}, func() {
@@ -208,7 +307,7 @@ func (a *App) agentHistorySidebar(st *agentState) {
 							})
 							iui.IconButton("Delete conversation", iui.DeleteIcon, iui.ButtonOptions{
 								Kind: iui.KindQuiet, Size: iui.SizeXSmall,
-								OnClick: func() { st.deleteConversation(conv.ID) },
+								OnClick: func() { st.confirmDeleteConversation(conv) },
 							})
 						})
 					})
@@ -221,17 +320,26 @@ func (a *App) agentHistorySidebar(st *agentState) {
 
 // --- chat ---
 
-func (a *App) agentChat(st *agentState) {
+func (a *App) agentChat(st *agentState, compact bool) {
 	p := a.colors
+	padX := float32(20)
+	padY := float32(20)
+	if compact {
+		padX = 12
+		padY = 12
+	}
 	ui.Column().Style(s.Of(
 		s.Grow(1), s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0),
+		s.Background(p.ContainerLowest),
 	)).Children(func() {
 		scroll := iui.ScrollView(iui.ScrollOptions{State: st.scroll, Color: p.ContainerLowest}, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
-				ui.Column().Style(s.Of(
-					s.Width(s.Fill), s.MaxWidth(900), s.Padding(20, 20), s.Gap(14), s.MinWidth(0),
-				)).Children(func() {
-					a.agentTranscript(st)
+				colStyle := s.Of(s.Width(s.Fill), s.Padding(padY, padX), s.Gap(12), s.MinWidth(0))
+				if !compact {
+					colStyle = s.Of(colStyle, s.MaxWidth(900))
+				}
+				ui.Column().Style(colStyle).Children(func() {
+					a.agentTranscript(st, compact)
 				})
 			})
 		})
@@ -244,11 +352,11 @@ func (a *App) agentChat(st *agentState) {
 			}
 		})
 		a.agentProposalBar(st)
-		a.agentComposer(st)
+		a.agentComposer(st, compact)
 	})
 }
 
-func (a *App) agentTranscript(st *agentState) {
+func (a *App) agentTranscript(st *agentState, compact bool) {
 	ui.Dynamic(func() {
 		msgs := st.messages.Get()
 		if len(msgs) == 0 {
@@ -260,7 +368,7 @@ func (a *App) agentTranscript(st *agentState) {
 			})
 		} else {
 			ui.For(st.messages, func(m *agentMessage) int { return m.ID }, func(m *agentMessage) {
-				a.agentMessageView(st, m)
+				a.agentMessageView(st, m, compact)
 			})
 		}
 		ui.Show(st.thinking, func() {
@@ -276,14 +384,23 @@ func (a *App) agentTranscript(st *agentState) {
 	})
 }
 
-func (a *App) agentMessageView(st *agentState, m *agentMessage) {
+func isAgentErrorText(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	return strings.HasPrefix(trimmed, "Error:") || strings.HasPrefix(trimmed, "错误：") || strings.HasPrefix(trimmed, "错误:")
+}
+
+func (a *App) agentMessageView(st *agentState, m *agentMessage, compact bool) {
 	p := a.colors
 	switch m.Kind {
 	case agentUserMessage:
+		maxW := float32(620)
+		if compact {
+			maxW = 280
+		}
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
 			ui.Box().Style(s.Of(
 				pageMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
-				s.MaxWidth(620), s.Padding(10, 14), s.Radius(iui.RadiusCard),
+				s.MaxWidth(maxW), s.Padding(10, 14), s.Radius(radiusMd),
 				s.Background(p.PrimaryContainer),
 			)).Children(func() {
 				ui.Column().Style(s.Gap(6)).Children(func() {
@@ -311,17 +428,40 @@ func (a *App) agentMessageView(st *agentState, m *agentMessage) {
 			pageMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
 			s.Width(s.Fill), s.Justify(s.Start),
 		)).Children(func() {
-			card := ui.Column().Style(s.Of(
-				s.MaxWidth(760), s.Width(s.Fill), s.Padding(12, 14),
-				s.Radius(iui.RadiusControl), s.Background(p.ContainerLow),
-			))
-			card.Children(func() {
-				ui.Dynamic(func() {
-					text := m.text.Get()
-					live := m.live.Get()
-					if strings.TrimSpace(text) == "" {
-						return
+			ui.Dynamic(func() {
+				text := m.text.Get()
+				live := m.live.Get()
+				if strings.TrimSpace(text) == "" {
+					return
+				}
+				// Compact error bubble matching Flutter's Error bubble with inline copy.
+				if !live && isAgentErrorText(text) {
+					maxW := float32(720)
+					if compact {
+						maxW = 300
 					}
+					bubble := ui.Row().Style(s.Of(
+						s.MaxWidth(maxW), s.Padding(8, 12), s.Gap(8),
+						s.Align(s.Center), s.Radius(radiusMd),
+						s.Background(p.ContainerHigh),
+					))
+					bubble.Children(func() {
+						ui.Text(text).Style(
+							s.FontSize(13), s.LineHeight(1.45), s.TextColor(p.OnSurface),
+						)
+						iui.CopyButton(text)
+					})
+					return
+				}
+				maxW := float32(760)
+				if compact {
+					maxW = 320
+				}
+				card := ui.Column().Style(s.Of(
+					s.MaxWidth(maxW), s.Width(s.Fill), s.Padding(12, 14),
+					s.Radius(radiusMd), s.Background(p.Container),
+				))
+				card.Children(func() {
 					body := ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start))
 					body.Children(func() {
 						content := ui.Column().Style(s.Grow(1), s.MinWidth(0))
@@ -526,10 +666,14 @@ func (a *App) agentProposalBar(st *agentState) {
 	})
 }
 
-func (a *App) agentComposer(st *agentState) {
+func (a *App) agentComposer(st *agentState, compact bool) {
 	p := a.colors
+	padX := float32(16)
+	if compact {
+		padX = 8
+	}
 	wrap := ui.Column().Style(s.Of(
-		s.Width(s.Fill), s.NoShrink(true), s.Padding(10, 16, 10, 14), s.Gap(8),
+		s.Width(s.Fill), s.NoShrink(true), s.Padding(8, padX, 10, padX), s.Gap(6),
 		s.Background(p.ContainerLow),
 	))
 	wrap.OnFileDrop(func(paths []string) {
@@ -751,16 +895,16 @@ func (a *App) agentComposer(st *agentState) {
 				area.Label("Message the agent")
 				area.CaretGlide(iui.CaretGlideDuration)
 				area.FocusRing(false)
-				area.Placeholder("Ask the agent to inspect or change a server…")
+				area.Placeholder("Describe a task for the assistant…")
 				area.BaseStyle(s.Of(
-					s.Height(44), s.MinHeight(0), s.Width(s.Fill), s.MinWidth(0),
-					s.Padding(10, 12), s.Radius(iui.RadiusInput), s.BorderWidth(1.5),
-					s.BorderColor(s.Transparent), s.Background(iui.FieldFill),
-					s.Hover(s.Background(iui.FieldFillHover)),
-					s.FocusWithin(s.Background(iui.FieldFillFocus), s.BorderColor(iui.Primary)),
+					s.Height(40), s.MinHeight(0), s.Width(s.Fill), s.MinWidth(0),
+					s.Padding(9, 8), s.Radius(radiusSm), s.BorderWidth(0),
+					s.Background(s.Transparent),
+					s.Hover(s.Background(s.Transparent)),
+					s.FocusWithin(s.Background(s.Transparent)),
 					s.Font(iui.FontSans), s.FontSize(13.5), s.LineHeight(1.5),
-					s.TextColor(iui.BaseContent), s.CaretColor(iui.Primary),
-					s.PlaceholderColor(iui.Faint.Alpha(0.80)),
+					s.TextColor(p.OnSurface), s.CaretColor(p.Primary),
+					s.PlaceholderColor(p.OnSurfaceVariant.Alpha(0.72)),
 				))
 				area.OnChange(func() { st.handleDraftChange(area) })
 				area.OnPaste(func(text string) bool {
@@ -799,26 +943,80 @@ func (a *App) agentComposer(st *agentState) {
 				s.FontSize(iui.FontLabelSize), s.TextColor(p.Error), s.LineHeight(1.4),
 			)
 		})
-		footer := ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center))
+		footer := ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true))
 		footer.Children(func() {
-			reasoning := []string{"modelDefault", "low", "medium", "high"}
-			names := map[string]string{
-				"modelDefault": "Model default", "low": "Low", "medium": "Medium", "high": "High",
-			}
-			a.agentCompactSelect(a.stringSignal(settings.KeyAgentReasoning), reasoning, names, "Reasoning", 156, func() {
-				a.setStringSetting(settings.KeyAgentReasoning, a.stringSignal(settings.KeyAgentReasoning).Peek())
-			})
+			a.agentReasoningPill()
 			ui.Dynamic(func() {
 				label := st.contextMeterLabel()
 				if label == "" {
 					return
 				}
-				ui.Text(label).Style(s.FontSize(11), s.TextColor(p.OnSurfaceVariant))
+				ui.Text("Context "+label).Style(s.FontSize(11.5), s.TextColor(p.OnSurfaceVariant))
 			})
-			ui.Box().Style(s.Grow(1))
-			ui.Text("Actions wait for approval per the run policy in Settings → Agent.").Style(
-				s.FontSize(11), s.TextColor(p.Outline),
-			)
+			if !compact {
+				ui.Box().Style(s.Grow(1))
+				ui.Text("Actions wait for approval per the run policy in Settings → Agent.").Style(
+					s.FontSize(11), s.TextColor(p.Outline),
+				)
+			}
+		})
+	})
+}
+
+// agentReasoningPill mirrors Flutter's _ReasoningPill: a rounded tonal pill
+// with the psychology icon and Low / Medium / High chips. Clicking the active
+// level resets back to modelDefault.
+func (a *App) agentReasoningPill() {
+	p := a.colors
+	sig := a.stringSignal(settings.KeyAgentReasoning)
+	levels := []struct{ value, label string }{
+		{"low", "Low"},
+		{"medium", "Medium"},
+		{"high", "High"},
+	}
+	pill := ui.Row().Style(s.Of(
+		s.Padding(2), s.Gap(2), s.Align(s.Center),
+		s.Radius(radiusPill), s.Background(p.ContainerHigh),
+	))
+	pill.Children(func() {
+		ui.Box().Style(s.Padding(0, 4, 0, 6), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			psychologyIcon.Element(14).Style(s.TextColor(p.OnSurfaceVariant))
+		})
+		ui.Dynamic(func() {
+			current := sig.Get()
+			for _, lvl := range levels {
+				entry := lvl
+				selected := current == entry.value
+				bg := s.Transparent
+				fg := p.OnSurfaceVariant
+				weight := s.Medium
+				if selected {
+					bg = p.PrimaryContainer
+					fg = p.OnPrimaryContainer
+					weight = s.Semibold
+				}
+				btn := ui.ButtonBase().Label("Reasoning " + entry.label).Style(s.Of(
+					s.Padding(4, 10), s.Radius(radiusPill), s.Background(bg),
+					s.Align(s.Center), s.Justify(s.Center),
+					s.Hover(s.Background(p.ContainerHighest)),
+				))
+				if selected {
+					btn.Style(s.Hover(s.Background(p.PrimaryContainer)))
+				}
+				btn.OnClick(func() {
+					next := entry.value
+					if sig.Peek() == entry.value {
+						next = "modelDefault"
+					}
+					a.setStringSetting(settings.KeyAgentReasoning, next)
+				})
+				btn.Children(func() {
+					ui.Text(entry.label).Style(
+						s.Font(uiFontSans), s.FontSize(11.5), s.FontWeight(weight),
+						s.TextColor(fg), s.NoWrap(true),
+					)
+				})
+			}
 		})
 	})
 }
@@ -910,8 +1108,12 @@ func (a *App) agentProvidersPanel(st *agentState) {
 						ui.Text(base).Style(iui.MonoStyle, s.FontSize(11), s.TextColor(a.colors.OnSurfaceVariant))
 						ui.Text("Default model: "+pr.Model).Style(s.FontSize(11.5), s.TextColor(a.colors.OnSurfaceVariant))
 					})
-					iui.Button("Edit", iui.ButtonOptions{Kind: iui.KindQuiet, Size: iui.SizeXSmall, OnClick: func() { st.openProviderEditor(&pr) }})
-					iui.Button("Delete", iui.ButtonOptions{Kind: iui.KindQuiet, Size: iui.SizeXSmall, OnClick: func() { st.deleteProvider(pr) }})
+					if isPersonalityProvider(pr) {
+						iui.Chip("Managed by Solarpass")
+					} else {
+						iui.Button("Edit", iui.ButtonOptions{Kind: iui.KindQuiet, Size: iui.SizeXSmall, OnClick: func() { st.openProviderEditor(&pr) }})
+						iui.Button("Delete", iui.ButtonOptions{Kind: iui.KindQuiet, Size: iui.SizeXSmall, OnClick: func() { st.deleteProvider(pr) }})
+					}
 				})
 			})
 		})
@@ -968,8 +1170,17 @@ func (a *App) agentSkillsPanel(st *agentState) {
 }
 
 func (a *App) agentMCPPanel(st *agentState) {
-	a.agentPanelHeader("MCP servers", "Local Model Context Protocol servers launched on demand. Their tools join the agent's tool set while enabled.", "Add MCP server", func() {
-		st.openMCPEditor(nil)
+	row := ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center))
+	row.Children(func() {
+		col := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3))
+		col.Children(func() {
+			ui.Text("MCP servers").Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(a.colors.OnSurface))
+			ui.Text("Paste an MCP config JSON to add or update servers, or configure a stdio server by hand.").Style(
+				s.FontSize(12), s.TextColor(a.colors.OnSurfaceVariant), s.LineHeight(1.45),
+			)
+		})
+		iui.Button("Import MCP config", iui.ButtonOptions{Kind: iui.KindNeutral, Size: iui.SizeSmall, OnClick: st.openMCPImport})
+		iui.Button("Add MCP server", iui.ButtonOptions{Kind: iui.KindNeutral, Size: iui.SizeSmall, OnClick: func() { st.openMCPEditor(nil) }})
 	})
 	ui.Dynamic(func() {
 		servers := a.agentMCPServers.Get()
@@ -1008,6 +1219,7 @@ func (a *App) agentMCPPanel(st *agentState) {
 							s.NoWrap(true), s.MaxLines(1), s.Overflow(s.Clip),
 						)
 					})
+					iui.Button("Restart", iui.ButtonOptions{Kind: iui.KindQuiet, Size: iui.SizeXSmall, OnClick: func() { st.restartMCP(srv) }})
 					iui.Button("Edit", iui.ButtonOptions{Kind: iui.KindQuiet, Size: iui.SizeXSmall, OnClick: func() { st.openMCPEditor(&srv) }})
 					iui.Button("Delete", iui.ButtonOptions{Kind: iui.KindQuiet, Size: iui.SizeXSmall, OnClick: func() { st.deleteMCP(srv) }})
 				})
@@ -1057,6 +1269,10 @@ func (a *App) agentDialogs() {
 			a.agentMCPFormBody(st, form)
 		})
 	})
+	appDialog(st.mcpImportOpen, iui.DialogOptions{
+		Title: "Import MCP config", MaxWidth: 640, MaxHeight: 760,
+		OnClose: st.closeMCPImport,
+	}, func() { a.agentMCPImportBody(st) })
 	appDialog(st.attachOpen, iui.DialogOptions{
 		Title: "Attach file", MaxWidth: 520,
 		OnClose: st.cancelAttachDialog,
@@ -1099,7 +1315,23 @@ func (a *App) agentProviderFormBody(st *agentState, form *agentProviderForm) {
 	}
 	ui.Column().Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
 		ui.Text(heading).Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(iui.BaseContent))
-		iui.TextField(form.name, iui.FieldOptions{Label: "Name", Placeholder: "OpenAI"}).Style(s.Width(s.Fill))
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.End)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.Dynamic(func() {
+					names := make([]string, 0, len(agentProviderPresets))
+					for _, preset := range agentProviderPresets {
+						names = append(names, preset.Name)
+					}
+					sel := iui.Select(form.preset, names, iui.SelectOptions{
+						Label: "Provider preset", Placeholder: "Choose a provider preset",
+					})
+					sel.OnChange(func() { st.applyProviderPreset(form) })
+				})
+			})
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				iui.TextField(form.name, iui.FieldOptions{Label: "Name", Placeholder: "OpenAI"}).Style(s.Width(s.Fill))
+			})
+		})
 		iui.TextField(form.baseURL, iui.FieldOptions{Label: "Base URL", Placeholder: "https://api.openai.com"}).Style(s.Width(s.Fill))
 		keyPlaceholder := "sk-…"
 		if form.id != 0 {
@@ -1126,6 +1358,7 @@ func (a *App) agentProviderFormBody(st *agentState, form *agentProviderForm) {
 				iui.Button("Fetch models", iui.ButtonOptions{Kind: iui.KindNeutral, Size: iui.SizeSmall, OnClick: st.fetchProviderModels})
 			})
 		})
+		a.agentProviderModelsSection(st, form)
 		ui.DynamicOn(form.fetchError.Get, func(message string) {
 			if message != "" {
 				iui.Note(iui.ToneDanger, message)
@@ -1181,13 +1414,16 @@ func (a *App) agentMCPFormBody(st *agentState, form *agentMCPForm) {
 	}
 	ui.Column().Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
 		ui.Text(heading).Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(iui.BaseContent))
+		ui.Text("MCP servers are launched as local processes and expose extra tools to the agent. Tool calls still require your approval.").Style(
+			s.FontSize(11.5), s.TextColor(iui.Dim), s.LineHeight(1.45),
+		)
 		iui.TextField(form.name, iui.FieldOptions{Label: "Name", Placeholder: "filesystem"}).Style(s.Width(s.Fill))
 		iui.TextField(form.command, iui.FieldOptions{Label: "Command", Placeholder: "npx"}).Style(s.Width(s.Fill))
 		iui.TextArea(form.args, iui.FieldOptions{
 			Label: "Arguments", Placeholder: "One argument per line\n-y\n@modelcontextprotocol/server-filesystem\n/srv",
 		}).Style(s.Of(s.Width(s.Fill), s.MinHeight(96)))
 		iui.TextArea(form.env, iui.FieldOptions{
-			Label: "Environment", Placeholder: "One KEY=VALUE per line",
+			Label: "Environment", Placeholder: "KEY=VALUE lines or a JSON object,\ne.g. {\"API_KEY\": \"value\"}",
 		}).Style(s.Of(s.Width(s.Fill), s.MinHeight(72)))
 		row := ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center))
 		row.Children(func() {
