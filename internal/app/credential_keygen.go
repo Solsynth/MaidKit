@@ -118,7 +118,7 @@ func (a *App) credentialKeyGeneratorDialog() {
 							s.FontSize(iui.FontBodySize), s.TextColor(iui.Dim), s.LineHeight(1.5),
 						)
 						box := ui.Box().Style(s.Of(
-							s.Width(s.Fill), s.Padding(10, 12), s.Radius(iui.RadiusControl),
+							s.Width(s.Fill), s.Padding(10, 12), s.Radius(radiusMd),
 							s.Background(iui.Base100),
 						))
 						box.Children(func() {

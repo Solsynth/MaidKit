@@ -255,7 +255,6 @@ func terminalPalettePreview(scheme settings.TerminalColorScheme, large bool) ui.
 		s.Width(width), s.Height(height), s.NoShrink(true),
 		s.Padding(5), s.Gap(3), s.Radius(radiusSm), s.Overflow(s.Clip),
 		s.Background(argb(scheme.Background)),
-		s.BorderWidth(1), s.BorderColor(iui.Line),
 	))
 	box.Children(func() {
 		ui.Text("Aa").Style(
@@ -361,7 +360,7 @@ func (a *App) terminalThemeColorRow(sl terminalColorSlot) {
 	row.Children(func() {
 		ui.Box().Style(s.Of(
 			s.Width(22), s.Height(22), s.NoShrink(true),
-			s.Radius(radiusXS), s.BorderWidth(1), s.BorderColor(iui.Line),
+			s.Radius(radiusXS),
 			s.Dynamic(func() s.Attr {
 				scheme := ed.draft.Get()
 				return s.Background(argb(sl.get(&scheme)))

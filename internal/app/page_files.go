@@ -95,8 +95,7 @@ func (a *App) filesSplitPaneView(st *filesState, pane *filesPane) {
 		row := ui.Row().Style(s.Of(
 			s.Width(s.Fill), s.Height(46), s.NoShrink(true),
 			s.Padding(0, 12), s.Gap(6), s.Align(s.Center),
-			s.Background(p.ContainerLowest),
-			s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.OutlineVariant.Alpha(0.28)),
+			s.Background(p.ContainerLow),
 		))
 		row.Children(func() {
 			if ok {
@@ -204,8 +203,7 @@ func (a *App) filesFavoritesBar(st *filesState) {
 		row := ui.Row().Style(s.Of(
 			s.Width(s.Fill), s.Height(34), s.NoShrink(true),
 			s.Padding(0, 16), s.Gap(6), s.Align(s.Center),
-			s.Background(p.ContainerLow),
-			s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.OutlineVariant.Alpha(0.25)),
+			s.Background(p.Container),
 		))
 		row.Children(func() {
 			iui.BookmarkIcon.Element(14).Style(s.TextColor(p.OnSurfaceVariant), s.NoShrink(true))
@@ -279,8 +277,7 @@ func (a *App) filesAddressBar(st *filesState) {
 	row := ui.Row().Style(s.Of(
 		s.Width(s.Fill), s.Height(46), s.NoShrink(true),
 		s.Padding(0, 12), s.Gap(6), s.Align(s.Center),
-		s.Background(p.ContainerLowest),
-		s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.OutlineVariant.Alpha(0.28)),
+		s.Background(p.ContainerLow),
 	))
 	row.Children(func() {
 		ui.Dynamic(func() {
@@ -405,8 +402,7 @@ func (a *App) filesFilterBar(st *filesState) {
 		ui.Row().Style(s.Of(
 			s.Width(s.Fill), s.Height(38), s.NoShrink(true),
 			s.Padding(0, 16), s.Gap(8), s.Align(s.Center),
-			s.Background(p.ContainerLow),
-			s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.OutlineVariant.Alpha(0.25)),
+			s.Background(p.Container),
 		)).Children(func() {
 			iui.SearchIcon.Element(14).Style(s.TextColor(p.OnSurfaceVariant))
 			input := ui.TextInputBase(st.filterQuery).Placeholder("Filter current folder…").Style(s.Of(
@@ -429,8 +425,7 @@ func (a *App) filesTableHeader(st *filesState) {
 	header := ui.Row().Style(s.Of(
 		s.Width(s.Fill), s.Height(32), s.NoShrink(true),
 		s.Padding(0, 16), s.Gap(10), s.Align(s.Center),
-		s.Background(p.ContainerLowest),
-		s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.OutlineVariant.Alpha(0.25)),
+		s.Background(p.ContainerLow),
 	))
 	sortHeader := func(field, label string, width float32, align s.Alignment) {
 		ui.Dynamic(func() {
@@ -867,7 +862,6 @@ func (a *App) filesStatusBar(st *filesState) {
 		s.Width(s.Fill), s.Height(28), s.NoShrink(true),
 		s.Padding(0, 16), s.Align(s.Center), s.Justify(s.SpaceBetween),
 		s.Background(p.ContainerLow),
-		s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.OutlineVariant.Alpha(0.28)),
 	)).Children(func() {
 		ui.Dynamic(func() {
 			_ = st.selRev.Get()
@@ -982,7 +976,6 @@ func (a *App) fileEditorPaneView(content *workspaceContent) {
 			s.Width(s.Fill), s.Height(42), s.NoShrink(true),
 			s.Padding(0, 12, 0, 16), s.Gap(8), s.Align(s.Center),
 			s.Background(p.ContainerLow),
-			s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.OutlineVariant.Alpha(0.28)),
 		)).Children(func() {
 			ui.Dynamic(func() {
 				dirty := ed.dirty.Get()
@@ -1202,7 +1195,6 @@ func (a *App) fileEditorPaneView(content *workspaceContent) {
 			s.Width(s.Fill), s.Height(28), s.NoShrink(true),
 			s.Padding(0, 16), s.Align(s.Center), s.Justify(s.SpaceBetween),
 			s.Background(p.ContainerLow),
-			s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.OutlineVariant.Alpha(0.28)),
 		)).Children(func() {
 			ui.Dynamic(func() {
 				ui.Text(ed.saveStatus.Get()).Style(

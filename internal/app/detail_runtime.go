@@ -396,7 +396,7 @@ func (a *App) runtimeToggleChip(label string, selected bool, onClick func()) ui.
 	btn := ui.ButtonBase().Label(label).Style(s.Of(
 		controlMotion,
 		s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.Gap(5),
-		s.Padding(4, 10), s.Radius(iui.RadiusCapsule), s.NoShrink(true),
+		s.Padding(4, 10), s.Radius(radiusPill), s.NoShrink(true),
 		s.Background(bg), s.TextColor(fg),
 		s.Hover(s.Background(p.ContainerHighest)),
 		s.Font(uiFontSans), s.FontSize(12), s.FontWeight(s.Medium),
@@ -414,7 +414,7 @@ func (a *App) runtimeStatTile(label, value string, compact bool, progress *float
 	}
 	tile := ui.Column().Style(s.Of(
 		s.Grow(1), s.MinWidth(0), s.Padding(padY, padX), s.Gap(3),
-		s.Radius(iui.RadiusMark), s.Background(p.Container),
+		s.Radius(radiusSm), s.Background(p.Container),
 	))
 	tile.Children(func() {
 		ui.Text(label).Style(s.Of(
@@ -438,13 +438,13 @@ func (a *App) runtimeStatTile(label, value string, compact bool, progress *float
 				ratio = 1
 			}
 			bar := ui.Box().Style(s.Of(
-				s.Width(s.Fill), s.Height(4), s.Radius(iui.RadiusCapsule),
+				s.Width(s.Fill), s.Height(4), s.Radius(radiusPill),
 				s.Background(p.ContainerHighest), s.MarginTop(3),
 			))
 			bar.Children(func() {
 				ui.Box().Style(s.Of(
 					s.Width(s.Percent(float32(ratio*100))), s.Height(4),
-					s.Radius(iui.RadiusCapsule), s.Background(p.Primary),
+					s.Radius(radiusPill), s.Background(p.Primary),
 				))
 			})
 		}
@@ -501,7 +501,7 @@ func (a *App) runtimeProcessRows(processes []maidcafe.RuntimeProcessInfo, pinned
 		pinned := slices.Contains(pinnedPIDs, process.PID)
 		row := ui.Row().Style(s.Of(
 			s.Width(s.Fill), s.Padding(3, 2), s.Gap(8), s.Align(s.Center),
-			s.Radius(iui.RadiusMark),
+			s.Radius(radiusSm),
 			s.Hover(s.Background(p.ContainerHigh.Alpha(0.6))),
 		))
 		row.Children(func() {
@@ -598,7 +598,7 @@ func (a *App) runtimeJavaSection(java *maidcafe.JavaRuntimeInfo) {
 				jvm := jvm
 				box := ui.Column().Style(s.Of(
 					s.Width(s.Fill), s.Padding(8), s.Gap(6),
-					s.Radius(iui.RadiusMark), s.Background(p.Container),
+					s.Radius(radiusSm), s.Background(p.Container),
 				))
 				box.Children(func() {
 					top := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)))
@@ -653,7 +653,7 @@ func (a *App) runtimeCard(group maidcafe.RuntimeGroup, pinned bool, pinnedPIDs [
 	p := a.colors
 	card := ui.Column().Style(s.Of(
 		s.Width(s.Fill), s.Padding(12), s.Gap(9),
-		s.Radius(iui.RadiusControl), s.Background(p.ContainerHigh),
+		s.Radius(radiusMd), s.Background(p.ContainerHigh),
 	))
 	card.Children(func() {
 		hdr := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)))
@@ -744,7 +744,7 @@ func (a *App) runtimeHistoryLine(label, value string, values []float64, color s.
 
 func (a *App) runtimeHistoryView(loading bool, errMsg string, samples []maidcafe.ProcessHistorySample) {
 	p := a.colors
-	box := ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Padding(8), s.Radius(iui.RadiusMark), s.Background(p.Container)))
+	box := ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Padding(8), s.Radius(radiusSm), s.Background(p.Container)))
 	box.Children(func() {
 		if loading {
 			ui.Row().Style(s.Of(s.Gap(8), s.Align(s.Center))).Children(func() {
@@ -782,7 +782,7 @@ func (a *App) watchedProcessCard(srv model.Server, m *serverMetric, st *serverDe
 	p := a.colors
 	card := ui.Column().Style(s.Of(
 		s.Width(s.Fill), s.Padding(12), s.Gap(9),
-		s.Radius(iui.RadiusControl), s.Background(p.ContainerHigh),
+		s.Radius(radiusMd), s.Background(p.ContainerHigh),
 	))
 	card.Children(func() {
 		hdr := ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)))

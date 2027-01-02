@@ -481,7 +481,7 @@ func (a *App) detailCrontabTab(srv model.Server, st *serverDetailState) {
 						jobIndex, job := jobIndex, job
 						row := ui.Row().Style(s.Of(
 							s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Align(s.Center),
-							s.Radius(iui.RadiusMark),
+							s.Radius(radiusSm),
 							s.Hover(s.Background(p.ContainerHigh.Alpha(0.6))),
 						))
 						row.Children(func() {

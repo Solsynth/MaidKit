@@ -681,7 +681,7 @@ func (a *App) packageResultBanner(result *packageActionResult, onDismiss func())
 	}
 	card := ui.Column().Style(s.Of(
 		s.Width(s.Fill), s.Padding(10, 12), s.Gap(6),
-		s.Radius(iui.RadiusControl), s.Background(bg),
+		s.Radius(radiusMd), s.Background(bg),
 	))
 	card.Children(func() {
 		row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Start), s.Gap(8)))
@@ -710,7 +710,7 @@ func (a *App) packageResultBanner(result *packageActionResult, onDismiss func())
 		if strings.TrimSpace(result.Output) != "" {
 			panel := ui.Column().Style(s.Of(
 				s.Width(s.Fill), s.Padding(8, 10), s.Gap(2),
-				s.Radius(iui.RadiusMark), s.Background(p.Container.Alpha(0.75)),
+				s.Radius(radiusSm), s.Background(p.Container.Alpha(0.75)),
 			))
 			panel.Children(func() {
 				ui.Text(result.Output).Style(s.Of(
@@ -910,7 +910,7 @@ func (a *App) detailPackagesTab(srv model.Server, m *serverMetric, st *serverDet
 							item := item
 							row := ui.Row().Style(s.Of(
 								s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Align(s.Center),
-								s.Radius(iui.RadiusMark),
+								s.Radius(radiusSm),
 								s.Hover(s.Background(p.ContainerHigh.Alpha(0.6))),
 							))
 							row.Children(func() {
@@ -977,7 +977,7 @@ func (a *App) detailPackagesTab(srv model.Server, m *serverMetric, st *serverDet
 							name := name
 							row := ui.Row().Style(s.Of(
 								s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Align(s.Center),
-								s.Radius(iui.RadiusMark),
+								s.Radius(radiusSm),
 								s.Hover(s.Background(p.ContainerHigh.Alpha(0.6))),
 							))
 							row.Children(func() {

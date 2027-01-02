@@ -106,7 +106,7 @@ func (a *App) snippetRunDialogView() {
 							}
 							row := ui.Row().Style(s.Of(
 								s.Width(s.Fill), s.Align(s.Center), s.Gap(10),
-								s.Padding(8, 10), s.Radius(iui.RadiusControl), s.Background(iui.Base100),
+								s.Padding(8, 10), s.Radius(radiusMd), s.Background(iui.Base100),
 							))
 							row.Children(func() {
 								ui.Checkbox(toggle, srv.Name)
@@ -203,7 +203,7 @@ func (a *App) snippetRunsPanel() {
 			runs := store.runs.Get()
 			ui.Column().Style(s.Of(
 				s.Width(s.Fill), s.Padding(12), s.Gap(10),
-				s.Radius(iui.RadiusCard), s.Background(iui.CardBg),
+				s.Radius(radiusMd), s.Background(iui.CardBg),
 			)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 					ui.Text("Snippet runs").Style(
@@ -218,7 +218,7 @@ func (a *App) snippetRunsPanel() {
 					r := run
 					row := ui.Column().Style(s.Of(
 						s.Width(s.Fill), s.Padding(10, 12), s.Gap(6),
-						s.Radius(iui.RadiusControl), s.Background(iui.Base100),
+						s.Radius(radiusMd), s.Background(iui.Base100),
 					))
 					row.Children(func() {
 						head := ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true))
@@ -239,7 +239,7 @@ func (a *App) snippetRunsPanel() {
 								out = string(runes[:4000]) + "\n… output truncated"
 							}
 							box := ui.Box().Style(s.Of(
-								s.Width(s.Fill), s.Padding(8, 10), s.Radius(iui.RadiusControl),
+								s.Width(s.Fill), s.Padding(8, 10), s.Radius(radiusMd),
 								s.Background(iui.CardBg),
 							))
 							box.Children(func() {
@@ -276,6 +276,6 @@ func (a *App) snippetRunStatusChip(r snippetRunRecord) {
 	}
 	ui.Text(label).Style(s.Of(
 		s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(color),
-		s.Padding(2, 6), s.Radius(iui.RadiusCapsule), s.NoShrink(true),
+		s.Padding(2, 6), s.Radius(radiusPill), s.NoShrink(true),
 	))
 }

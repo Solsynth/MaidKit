@@ -390,7 +390,7 @@ func (a *App) agentProviderModelsSection(st *agentState, form *agentProviderForm
 					name := item
 					row := ui.Row().Style(s.Of(
 						s.Width(s.Fill), s.Gap(4), s.Align(s.Center),
-						s.Padding(2, 8), s.Radius(iui.RadiusMark), s.Background(p.ContainerLowest),
+						s.Padding(2, 8), s.Radius(radiusSm), s.Background(p.ContainerLowest),
 					))
 					if editing == name {
 						row.Children(func() {

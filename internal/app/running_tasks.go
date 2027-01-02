@@ -52,7 +52,7 @@ func (a *App) runningTasksButton() {
 		}
 		btn := ui.ButtonBase().Label(label).Tooltip(label).Style(s.Of(
 			s.Width(28), s.Height(26), s.Padding(0), s.NoShrink(true),
-			s.Radius(iui.RadiusControl), s.Background(s.Transparent),
+			s.Radius(radiusMd), s.Background(s.Transparent),
 			s.Align(s.Center), s.Justify(s.Center),
 			s.Hover(s.Background(p.ContainerHigh)),
 			s.Pressed(s.Background(p.ContainerHighest)),
@@ -74,7 +74,7 @@ func (a *App) runningTasksButton() {
 					badgeBox := ui.Box().Style(s.Of(
 						s.Position(s.Absolute), s.Top(-6), s.Right(-8),
 						s.MinWidth(14), s.Height(14), s.Padding(0, 3),
-						s.Radius(iui.RadiusCapsule), s.Background(p.Primary),
+						s.Radius(radiusPill), s.Background(p.Primary),
 						s.Align(s.Center), s.Justify(s.Center),
 					))
 					badgeBox.Children(func() {
@@ -123,7 +123,7 @@ func (a *App) runningTasksDialog() {
 								item := entry.Item
 								row := ui.Row().Style(s.Of(
 									s.Width(s.Fill), s.Padding(8, 12), s.Gap(10), s.Align(s.Center), s.Wrap(true),
-									s.Radius(iui.RadiusControl), s.Background(p.Container),
+									s.Radius(radiusMd), s.Background(p.Container),
 								))
 								row.Children(func() {
 									ui.Column().Style(s.Grow(1), s.MinWidth(160), s.Gap(2)).Children(func() {

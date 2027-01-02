@@ -72,9 +72,11 @@ func (a *App) applyLook() {
 	iui.Error = c.Error
 	iui.ErrorContent = c.OnError
 
-	iui.FieldFill = c.ContainerHigh
-	iui.FieldFillHover = c.ContainerHighest
-	iui.FieldFillFocus = c.ContainerHigh
+	// Fields use the highest container tone so a filled well stays distinct
+	// from every card surface, including cards painted with ContainerHigh.
+	iui.FieldFill = c.ContainerHighest
+	iui.FieldFillHover = blend(c.OnSurface, c.ContainerHighest, 0.06)
+	iui.FieldFillFocus = blend(c.Primary, c.ContainerHighest, 0.10)
 	iui.FieldLine = c.OutlineVariant
 	iui.Raised = c.Container
 	iui.RaisedHover = c.ContainerHigh

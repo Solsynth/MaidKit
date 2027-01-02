@@ -175,7 +175,7 @@ func (a *App) maidcafeCheckReport(report maidcafe.ConnectivityReport) {
 	}
 	card := ui.Column().Style(s.Of(
 		s.Width(s.Fill), s.Padding(10, 12), s.Gap(8),
-		s.Radius(iui.RadiusControl), s.Background(iui.Base100),
+		s.Radius(radiusMd), s.Background(iui.Base100),
 	))
 	card.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {

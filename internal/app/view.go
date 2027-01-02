@@ -147,29 +147,9 @@ func (a *App) workspaceTabBar() {
 			a.sidebarToggleButton()
 			a.runningTasksButton()
 			a.notificationBell()
-			ui.Dynamic(func() {
-				dark := a.dark.Get()
-				icon := iui.MoonIcon
-				label := "Switch to dark theme"
-				if dark {
-					icon = iui.SunIcon
-					label = "Switch to light theme"
-				}
-				btn := ui.ButtonBase().Label(label).Tooltip(label).Style(s.Of(
-					s.Width(28), s.Height(26), s.Padding(0), s.NoShrink(true),
-					s.Radius(iui.RadiusControl), s.Background(s.Transparent),
-					s.Align(s.Center), s.Justify(s.Center),
-					s.Hover(s.Background(p.ContainerHigh)),
-					s.Pressed(s.Background(p.ContainerHighest)),
-				))
-				btn.OnClick(a.toggleTheme)
-				btn.Children(func() {
-					icon.Element(18).Style(s.TextColor(p.OnSurfaceVariant))
-				})
-			})
 			addBtn := ui.ButtonBase().Label("Session actions").Tooltip("Session actions").Style(s.Of(
 				s.Width(28), s.Height(26), s.Padding(0), s.NoShrink(true),
-				s.Radius(iui.RadiusControl), s.Background(s.Transparent),
+				s.Radius(radiusMd), s.Background(s.Transparent),
 				s.Align(s.Center), s.Justify(s.Center),
 				s.Hover(s.Background(p.ContainerHigh)),
 				s.Pressed(s.Background(p.ContainerHighest)),
@@ -370,10 +350,10 @@ func (a *App) gateOpenFileButton() {
 	p := a.colors
 	btn := ui.ButtonBase().Label("Open another vault file").Style(s.Of(
 		s.Width(s.Fill), s.Height(40), s.Radius(radiusPill),
-		s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(p.OutlineVariant),
+		s.Background(p.ContainerHigh),
 		s.Align(s.Center), s.Justify(s.Center), s.Gap(8),
-		s.Hover(s.Background(p.ContainerHigh.Alpha(0.5))),
-		s.Pressed(s.Background(p.ContainerHigh)),
+		s.Hover(s.Background(p.ContainerHighest)),
+		s.Pressed(s.Background(p.ContainerHighest)),
 	))
 	btn.OnClick(a.importVaultFile)
 	btn.Children(func() {
@@ -453,10 +433,10 @@ func (a *App) unlockGateBody() {
 					label := "Unlock with " + biometricUnlockLabel(a.biometricKind.Get())
 					btn := ui.ButtonBase().Label(label).Style(s.Of(
 						s.Width(s.Fill), s.Height(40), s.Radius(radiusPill),
-						s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(p.OutlineVariant),
+						s.Background(p.ContainerHigh),
 						s.Align(s.Center), s.Justify(s.Center), s.Gap(8),
-						s.Hover(s.Background(p.ContainerHigh.Alpha(0.5))),
-						s.Pressed(s.Background(p.ContainerHigh)),
+						s.Hover(s.Background(p.ContainerHighest)),
+						s.Pressed(s.Background(p.ContainerHighest)),
 					))
 					btn.OnClick(a.UnlockWithBiometrics)
 					btn.Children(func() {
@@ -532,9 +512,9 @@ func (a *App) downloadGateBody() {
 			a.gatePrimaryButton("Download vault", a.confirmPendingCloudDownload)
 			btn := ui.ButtonBase().Label("Cancel download").Style(s.Of(
 				s.Width(s.Fill), s.Height(40), s.Radius(radiusPill),
-				s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(p.OutlineVariant),
+				s.Background(p.ContainerHigh),
 				s.Align(s.Center), s.Justify(s.Center),
-				s.Hover(s.Background(p.ContainerHigh.Alpha(0.5))),
+				s.Hover(s.Background(p.ContainerHighest)),
 			))
 			btn.OnClick(a.cancelPendingCloudVault)
 			btn.Children(func() {

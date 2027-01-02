@@ -280,10 +280,10 @@ func (a *App) detailOverviewPanel(srv model.Server, m *serverMetric) {
 					}
 					pill := ui.Row().Style(s.Of(
 						s.Align(s.Center), s.Gap(6), s.Padding(4, 10),
-						s.Radius(iui.RadiusCapsule), s.Background(pillBg),
+						s.Radius(radiusPill), s.Background(pillBg),
 					))
 					pill.Children(func() {
-						ui.Box().Style(s.Of(s.Width(7), s.Height(7), s.Radius(iui.RadiusCapsule), s.Background(dotColor)))
+						ui.Box().Style(s.Of(s.Width(7), s.Height(7), s.Radius(radiusPill), s.Background(dotColor)))
 						ui.Text(pillText).Style(s.Of(
 							s.Font(uiFontSans), s.FontSize(12), s.FontWeight(s.Medium),
 							s.TextColor(pillInk), s.NoWrap(true),
@@ -359,7 +359,7 @@ func (a *App) detailSpecificationsCard(stats *serverStats, system, sourceLabel s
 	p := a.colors
 	box := ui.Column().Style(s.Of(
 		s.Width(s.Fill), s.Padding(12), s.Gap(10),
-		s.Radius(iui.RadiusControl), s.Background(p.ContainerHigh),
+		s.Radius(radiusMd), s.Background(p.ContainerHigh),
 	))
 	box.Children(func() {
 		hdr := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)))
@@ -414,13 +414,13 @@ func (a *App) detailSpecificationsCard(stats *serverStats, system, sourceLabel s
 				barColor = p.Tertiary
 			}
 			bar := ui.Box().Style(s.Of(
-				s.Width(s.Fill), s.Height(4), s.Radius(iui.RadiusCapsule),
+				s.Width(s.Fill), s.Height(4), s.Radius(radiusPill),
 				s.Background(p.ContainerHighest),
 			))
 			bar.Children(func() {
 				ui.Box().Style(s.Of(
 					barMotion, s.Width(s.Percent(float32(diskRatio*100))), s.Height(4),
-					s.Radius(iui.RadiusCapsule), s.Background(barColor),
+					s.Radius(radiusPill), s.Background(barColor),
 				))
 			})
 		}
@@ -463,10 +463,9 @@ func (a *App) outlinedActionButton(label string, icon iui.Icon, onClick func()) 
 		controlMotion,
 		s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.Gap(6),
 		s.Height(36), s.Padding(8, 14), s.Radius(radiusMd), s.NoShrink(true),
-		s.Background(s.Transparent), s.TextColor(p.OnSurface),
-		s.BorderWidth(1), s.BorderColor(p.OutlineVariant),
+		s.Background(p.ContainerHigh), s.TextColor(p.OnSurface),
 		s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Medium),
-		s.Hover(s.Background(p.ContainerHigh)),
+		s.Hover(s.Background(p.ContainerHighest)),
 		s.Pressed(s.Background(p.ContainerHighest)),
 	))
 	btn.OnClick(onClick)
@@ -536,7 +535,7 @@ func (a *App) detailTabStrip(srv model.Server, m *serverMetric, st *serverDetail
 			Label: "Server detail sections",
 			Flush: true,
 		}).Scrollbars(ui.ScrollbarHidden).Style(s.Of(
-			s.Background(p.ContainerLow), s.Radius(iui.RadiusCapsule),
+			s.Background(p.ContainerLow), s.Radius(radiusPill),
 		))
 	})
 }
@@ -590,7 +589,7 @@ func (a *App) detailActivityTab(srv model.Server, m *serverMetric) {
 						}
 						badge := ui.Row().Style(s.Of(
 							s.Align(s.Center), s.Gap(6), s.Padding(4, 10),
-							s.Radius(iui.RadiusCapsule), s.Background(p.SecondaryContainer),
+							s.Radius(radiusPill), s.Background(p.SecondaryContainer),
 						))
 						badge.Children(func() {
 							sourceIcon.Element(14).Style(s.TextColor(p.OnSecondaryContainer))
@@ -667,13 +666,13 @@ func (a *App) detailActivityTab(srv model.Server, m *serverMetric) {
 								s.Font(uiFontSans), s.FontSize(11), s.TextColor(p.OnSurfaceVariant),
 							))
 							bar := ui.Box().Style(s.Of(
-								s.Width(s.Fill), s.Height(4), s.Radius(iui.RadiusCapsule),
+								s.Width(s.Fill), s.Height(4), s.Radius(radiusPill),
 								s.Background(p.ContainerHighest),
 							))
 							bar.Children(func() {
 								ui.Box().Style(s.Of(
 									s.Width(s.Percent(float32(swapRatio*100))), s.Height(4),
-									s.Radius(iui.RadiusCapsule), s.Background(p.Secondary),
+									s.Radius(radiusPill), s.Background(p.Secondary),
 								))
 							})
 						})
@@ -712,12 +711,12 @@ func (a *App) activityChartCard(title, summary string, lineColor s.Color, values
 	p := a.colors
 	card := ui.Column().Style(s.Of(
 		s.Width(s.Fill), s.Padding(14), s.Gap(8),
-		s.Radius(iui.RadiusControl), s.Background(p.ContainerHigh),
+		s.Radius(radiusMd), s.Background(p.ContainerHigh),
 	))
 	card.Children(func() {
 		hdr := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)))
 		hdr.Children(func() {
-			ui.Box().Style(s.Of(s.Width(8), s.Height(8), s.Radius(iui.RadiusCapsule), s.Background(lineColor)))
+			ui.Box().Style(s.Of(s.Width(8), s.Height(8), s.Radius(radiusPill), s.Background(lineColor)))
 			ui.Text(title).Style(s.Of(
 				s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
 			))
@@ -739,12 +738,12 @@ func (a *App) networkChartCard(rxNow, txNow float64, rxPoints, txPoints []float6
 	txColor := s.RGB(0xd9, 0x77, 0x06)
 	card := ui.Column().Style(s.Of(
 		s.Width(s.Fill), s.Padding(14), s.Gap(8),
-		s.Radius(iui.RadiusControl), s.Background(p.ContainerHigh),
+		s.Radius(radiusMd), s.Background(p.ContainerHigh),
 	))
 	card.Children(func() {
 		hdr := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)))
 		hdr.Children(func() {
-			ui.Box().Style(s.Of(s.Width(8), s.Height(8), s.Radius(iui.RadiusCapsule), s.Background(rxColor)))
+			ui.Box().Style(s.Of(s.Width(8), s.Height(8), s.Radius(radiusPill), s.Background(rxColor)))
 			ui.Text("Network").Style(s.Of(
 				s.Font(uiFontSans), s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(p.OnSurface),
 			))
@@ -934,7 +933,7 @@ func (a *App) detailProcessesTab(srv model.Server, m *serverMetric, st *serverDe
 					// Table header.
 					hdr := ui.Row().Style(s.Of(
 						s.Width(s.Fill), s.Padding(6, 10), s.Gap(8),
-						s.Radius(iui.RadiusMark), s.Background(p.ContainerHigh),
+						s.Radius(radiusSm), s.Background(p.ContainerHigh),
 					))
 					hdr.Children(func() {
 						headerCell := func(label string, w float32) {
@@ -964,7 +963,7 @@ func (a *App) detailProcessesTab(srv model.Server, m *serverMetric, st *serverDe
 						shown++
 						row := ui.Row().Style(s.Of(
 							s.Width(s.Fill), s.Padding(6, 10), s.Gap(8), s.Align(s.Center),
-							s.Radius(iui.RadiusMark),
+							s.Radius(radiusSm),
 							s.Hover(s.Background(p.ContainerHigh.Alpha(0.6))),
 						))
 						row.Children(func() {

@@ -158,7 +158,7 @@ func (a *App) sidebarToggleButton() {
 		}
 		btn := ui.ButtonBase().Label(label).Tooltip(label).Style(s.Of(
 			s.Width(28), s.Height(26), s.Padding(0), s.NoShrink(true),
-			s.Radius(iui.RadiusControl), s.Background(bg),
+			s.Radius(radiusMd), s.Background(bg),
 			s.Align(s.Center), s.Justify(s.Center),
 			s.Hover(s.Background(p.ContainerHigh)),
 			s.Pressed(s.Background(p.ContainerHighest)),
@@ -224,7 +224,6 @@ func (a *App) workspaceSidebar() {
 		sidebarMotion, s.Enter(s.Opacity(0), s.X(24)), s.Exit(s.Opacity(0), s.X(16)),
 		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
 		s.Background(p.ContainerLow), s.Radius(radiusLg),
-		s.BorderWidth(1), s.BorderColor(p.OutlineVariant.Alpha(0.32)),
 		s.Overflow(s.Clip),
 	))
 	card.Children(func() {
@@ -473,8 +472,7 @@ func (a *App) sidebarHostPickerMenu(servers []model.Server, activeID int64, hasT
 	)).Children(func() {
 		menu := ui.Column().Style(s.Of(
 			s.Width(s.Fill), s.Padding(4), s.Gap(2),
-			s.Radius(radiusMd), s.Background(p.ContainerLowest),
-			s.BorderWidth(1), s.BorderColor(p.OutlineVariant.Alpha(0.45)),
+			s.Radius(radiusMd), s.Background(p.ContainerHigh),
 		))
 		menu.Children(func() {
 			followRow := ui.ButtonBase().Label("Follow active terminal").Style(s.Of(

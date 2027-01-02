@@ -138,13 +138,13 @@ func (a *App) tailscalePickerRow(form *serverForm, node tailscale.Node) {
 	}
 	row := ui.Row().Style(s.Of(
 		s.Width(s.Fill), s.Gap(10), s.Align(s.Center), s.Padding(10, 12),
-		s.Radius(iui.RadiusControl), s.Background(iui.Base100),
+		s.Radius(radiusMd), s.Background(iui.Base100),
 		s.Hover(s.Background(iui.RaisedHover)),
 	))
 	row.OnClick(func() { a.selectTailscaleNode(form, node) })
 	row.Children(func() {
 		ui.Box().Style(s.Of(
-			s.Width(8), s.Height(8), s.Radius(iui.RadiusCapsule), s.Background(dotColor), s.NoShrink(true),
+			s.Width(8), s.Height(8), s.Radius(radiusPill), s.Background(dotColor), s.NoShrink(true),
 		))
 		col := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2))
 		col.Children(func() {

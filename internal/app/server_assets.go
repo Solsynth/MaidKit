@@ -32,13 +32,13 @@ func (a *App) serverAssetsSection() {
 			hide := a.boolSignal(settings.KeyHideServerAddresses).Get()
 			ui.Column().Style(s.Of(
 				s.Width(s.Fill), s.Padding(4), s.Gap(2),
-				s.Radius(iui.RadiusCard), s.Background(iui.CardBg),
+				s.Radius(radiusMd), s.Background(iui.CardBg),
 			)).Children(func() {
 				for _, srv := range servers {
 					item := srv
 					row := ui.Row().Style(s.Of(
 						s.Width(s.Fill), s.Padding(10, 12), s.Gap(12), s.Align(s.Center),
-						s.Radius(iui.RadiusControl), s.Background(iui.Base100),
+						s.Radius(radiusMd), s.Background(iui.Base100),
 					))
 					row.Children(func() {
 						iui.DnsIcon.Element(18).Style(s.TextColor(iui.Faint), s.NoShrink(true))

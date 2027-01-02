@@ -186,7 +186,7 @@ func (a *App) tmuxBrowserDialog() {
 					busy := st.busy.Get() == session.Name
 					row := ui.Row().Style(s.Of(
 						s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Align(s.Center),
-						s.Radius(iui.RadiusControl), s.Background(p.Container),
+						s.Radius(radiusMd), s.Background(p.Container),
 					))
 					row.Children(func() {
 						iui.CodeIcon.Element(16).Style(s.NoShrink(true), s.TextColor(p.OnSurfaceVariant))

@@ -385,7 +385,7 @@ func (a *App) filesTaskQueueList() {
 			_ = task.Status.Get()
 			row := ui.Row().Style(s.Of(
 				s.Width(s.Fill), s.Padding(10, 12), s.Gap(10), s.Align(s.Center),
-				s.Radius(iui.RadiusControl), s.Background(p.Container),
+				s.Radius(radiusMd), s.Background(p.Container),
 			))
 			row.Children(func() {
 				if task.Status.Get() == fileTaskRunning || task.Status.Get() == fileTaskQueued {
@@ -420,14 +420,14 @@ func (a *App) filesTaskQueueList() {
 							ratio = 1
 						}
 						bar := ui.Box().Style(s.Of(
-							s.Width(s.Fill), s.Height(4), s.Radius(iui.RadiusCapsule),
+							s.Width(s.Fill), s.Height(4), s.Radius(radiusPill),
 							s.Background(piOSFill()),
 						))
 						bar.Children(func() {
 							if ratio > 0 {
 								ui.Box().Style(s.Of(
 									s.Width(s.Percent(ratio*100)), s.Height(4),
-									s.Radius(iui.RadiusCapsule), s.Background(iui.Primary),
+									s.Radius(radiusPill), s.Background(iui.Primary),
 								))
 							}
 						})

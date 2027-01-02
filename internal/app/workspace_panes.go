@@ -1515,7 +1515,6 @@ func (a *App) workspacePaneSheet(tab *workspaceTab, paneID string) {
 			if multi || (a.sidebar != nil && a.sidebar.visible.Get()) {
 				return s.Of(
 					s.Radius(radiusLg),
-					s.BorderWidth(1), s.BorderColor(p.OutlineVariant.Alpha(0.32)),
 				)
 			}
 			return s.Of(s.Radius(0), s.BorderWidth(0))
@@ -2258,7 +2257,7 @@ func (a *App) paneLauncher(tab *workspaceTab, paneID string) {
 						row := ui.ButtonBase().Label(item.Label).Style(s.Of(
 							s.Width(s.Fill), s.Height(38), s.NoShrink(true), s.Padding(8, 10),
 							s.Gap(10), s.Direction(s.Horizontal), s.Align(s.Center),
-							s.Radius(iui.RadiusControl), s.Font(uiFontSans), s.TextColor(p.OnSurface),
+							s.Radius(radiusMd), s.Font(uiFontSans), s.TextColor(p.OnSurface),
 							s.Dynamic(func() s.Attr {
 								if st.highlight.Get() == i {
 									return s.Of(s.Background(p.ContainerHigh))

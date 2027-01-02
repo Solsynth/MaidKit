@@ -152,7 +152,6 @@ func (a *App) fileEditorCodeCanvas(ed *fileEditor) {
 			ui.Column().Style(s.Of(
 				s.Width(220), s.NoShrink(true), s.Height(s.Fill),
 				s.Background(p.ContainerLow), s.Padding(8, 0),
-				s.BorderWidth(0, 1, 0, 0), s.BorderColor(p.OutlineVariant.Alpha(0.25)),
 			)).Children(func() {
 				ui.Text("Outline").Style(s.Of(
 					s.Font(uiFontSans), s.FontSize(11.5), s.FontWeight(s.Semibold),

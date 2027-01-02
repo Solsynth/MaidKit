@@ -98,7 +98,7 @@ func (a *App) detailForwardingTab(srv model.Server, m *serverMetric, st *serverD
 			// New forward form.
 			formCard := ui.Column().Style(s.Of(
 				s.Width(s.Fill), s.Padding(14), s.Gap(10),
-				s.Radius(iui.RadiusControl), s.Background(p.ContainerHigh),
+				s.Radius(radiusMd), s.Background(p.ContainerHigh),
 			))
 			formCard.Children(func() {
 				ui.Text("New SSH port forward").Style(s.Of(
@@ -192,7 +192,7 @@ func (a *App) detailForwardingTab(srv model.Server, m *serverMetric, st *serverD
 				}
 				card := ui.Column().Style(s.Of(
 					s.Width(s.Fill), s.Padding(14), s.Gap(8),
-					s.Radius(iui.RadiusControl), s.Background(p.ContainerHigh),
+					s.Radius(radiusMd), s.Background(p.ContainerHigh),
 				))
 				card.Children(func() {
 					ui.Text("Saved presets").Style(s.Of(
@@ -256,7 +256,7 @@ func (a *App) detailForwardingTab(srv model.Server, m *serverMetric, st *serverD
 						it := it
 						row := ui.Row().Style(s.Of(
 							s.Width(s.Fill), s.Padding(10, 14), s.Gap(10), s.Align(s.Center),
-							s.Radius(iui.RadiusControl), s.Background(p.ContainerHigh),
+							s.Radius(radiusMd), s.Background(p.ContainerHigh),
 						))
 						row.Children(func() {
 							iui.SwapHorizIcon.Element(18).Style(s.TextColor(p.Primary), s.NoShrink(true))
@@ -275,7 +275,7 @@ func (a *App) detailForwardingTab(srv model.Server, m *serverMetric, st *serverD
 							})
 							if it.System {
 								tag := ui.Box().Style(s.Of(
-									s.Padding(2, 8), s.Radius(iui.RadiusCapsule), s.Background(p.SecondaryContainer),
+									s.Padding(2, 8), s.Radius(radiusPill), s.Background(p.SecondaryContainer),
 								))
 								tag.Children(func() {
 									ui.Text("Managed").Style(s.Of(

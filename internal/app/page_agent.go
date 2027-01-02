@@ -30,7 +30,7 @@ func (a *App) agentPage() {
 		ui.Show(st.historyOpen, func() { a.agentHistorySidebar(st) })
 		ui.Column().Style(s.Of(
 			s.Grow(1), s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
-			s.Background(p.ContainerLow), s.Radius(iui.RadiusCard),
+			s.Background(p.ContainerLow), s.Radius(radiusMd),
 			s.Overflow(s.Clip),
 		)).Children(func() {
 			a.agentHeader(st, false)
@@ -97,10 +97,10 @@ func (a *App) agentCompactSelect(sig *ui.Signal[string], values []string, names 
 	sel.Style(s.Of(
 		s.Width(width), s.MinWidth(width), s.Height(38),
 		s.Padding(0, 12), s.Align(s.Center), s.Justify(s.SpaceBetween),
-		s.Radius(iui.RadiusInput), s.BorderWidth(1.5), s.BorderColor(s.Transparent),
+		s.Radius(radiusMd),
 		s.Background(iui.FieldFill),
 		s.Hover(s.Background(iui.FieldFillHover)),
-		s.FocusWithin(s.Background(iui.FieldFillFocus), s.BorderColor(iui.Primary)),
+		s.FocusWithin(s.Background(iui.FieldFillFocus)),
 		s.Font(iui.FontSans), s.FontSize(12.5), s.TextColor(iui.BaseContent),
 	))
 	sel.OnChange(onChange)
@@ -256,7 +256,7 @@ func (a *App) agentHistorySidebar(st *agentState) {
 	p := a.colors
 	col := ui.Column().Style(s.Of(
 		s.Width(248), s.Height(s.Fill), s.NoShrink(true),
-		s.Background(p.ContainerLowest), s.Radius(iui.RadiusCard),
+		s.Background(p.ContainerLowest), s.Radius(radiusMd),
 		s.Overflow(s.Clip),
 	))
 	col.Children(func() {
@@ -292,7 +292,7 @@ func (a *App) agentHistorySidebar(st *agentState) {
 							btn := ui.ButtonBase().Label(conv.String()).Style(s.Of(
 								tabMotion, s.Grow(1), s.MinWidth(0), s.Padding(8, 10), s.Gap(2),
 								s.Align(s.Center), s.Justify(s.Start),
-								s.Radius(iui.RadiusMark), s.Background(s.Transparent),
+								s.Radius(radiusSm), s.Background(s.Transparent),
 								s.Hover(s.Background(p.Container)),
 							))
 							btn.OnClick(func() { st.loadConversation(conv.ID) })
@@ -496,7 +496,7 @@ func (a *App) agentToolCard(st *agentState, m *agentMessage) {
 	title, _ := splitToolText(m.text.Peek())
 	card := ui.Column().Style(s.Of(
 		pageMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
-		s.Width(s.Fill), s.Padding(10, 12), s.Radius(iui.RadiusCard),
+		s.Width(s.Fill), s.Padding(10, 12), s.Radius(radiusMd),
 		s.Background(p.ContainerLow), s.Gap(6),
 	))
 	card.Children(func() {
@@ -625,7 +625,7 @@ func (a *App) agentProposalBar(st *agentState) {
 			inner := ui.Column().Style(s.Of(
 				pageMotion, s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0)),
 				s.Width(s.Fill), s.Padding(12, 14), s.Gap(8),
-				s.Radius(iui.RadiusCard), s.Background(p.Container),
+				s.Radius(radiusMd), s.Background(p.Container),
 			))
 			inner.Children(func() {
 				head := ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Width(s.Fill))
@@ -645,7 +645,7 @@ func (a *App) agentProposalBar(st *agentState) {
 					)
 				}
 				ui.Box().Style(s.Of(
-					s.Width(s.Fill), s.Padding(8, 10), s.Radius(iui.RadiusMark),
+					s.Width(s.Fill), s.Padding(8, 10), s.Radius(radiusSm),
 					s.Background(p.ContainerLowest),
 				)).Children(func() {
 					ui.Text(prop.Detail()).Style(
@@ -693,7 +693,7 @@ func (a *App) agentComposer(st *agentState, compact bool) {
 			}
 			ui.Column().Style(s.Of(
 				s.Width(s.Fill), s.Gap(4), s.Padding(6, 8),
-				s.Radius(iui.RadiusCard), s.Background(p.Container),
+				s.Radius(radiusMd), s.Background(p.Container),
 			)).Children(func() {
 				for index, item := range queue {
 					i := index
@@ -708,7 +708,7 @@ func (a *App) agentComposer(st *agentState, compact bool) {
 					}
 					row := ui.Row().Style(s.Of(
 						s.Width(s.Fill), s.Gap(8), s.Align(s.Center),
-						s.Padding(4, 6), s.Radius(iui.RadiusMark),
+						s.Padding(4, 6), s.Radius(radiusSm),
 					))
 					row.Children(func() {
 						col := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2))
@@ -743,8 +743,7 @@ func (a *App) agentComposer(st *agentState, compact bool) {
 					tile := attachment
 					tileRow := ui.Row().Style(s.Of(
 						s.Gap(6), s.Align(s.Center), s.Padding(4, 8),
-						s.Radius(iui.RadiusMark), s.Background(p.ContainerLowest),
-						s.BorderWidth(1), s.BorderColor(p.OutlineVariant),
+						s.Radius(radiusSm), s.Background(p.ContainerHigh),
 					))
 					if !tile.IsImage {
 						tileRow.OnClick(func() { st.openEditAttachment(i) })
@@ -799,7 +798,7 @@ func (a *App) agentComposer(st *agentState, compact bool) {
 					chosen := mention
 					chip := ui.Row().Style(s.Of(
 						s.Gap(4), s.Align(s.Center), s.Padding(2, 6),
-						s.Radius(iui.RadiusMark), s.Background(p.SecondaryContainer),
+						s.Radius(radiusSm), s.Background(p.SecondaryContainer),
 					))
 					chip.Children(func() {
 						ui.Text(chosen.Token()).Style(
@@ -840,8 +839,7 @@ func (a *App) agentComposer(st *agentState, compact bool) {
 			matches := st.mentionMatches(token)
 			box := ui.Column().Style(s.Of(
 				s.Width(s.Fill), s.Gap(2), s.Padding(4, 6),
-				s.Radius(iui.RadiusCard), s.Background(p.Container),
-				s.BorderWidth(1), s.BorderColor(p.OutlineVariant),
+				s.Radius(radiusMd), s.Background(p.ContainerHigh),
 			))
 			box.Children(func() {
 				if len(matches) == 0 {
@@ -855,7 +853,7 @@ func (a *App) agentComposer(st *agentState, compact bool) {
 					choice := candidate
 					row := ui.Row().Style(s.Of(
 						s.Width(s.Fill), s.Gap(8), s.Align(s.Center),
-						s.Padding(4, 6), s.Radius(iui.RadiusMark),
+						s.Padding(4, 6), s.Radius(radiusSm),
 					))
 					if idx == st.mentionHighlight.Peek() {
 						row.Style(s.Background(p.ContainerLowest))
@@ -1089,13 +1087,13 @@ func (a *App) agentProvidersPanel(st *agentState) {
 		}
 		ui.Column().Style(s.Of(
 			s.Width(s.Fill), s.Padding(4), s.Gap(2),
-			s.Radius(iui.RadiusCard), s.Background(a.colors.Container),
+			s.Radius(radiusMd), s.Background(a.colors.Container),
 		)).Children(func() {
 			ui.For(a.agentProviders, func(provider model.AgentProvider) int64 { return provider.ID }, func(provider model.AgentProvider) {
 				pr := provider
 				card := ui.Row().Style(s.Of(
 					s.Width(s.Fill), s.Padding(10, 12), s.Gap(12), s.Align(s.Center),
-					s.Radius(iui.RadiusControl), s.Background(a.colors.ContainerLowest),
+					s.Radius(radiusMd), s.Background(a.colors.ContainerLowest),
 				))
 				card.Children(func() {
 					col := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3))
@@ -1136,13 +1134,13 @@ func (a *App) agentSkillsPanel(st *agentState) {
 		}
 		ui.Column().Style(s.Of(
 			s.Width(s.Fill), s.Padding(4), s.Gap(2),
-			s.Radius(iui.RadiusCard), s.Background(a.colors.Container),
+			s.Radius(radiusMd), s.Background(a.colors.Container),
 		)).Children(func() {
 			ui.For(a.agentSkills, func(skill model.AgentSkill) int64 { return skill.ID }, func(skill model.AgentSkill) {
 				sk := skill
 				card := ui.Row().Style(s.Of(
 					s.Width(s.Fill), s.Padding(10, 12), s.Gap(12), s.Align(s.Center),
-					s.Radius(iui.RadiusControl), s.Background(a.colors.ContainerLowest),
+					s.Radius(radiusMd), s.Background(a.colors.ContainerLowest),
 				))
 				card.Children(func() {
 					enabled := ui.NewSignal(sk.Enabled)
@@ -1194,13 +1192,13 @@ func (a *App) agentMCPPanel(st *agentState) {
 		}
 		ui.Column().Style(s.Of(
 			s.Width(s.Fill), s.Padding(4), s.Gap(2),
-			s.Radius(iui.RadiusCard), s.Background(a.colors.Container),
+			s.Radius(radiusMd), s.Background(a.colors.Container),
 		)).Children(func() {
 			ui.For(a.agentMCPServers, func(server model.MCPServer) int64 { return server.ID }, func(server model.MCPServer) {
 				srv := server
 				card := ui.Row().Style(s.Of(
 					s.Width(s.Fill), s.Padding(10, 12), s.Gap(12), s.Align(s.Center),
-					s.Radius(iui.RadiusControl), s.Background(a.colors.ContainerLowest),
+					s.Radius(radiusMd), s.Background(a.colors.ContainerLowest),
 				))
 				card.Children(func() {
 					enabled := ui.NewSignal(srv.Enabled)

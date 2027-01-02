@@ -130,14 +130,13 @@ func (a *App) vaultListPanel() {
 					row := ui.Column().Style(s.Of(
 						listRowMotion, s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0)),
 						s.Width(s.Fill), s.Gap(8), s.Padding(10, 12),
-						s.Radius(iui.RadiusMark), s.Background(iui.Raised),
-						s.BorderWidth(1), s.BorderColor(iui.LineSoft),
+						s.Radius(radiusSm), s.Background(iui.Raised),
 						s.Hover(s.Background(iui.RaisedHover)),
 					))
 					row.Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
 							ui.Box().Style(s.Of(
-								s.Width(32), s.Height(32), s.Radius(iui.RadiusMark),
+								s.Width(32), s.Height(32), s.Radius(radiusSm),
 								s.Background(iui.PrimarySoft), s.Align(s.Center), s.Justify(s.Center),
 							)).Children(func() {
 								iui.LockIcon.Element(16).Style(s.TextColor(iui.Primary))

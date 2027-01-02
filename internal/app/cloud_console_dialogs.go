@@ -57,7 +57,7 @@ func (a *App) pushDialogs() {
 						row := ui.ButtonBase().Label(pushProviderLabel(sub.Provider))
 						row.Style(s.Of(
 							s.Width(s.Fill), s.Padding(10, 12), s.Gap(6),
-							s.Radius(iui.RadiusControl), s.Background(iui.CardBg),
+							s.Radius(radiusMd), s.Background(iui.CardBg),
 							s.Hover(s.Background(iui.CardBgHover)),
 							s.TextColor(iui.BaseContent),
 						))
@@ -228,7 +228,7 @@ func (a *App) notificationPreferenceDialogs() {
 						row := ui.ButtonBase().Label(label)
 						row.Style(s.Of(
 							s.Width(s.Fill), s.Padding(10, 12), s.Gap(4),
-							s.Radius(iui.RadiusControl), s.Background(iui.CardBg),
+							s.Radius(radiusMd), s.Background(iui.CardBg),
 							s.Hover(s.Background(iui.CardBgHover)),
 							s.TextColor(iui.BaseContent),
 						))
@@ -267,7 +267,7 @@ func (a *App) notificationPreferenceDialogs() {
 				row := ui.ButtonBase().Label(preferenceLabel(pref))
 				row.Style(s.Of(
 					s.Width(s.Fill), s.Padding(10, 12), s.Gap(4),
-					s.Radius(iui.RadiusControl), s.Background(iui.CardBg),
+					s.Radius(radiusMd), s.Background(iui.CardBg),
 					s.Hover(s.Background(iui.CardBgHover)),
 					s.TextColor(iui.BaseContent),
 				))
@@ -316,7 +316,7 @@ func (a *App) notificationPreferenceDialogs() {
 				row := ui.ButtonBase().Label(preferenceLabel(pref))
 				row.Style(s.Of(
 					s.Width(s.Fill), s.Padding(10, 12), s.Gap(4),
-					s.Radius(iui.RadiusControl), s.Background(iui.CardBg),
+					s.Radius(radiusMd), s.Background(iui.CardBg),
 					s.Hover(s.Background(iui.CardBgHover)),
 					s.TextColor(iui.BaseContent),
 				))
@@ -339,7 +339,7 @@ func (c *cloudState) scopeRow(daemonID, title, subtitle string) {
 	row := ui.ButtonBase().Label(title)
 	row.Style(s.Of(
 		s.Width(s.Fill), s.Padding(10, 12), s.Gap(4),
-		s.Radius(iui.RadiusControl), s.Background(iui.CardBg),
+		s.Radius(radiusMd), s.Background(iui.CardBg),
 		s.Hover(s.Background(iui.CardBgHover)),
 		s.TextColor(iui.BaseContent),
 	))

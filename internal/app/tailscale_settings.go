@@ -110,11 +110,11 @@ func tailscaleStateColor(state tailscale.State) s.Color {
 func tailscaleStatusRow(status tailscale.Status) {
 	row := ui.Row().Style(s.Of(
 		s.Width(s.Fill), s.Gap(10), s.Align(s.Center), s.Padding(12, 14),
-		s.Radius(iui.RadiusCard), s.Background(iui.Base100),
+		s.Radius(radiusMd), s.Background(iui.Base100),
 	))
 	row.Children(func() {
 		ui.Box().Style(s.Of(
-			s.Width(10), s.Height(10), s.Radius(iui.RadiusCapsule),
+			s.Width(10), s.Height(10), s.Radius(radiusPill),
 			s.Background(tailscaleStateColor(status.State)), s.NoShrink(true),
 		))
 		col := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2))
@@ -128,7 +128,7 @@ func tailscaleStatusRow(status tailscale.Status) {
 func tailscaleAddressRow(label, value string) {
 	row := ui.Row().Style(s.Of(
 		s.Width(s.Fill), s.Gap(10), s.Align(s.Center), s.Padding(8, 12),
-		s.Radius(iui.RadiusControl), s.Background(iui.Base100),
+		s.Radius(radiusMd), s.Background(iui.Base100),
 	))
 	row.Children(func() {
 		ui.Text(label).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(iui.Faint))
@@ -140,7 +140,7 @@ func tailscaleAddressRow(label, value string) {
 func tailscaleAuthRow(url string, onOpen func()) {
 	col := ui.Column().Style(s.Of(
 		s.Width(s.Fill), s.Gap(8), s.Padding(12, 14),
-		s.Radius(iui.RadiusCard), s.Background(iui.Base100),
+		s.Radius(radiusMd), s.Background(iui.Base100),
 	))
 	col.Children(func() {
 		ui.Text("Sign in to Tailscale").Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent))
@@ -164,11 +164,11 @@ func tailscaleNodeRow(node tailscale.Node) {
 	}
 	row := ui.Row().Style(s.Of(
 		s.Width(s.Fill), s.Gap(10), s.Align(s.Start), s.Padding(10, 12),
-		s.Radius(iui.RadiusControl), s.Background(iui.Base100),
+		s.Radius(radiusMd), s.Background(iui.Base100),
 	))
 	row.Children(func() {
 		ui.Box().Style(s.Of(
-			s.Width(8), s.Height(8), s.Radius(iui.RadiusCapsule), s.Background(dotColor),
+			s.Width(8), s.Height(8), s.Radius(radiusPill), s.Background(dotColor),
 			s.MarginTop(5), s.NoShrink(true),
 		))
 		col := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2))

@@ -121,7 +121,7 @@ func (a *App) imageEnvironmentCard(srv model.Server, m *serverMetric, st *server
 	pruneKey := "prune:" + env.Runtime + ":" + scope
 	card := ui.Column().Style(s.Of(
 		s.Width(s.Fill), s.Padding(12), s.Gap(10),
-		s.Radius(iui.RadiusControl), s.Background(p.ContainerHigh),
+		s.Radius(radiusMd), s.Background(p.ContainerHigh),
 	))
 	card.Children(func() {
 		hdr := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true)))
@@ -160,7 +160,7 @@ func (a *App) imageEnvironmentCard(srv model.Server, m *serverMetric, st *server
 			image := image
 			row := ui.Row().Style(s.Of(
 				s.Width(s.Fill), s.Padding(6, 8), s.Gap(10), s.Align(s.Center),
-				s.Radius(iui.RadiusMark),
+				s.Radius(radiusSm),
 				s.Hover(s.Background(p.ContainerHighest.Alpha(0.5))),
 			))
 			row.Children(func() {
@@ -272,7 +272,7 @@ func (a *App) imagePruneSheet(srv model.Server, m *serverMetric, st *serverDetai
 					s.Font(uiFontSans), s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(p.OnSurfaceVariant),
 				))
 				preview := ui.Column().Style(s.Of(
-					s.Width(s.Fill), s.Padding(10), s.Radius(iui.RadiusMark), s.Background(p.Container),
+					s.Width(s.Fill), s.Padding(10), s.Radius(radiusSm), s.Background(p.Container),
 				))
 				preview.Children(func() {
 					ui.Text(imagePrunePreview(env.Runtime, force, allUnused)).Style(s.Of(

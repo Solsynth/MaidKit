@@ -209,7 +209,7 @@ func (a *App) systemdUnitDialog(srv model.Server, st *serverDetailState, ss *sys
 					})
 				} else {
 					textWrap := ui.Column().Style(s.Of(
-						s.Width(s.Fill), s.Padding(10, 12), s.Radius(iui.RadiusMark),
+						s.Width(s.Fill), s.Padding(10, 12), s.Radius(radiusSm),
 						s.Background(p.ContainerHigh.Alpha(0.5)),
 					))
 					textWrap.Children(func() {

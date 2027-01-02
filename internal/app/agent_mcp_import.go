@@ -204,7 +204,7 @@ func (a *App) agentMCPImportBody(st *agentState) {
 					item := entry
 					row := ui.Row().Style(s.Of(
 						s.Width(s.Fill), s.Gap(10), s.Align(s.Center),
-						s.Padding(8, 10), s.Radius(iui.RadiusMark), s.Background(p.ContainerLowest),
+						s.Padding(8, 10), s.Radius(radiusSm), s.Background(p.ContainerLowest),
 					))
 					row.Children(func() {
 						ui.Checkbox(item.selected, item.Server.Name)

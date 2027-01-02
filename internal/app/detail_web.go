@@ -1641,7 +1641,7 @@ func (a *App) webResultBanner(result *webServerTaskResult, onDismiss func()) {
 	}
 	col := ui.Column().Style(s.Of(
 		s.Width(s.Fill), s.Padding(10, 12), s.Gap(4),
-		s.Radius(iui.RadiusControl), s.Background(bg),
+		s.Radius(radiusMd), s.Background(bg),
 	))
 	col.Children(func() {
 		row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Start), s.Gap(8)))
@@ -2109,7 +2109,7 @@ func (a *App) detailWebServerTab(srv model.Server, st *serverDetailState) {
 						site := site
 						row := ui.Row().Style(s.Of(
 							s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Align(s.Center),
-							s.Radius(iui.RadiusMark),
+							s.Radius(radiusSm),
 							s.Hover(s.Background(p.ContainerHigh.Alpha(0.6))),
 						))
 						row.Children(func() {

@@ -38,7 +38,7 @@ func (a *App) notificationBell() {
 		}
 		btn := ui.ButtonBase().Label(label).Tooltip(label).Style(s.Of(
 			s.Width(28), s.Height(26), s.Padding(0), s.NoShrink(true),
-			s.Radius(iui.RadiusControl), s.Background(s.Transparent),
+			s.Radius(radiusMd), s.Background(s.Transparent),
 			s.Align(s.Center), s.Justify(s.Center),
 			s.Hover(s.Background(p.ContainerHigh)),
 			s.Pressed(s.Background(p.ContainerHighest)),
@@ -52,7 +52,7 @@ func (a *App) notificationBell() {
 					badgeBox := ui.Box().Style(s.Of(
 						s.Position(s.Absolute), s.Top(-6), s.Right(-8),
 						s.MinWidth(14), s.Height(14), s.Padding(0, 3),
-						s.Radius(iui.RadiusCapsule), s.Background(iui.Error),
+						s.Radius(radiusPill), s.Background(iui.Error),
 						s.Align(s.Center), s.Justify(s.Center),
 					))
 					badgeBox.Children(func() {
@@ -202,7 +202,7 @@ func (a *App) notificationRow(n cloud.Notification) {
 	row.Style(s.Of(
 		pageMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
 		s.Direction(s.Vertical), s.Width(s.Fill), s.Padding(10, 12), s.Gap(4),
-		s.Radius(iui.RadiusControl), s.Background(iui.CardBg),
+		s.Radius(radiusMd), s.Background(iui.CardBg),
 		s.Hover(s.Background(iui.CardBgHover)),
 		s.TextColor(iui.BaseContent),
 	))
@@ -221,7 +221,7 @@ func (a *App) notificationRow(n cloud.Notification) {
 		head := ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start), s.Wrap(true))
 		head.Children(func() {
 			iconBox := ui.Box().Style(s.Of(
-				s.Width(30), s.Height(30), s.Radius(iui.RadiusControl),
+				s.Width(30), s.Height(30), s.Radius(radiusMd),
 				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 			))
 			if unread {
@@ -269,7 +269,7 @@ func (a *App) notificationRow(n cloud.Notification) {
 			})
 			if unread {
 				dot := ui.Box().Style(s.Of(
-					s.Width(8), s.Height(8), s.Radius(iui.RadiusCapsule),
+					s.Width(8), s.Height(8), s.Radius(radiusPill),
 					s.Background(iui.Primary), s.NoShrink(true),
 				))
 				dot.Label("Unread")

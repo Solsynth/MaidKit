@@ -80,7 +80,7 @@ func (a *App) cloudAccountBar() {
 	p := a.colors
 	row := ui.Row().Style(s.Of(
 		s.Width(s.Fill), s.Padding(12, 14), s.Gap(12), s.Align(s.Center), s.Wrap(true),
-		s.Radius(iui.RadiusCard), s.Background(p.ContainerLowest),
+		s.Radius(radiusMd), s.Background(p.ContainerLowest),
 	))
 	row.Children(func() {
 		iui.UserAvatar(user.Name, nil, iui.AvatarOptions{Size: iui.AvatarMd})
@@ -183,7 +183,7 @@ func (a *App) cloudQuotaCard() {
 		daemonCount := len(c.daemons.Get())
 		card := ui.Column().Style(s.Of(
 			s.Width(s.Fill), s.Padding(14, 16), s.Gap(8),
-			s.Radius(iui.RadiusCard), s.Background(iui.CardBg),
+			s.Radius(radiusMd), s.Background(iui.CardBg),
 		))
 		card.Children(func() {
 			ui.Text("Workspace quota").Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(iui.BaseContent))
@@ -220,7 +220,7 @@ func (a *App) cloudDaemonList(daemons []cloud.Daemon) {
 			card := ui.Column().Style(s.Of(
 				pageMotion, s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0)),
 				s.Width(s.Fill), s.Padding(12, 14), s.Gap(8),
-				s.Radius(iui.RadiusCard), s.Background(iui.CardBg),
+				s.Radius(radiusMd), s.Background(iui.CardBg),
 			))
 			card.Children(func() {
 				row := ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Wrap(true))
@@ -362,7 +362,7 @@ func (a *App) cloudMetricHistoryChart(samples []cloud.Metric) {
 	}
 	card := ui.Column().Style(s.Of(
 		s.Width(s.Fill), s.Padding(10, 12), s.Gap(6),
-		s.Radius(iui.RadiusControl), s.Background(iui.Base100),
+		s.Radius(radiusMd), s.Background(iui.Base100),
 	))
 	card.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Wrap(true), s.Align(s.Center)).Children(func() {
@@ -414,7 +414,7 @@ func (a *App) cloudMetricHistoryChart(samples []cloud.Metric) {
 
 func metricLegend(label, value string, c s.Color) {
 	ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-		ui.Box().Style(s.Of(s.Width(8), s.Height(8), s.Radius(iui.RadiusCapsule), s.Background(c)))
+		ui.Box().Style(s.Of(s.Width(8), s.Height(8), s.Radius(radiusPill), s.Background(c)))
 		ui.Text(label+" "+value).Style(s.FontSize(11), s.TextColor(iui.BaseContent), s.NoWrap(true))
 	})
 }
@@ -546,7 +546,7 @@ func (a *App) cloudDaemonContainers() {
 						item := item
 						row := ui.Row().Style(s.Of(
 							s.Width(s.Fill), s.Padding(10, 12), s.Gap(10), s.Align(s.Center), s.Wrap(true),
-							s.Radius(iui.RadiusControl), s.Background(iui.CardBg),
+							s.Radius(radiusMd), s.Background(iui.CardBg),
 						))
 						name := item.Name
 						if name == "" {
@@ -600,7 +600,7 @@ func (a *App) cloudDaemonLogs() {
 		}
 		ui.Column().Style(s.Of(
 			s.Width(s.Fill), s.Padding(10, 12), s.Gap(4),
-			s.Radius(iui.RadiusCard), s.Background(iui.CardBg),
+			s.Radius(radiusMd), s.Background(iui.CardBg),
 		)).Children(func() {
 			for _, entry := range items {
 				entry := entry
@@ -694,7 +694,7 @@ func (a *App) cloudDaemonActions(daemonID string, nativeOnly bool) {
 					action := action
 					row := ui.Row().Style(s.Of(
 						s.Width(s.Fill), s.Padding(10, 12), s.Gap(12), s.Align(s.Center), s.Wrap(true),
-						s.Radius(iui.RadiusControl), s.Background(iui.CardBg),
+						s.Radius(radiusMd), s.Background(iui.CardBg),
 					))
 					label := action.Name
 					if isNativeCloudOp(action.Name) {
@@ -743,7 +743,7 @@ func (a *App) cloudDaemonActions(daemonID string, nativeOnly bool) {
 func (a *App) cloudActionResult(res *cloud.WebhookResult) {
 	card := ui.Column().Style(s.Of(
 		s.Width(s.Fill), s.Padding(12, 14), s.Gap(6),
-		s.Radius(iui.RadiusCard), s.Background(iui.CardBg),
+		s.Radius(radiusMd), s.Background(iui.CardBg),
 	))
 	card.Children(func() {
 		status := res.Status
@@ -790,7 +790,7 @@ func (a *App) cloudCredentialsTab() {
 					cred := cred
 					row := ui.Row().Style(s.Of(
 						s.Width(s.Fill), s.Padding(10, 12), s.Gap(10), s.Align(s.Center), s.Wrap(true),
-						s.Radius(iui.RadiusControl), s.Background(iui.CardBg),
+						s.Radius(radiusMd), s.Background(iui.CardBg),
 					))
 					row.Children(func() {
 						iui.KeyIcon.Element(18).Style(s.TextColor(iui.Primary), s.NoShrink(true))

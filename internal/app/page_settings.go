@@ -27,7 +27,7 @@ func (a *App) settingsPage() {
 			{Key: "tailscale", Label: "Tailscale"},
 			{Key: "agent", Label: "Agent"},
 			{Key: "storage", Label: "Storage"},
-			{Key: "solar", Label: "Solar Network"},
+			{Key: "solar", Label: "SN"},
 			{Key: "about", Label: "About"},
 		})
 		ui.Watch(func() string { return a.settingsTab.Get() }, func(tab, _ string) {
@@ -90,7 +90,7 @@ func settingRow(title, description string, control func()) ui.Element {
 	row := ui.Row().Style(s.Of(
 		listRowMotion,
 		s.Width(s.Fill), s.Gap(20), s.Align(s.Center), s.Padding(10, 20),
-		s.Radius(iui.RadiusControl), s.Hover(s.Background(iui.RaisedHover)),
+		s.Radius(radiusMd), s.Hover(s.Background(iui.RaisedHover)),
 	))
 	row.Children(func() {
 		left := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2))
@@ -126,10 +126,10 @@ func settingSelectDynamic(sig *ui.Signal[string], options func() []string, name 
 	sel.Style(s.Of(
 		s.Width(width), s.MinWidth(width), s.Height(38),
 		s.Padding(0, 12), s.Align(s.Center), s.Justify(s.SpaceBetween),
-		s.Radius(iui.RadiusInput), s.BorderWidth(1.5), s.BorderColor(s.Transparent),
+		s.Radius(radiusMd),
 		s.Background(iui.FieldFill),
 		s.Hover(s.Background(iui.FieldFillHover)),
-		s.FocusWithin(s.Background(iui.FieldFillFocus), s.BorderColor(iui.Primary)),
+		s.FocusWithin(s.Background(iui.FieldFillFocus)),
 		s.Font(iui.FontSans), s.FontSize(13), s.TextColor(iui.BaseContent),
 	))
 	sel.OnChange(onChange)
@@ -445,8 +445,8 @@ func (a *App) seedColorRow() func() {
 			initial := fmt.Sprintf("#%06X", a.prefs.Snapshot().SeedColor&0xFFFFFF)
 			sig := ui.NewSignal(initial)
 			ui.Box().Style(s.Of(
-				s.Width(24), s.Height(24), s.Radius(iui.RadiusCapsule),
-				s.BorderWidth(1), s.BorderColor(iui.Line), s.NoShrink(true),
+				s.Width(24), s.Height(24), s.Radius(radiusPill),
+				s.NoShrink(true),
 				s.Dynamic(func() s.Attr {
 					if c, ok := parseHexColor(sig.Get()); ok {
 						return s.Background(c)

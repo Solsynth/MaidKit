@@ -89,7 +89,7 @@ func (a *App) snippetQuickPickButton(sess *session) {
 	p := a.colors
 	btn := ui.ButtonBase().Label("Run snippet").Tooltip("Run snippet").Style(s.Of(
 		s.Width(24), s.Height(24), s.Padding(0), s.NoShrink(true),
-		s.Radius(iui.RadiusControl), s.Background(s.Transparent),
+		s.Radius(radiusMd), s.Background(s.Transparent),
 		s.Align(s.Center), s.Justify(s.Center),
 		s.Hover(s.Background(p.ContainerHigh)),
 		s.Pressed(s.Background(p.ContainerHighest)),

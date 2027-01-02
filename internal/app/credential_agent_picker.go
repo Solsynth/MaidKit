@@ -87,7 +87,7 @@ func (a *App) credentialAgentKeyPickerDialog() {
 							}
 							row := ui.Row().Style(s.Of(
 								s.Width(s.Fill), s.Align(s.Center), s.Gap(10),
-								s.Padding(10, 8), s.Radius(iui.RadiusControl),
+								s.Padding(10, 8), s.Radius(radiusMd),
 								s.Background(bg),
 							))
 							row.OnClick(func() {

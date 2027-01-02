@@ -443,7 +443,7 @@ func (a *App) importDialog() {
 						ui.For(st.candidates, func(c *importCandidateUI) *importCandidateUI { return c }, func(c *importCandidateUI) {
 							row := ui.Row().Style(s.Of(
 								s.Width(s.Fill), s.Gap(10), s.Align(s.Center), s.Padding(10, 12),
-								s.Radius(iui.RadiusMark), s.Background(iui.Raised),
+								s.Radius(radiusSm), s.Background(iui.Raised),
 							))
 							row.Children(func() {
 								ui.Checkbox(c.selected, c.connection.Name)

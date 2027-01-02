@@ -753,7 +753,7 @@ func (a *App) serverCardFooter(srv model.Server, m *serverMetric, compact bool) 
 				dx := func() float32 { return 7 }
 				switch {
 				case connected:
-					ui.Box().Style(s.Of(s.Width(dx()), s.Height(dx()), s.Radius(iui.RadiusCapsule), s.Background(p.Primary)))
+					ui.Box().Style(s.Of(s.Width(dx()), s.Height(dx()), s.Radius(radiusPill), s.Background(p.Primary)))
 					latencyText := ""
 					upText := ""
 					measuresLatency := sshConnected || !statsFromDaemon
@@ -795,17 +795,17 @@ func (a *App) serverCardFooter(srv model.Server, m *serverMetric, compact bool) 
 						))
 					}
 				case connecting:
-					ui.Box().Style(s.Of(s.Width(7), s.Height(7), s.Radius(iui.RadiusCapsule), s.Background(p.Tertiary)))
+					ui.Box().Style(s.Of(s.Width(7), s.Height(7), s.Radius(radiusPill), s.Background(p.Tertiary)))
 					ui.Text("Connecting").Style(s.Of(
 						s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant), s.NoWrap(true),
 					))
 				case failed:
-					ui.Box().Style(s.Of(s.Width(7), s.Height(7), s.Radius(iui.RadiusCapsule), s.Background(p.Error)))
+					ui.Box().Style(s.Of(s.Width(7), s.Height(7), s.Radius(radiusPill), s.Background(p.Error)))
 					ui.Text("Failed").Style(s.Of(
 						s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant), s.NoWrap(true),
 					))
 				default:
-					ui.Box().Style(s.Of(s.Width(7), s.Height(7), s.Radius(iui.RadiusCapsule), s.Background(p.Outline)))
+					ui.Box().Style(s.Of(s.Width(7), s.Height(7), s.Radius(radiusPill), s.Background(p.Outline)))
 					ui.Text("Not connected").Style(s.Of(
 						s.Font(uiFontSans), s.FontSize(12), s.TextColor(p.OnSurfaceVariant), s.NoWrap(true),
 					))
@@ -840,9 +840,8 @@ func (a *App) quickActionButton(label string, icon iui.Icon, enabled bool, onCli
 	btn := ui.ButtonBase().Label(label).Tooltip(label).Style(s.Of(
 		controlMotion, s.Width(30), s.Height(30), s.NoShrink(true), s.Radius(radiusSm),
 		s.Align(s.Center), s.Justify(s.Center),
-		s.Background(s.Transparent), s.TextColor(p.OnSurfaceVariant),
-		s.BorderWidth(1), s.BorderColor(p.OutlineVariant.Alpha(0.4)),
-		s.Hover(s.Background(p.OnSurface.Alpha(0.06)), s.TextColor(p.OnSurface)),
+		s.Background(p.ContainerHigh.Alpha(0.7)), s.TextColor(p.OnSurfaceVariant),
+		s.Hover(s.Background(p.ContainerHighest), s.TextColor(p.OnSurface)),
 	))
 	if !enabled {
 		btn.Disabled(true)
@@ -878,7 +877,7 @@ func (a *App) serverHealthChip(health *model.ServerHealth, compact bool) {
 	chip := ui.Row().Tooltip(fmt.Sprintf("Health score %d (%s)", health.Score, bandLabel)).Style(s.Of(
 		pillMotion, s.Enter(s.Opacity(0), s.Scale(0.92)), s.Exit(s.Opacity(0), s.Scale(0.92)),
 		s.NoShrink(true), s.Align(s.Center), s.Gap(4),
-		s.Padding(padV, padH), s.Radius(iui.RadiusCapsule),
+		s.Padding(padV, padH), s.Radius(radiusPill),
 		s.Background(color.Alpha(0.14)),
 	))
 	chip.Children(func() {

@@ -526,7 +526,7 @@ func (a *App) composeEditorDialog(ds *composeDetailState) {
 							for index, svc := range drafts {
 								index, svc := index, svc
 								card := ui.Column().Style(s.Of(
-									s.Width(s.Fill), s.Gap(8), s.Padding(10), s.Radius(iui.RadiusMark),
+									s.Width(s.Fill), s.Gap(8), s.Padding(10), s.Radius(radiusSm),
 									s.Background(p.Container),
 								))
 								card.Children(func() {

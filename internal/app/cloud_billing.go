@@ -262,7 +262,7 @@ func usageRow(label string, u billingUsage) {
 	progress := usageProgress(u)
 	row := ui.Row().Style(s.Of(
 		s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Align(s.Center),
-		s.Radius(iui.RadiusControl), s.Background(iui.Base100),
+		s.Radius(radiusMd), s.Background(iui.Base100),
 	))
 	row.Children(func() {
 		ui.Text(label).Style(s.FontSize(12.5), s.TextColor(iui.BaseContent), s.Grow(1))

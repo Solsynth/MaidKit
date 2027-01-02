@@ -18,9 +18,8 @@ func (a *App) terminalPage() {
 		box := ui.Column().Style(s.Of(
 			cardMotion,
 			s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.MinWidth(0),
-			s.Radius(iui.RadiusCard), s.Overflow(s.Clip),
+			s.Radius(radiusMd), s.Overflow(s.Clip),
 			s.Background(p.ContainerLow),
-			s.BorderWidth(1), s.BorderColor(p.OutlineVariant.Alpha(0.55)),
 		))
 		box.Children(func() {
 			ui.DynamicOn(a.activeSession.Get, func(id string) {
@@ -120,7 +119,7 @@ func (a *App) sessionPaneInWorkspace(sess *session, tab *workspaceTab, paneID st
 							)
 						} else {
 							spinnerBox := ui.Box().Style(s.Of(
-								s.Padding(8, 18), s.Radius(iui.RadiusCapsule),
+								s.Padding(8, 18), s.Radius(radiusPill),
 								s.Background(p.Container),
 								s.Align(s.Center), s.Justify(s.Center),
 							))
@@ -250,14 +249,14 @@ func (a *App) terminalFindBar(sess *session) {
 	bar := ui.Row().Style(s.Of(
 		panelRevealMotion, s.Enter(s.Opacity(0), s.Y(-8)), s.Exit(s.Opacity(0), s.Y(-8)),
 		s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Padding(6, 12),
-		s.Background(p.Container), s.BorderWidth(1, 0, 1, 0), s.BorderColor(p.OutlineVariant.Alpha(0.5)),
+		s.Background(p.ContainerHigh),
 	))
 	bar.Children(func() {
 		field := ui.TextInput(sess.findQuery)
 		field.Style(s.Of(
 			controlMotion,
-			s.Width(240), s.Height(28), s.Padding(4, 10), s.Radius(iui.RadiusControl),
-			s.Background(p.ContainerLowest), s.BorderWidth(1), s.BorderColor(p.OutlineVariant),
+			s.Width(240), s.Height(28), s.Padding(4, 10), s.Radius(radiusSm),
+			s.Background(p.ContainerLowest),
 			s.TextColor(p.OnSurface), s.FontSize(12.5),
 		))
 		field.Placeholder("Find in terminal")
@@ -334,7 +333,7 @@ func (a *App) terminalStatusBar(sess *session) {
 				}
 				ui.Box().Style(s.Of(
 					controlMotion,
-					s.Width(7), s.Height(7), s.Radius(iui.RadiusCapsule),
+					s.Width(7), s.Height(7), s.Radius(radiusPill),
 					s.Background(dotColor), s.NoShrink(true),
 				))
 				ui.Text(label).Style(
@@ -394,7 +393,7 @@ func (a *App) statusPill(content func()) {
 	pill := ui.Row().Style(s.Of(
 		pillMotion, s.Enter(s.Opacity(0), s.Scale(0.92)), s.Exit(s.Opacity(0), s.Scale(0.92)),
 		s.Align(s.Center), s.Gap(6), s.Padding(3, 10),
-		s.Radius(iui.RadiusCapsule), s.Background(p.ContainerHigh.Alpha(0.75)),
+		s.Radius(radiusPill), s.Background(p.ContainerHigh.Alpha(0.75)),
 		s.NoShrink(true),
 	))
 	pill.Children(content)
